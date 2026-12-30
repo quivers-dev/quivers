@@ -22,6 +22,7 @@ from quivers.cli.migrations._features import (
 from quivers.dsl import loads
 from quivers.qiec import RuntimeDistribution
 
+from tests.cli._chain_support import at_head
 from tests.cli._migration_support import parse_at
 
 _FEATURE = next(
@@ -65,7 +66,7 @@ morphism k : Idx -> Obs [role=kernel] ~ Normal
 
 
 def test_the_inline_probe_draws_its_named_locations() -> None:
-    program = loads(_PROBES["inline-draw-at-named-inputs"].source.decode())
+    program = loads(at_head(_PROBES["inline-draw-at-named-inputs"].source))
     inputs = ((0.0, 1.0), (0.5, -0.2), (1.5, 0.4))
     values = (0.3, 0.8, -0.4)
     reference = program.run("model", data={"x": inputs}, sites={"f": values})

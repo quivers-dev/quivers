@@ -92,7 +92,7 @@ define closed_under(facts : G.WeightedItems, wanted : G.Item) : Bool !{} =
     holds(rows, wanted)
 
 define proved(facts : G.WeightedItems, wanted : G.Item) : Bool !{} =
-    let result <- G.Certificate.search(facts, wanted, 50, 10000)
+    let result <- G.Certificate.search(facts, wanted, 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true

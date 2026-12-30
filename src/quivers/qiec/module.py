@@ -7,6 +7,7 @@ but never parser nodes, compiler objects, callbacks, or backend-specific data.
 
 from __future__ import annotations
 
+from quivers._instances import InstanceTable
 from quivers._values import HeldValue, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec._string_graph_contract import validate_string_graph
@@ -17,7 +18,6 @@ from collections.abc import Iterable, Mapping
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
-import weakref
 
 from quivers.qiec._recheck_reads import (
     RecordingRegistry,
@@ -35,15 +35,15 @@ from quivers.qiec.checking import (
 from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.axes import FiniteAxisError, registration_order
-from quivers.qiec.erasure import is_axis_erased
+from quivers.qiec.erasure import ErasedForm, erased_layout
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
+    JudgmentQuery,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -59,6 +59,7 @@ from quivers.qiec.effects import (
     EffectRow,
     HandlerDef,
     RowEntry,
+    render_named_static,
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
@@ -138,17 +139,21 @@ from quivers.qiec.types import (
     TypeRow,
     TypeVariable,
     VariantType,
-    render_static,
 )
 from quivers.qiec.names import member_name
-from quivers.qiec.phrases import joined, mention_row, mention_static, phrase
+from quivers.qiec.phrases import (
+    joined,
+    mention_name,
+    mention_row,
+    mention_static,
+    phrase,
+)
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
     from quivers.qiec import (
         _deduction_guards,
         _deduction_witness,
-        _structural_quotient,
         _text_relation_contract,
     )
 else:
@@ -159,7 +164,6 @@ else:
     # module imports this one; they are read only for deduction handlers
     _deduction_guards = lazy_module("quivers.qiec._deduction_guards")
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
-    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
 
 
 type _BinderMaps = tuple[
@@ -370,6 +374,10 @@ class QiecModule(QiecModel):
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
         when every program elaborated.
+    erasure
+        How the module was erased (`quivers.qiec.erasure`), or None for a
+        module as it was elaborated. The registry checks the record and
+        types the module's terms by it.
     abi
         The kernel ABI the module is expressed against; must equal
         :data:`QIEC_ABI`.
@@ -418,6 +426,9 @@ class QiecModule(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     gap: str = ""
+    erasure: ErasedForm | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
     abi: str = QIEC_ABI
 
     @cached_property
@@ -696,10 +707,10 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
 
 
 _NAMED_LAWS = "_quivers_named_laws"
-"""Where a body keeps the family and bijector names `_named_laws` found in it."""
+"""Where a body keeps the family and bijector names `named_laws` found in it."""
 
 
-def _named_laws(body: Computation) -> frozenset[str]:
+def named_laws(body: Computation) -> frozenset[str]:
     """The distribution families and bijectors a body constructs.
 
     A body is immutable, so it is walked once and keeps what was found.
@@ -872,9 +883,9 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
     return found
 
 
-_REACHED_HANDLERS: weakref.WeakKeyDictionary[
+_REACHED_HANDLERS: InstanceTable[
     QiecModule, dict[ComputationId, frozenset[HandlerId]]
-] = weakref.WeakKeyDictionary()
+] = InstanceTable()
 """The handlers each computation of each module seen may install.
 
 A module is an immutable value, so the walk of one root never changes; a
@@ -921,7 +932,7 @@ def _execution_reachability(
         body = bodies.pop()
         pending.extend(called_computations(body))
         if members:
-            for name in _named_laws(body):
+            for name in named_laws(body):
                 pending.extend(members.get(name, ()))
         for handler in installed_handlers(body):
             if handler in found:
@@ -1041,6 +1052,10 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         If a declaration is ill-formed or an instance's interface is
         unknown.
     """
+    try:
+        layout = erased_layout(module)
+    except ValueError as error:
+        raise KernelError(str(error), "qiec-erasure") from error
     registry = KernelRegistry(
         distribution_families=(
             *module.distribution_families,
@@ -1048,7 +1063,7 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         ),
         bijectors=declared_bijector_table(module),
         computation_bodies={item.id: item.body for item in module.computations},
-        axis_erased=is_axis_erased(module),
+        layout=layout,
     )
     for family in module.families:
         registry.register_family(family)
@@ -1257,6 +1272,22 @@ def validate_declared_laws(module: QiecModule) -> None:
             "qiec-declared-law",
         )
     for family in module.declared_families:
+        if len(family.contract.parameters) != len(family.parameter_types):
+            raise KernelError(
+                f"distribution {family.name!r} has the wrong number of parameter types",
+                "qiec-declared-law",
+            )
+        for parameter, declared in zip(
+            family.contract.parameters, family.parameter_types, strict=True
+        ):
+            if (
+                parameter.structured_type is not None
+                or isinstance(declared, RecordType)
+            ) and parameter.structured_type != declared:
+                raise KernelError(
+                    f"parameter {parameter.name!r} of {family.name!r} disagrees with its declared type",
+                    "qiec-declared-law",
+                )
         roles = [member.role for member in family.members]
         unknown = sorted(set(roles) - set(FAMILY_MEMBER_ROLES))
         missing = sorted(REQUIRED_FAMILY_MEMBERS - set(roles))
@@ -1265,6 +1296,16 @@ def validate_declared_laws(module: QiecModule) -> None:
                 f"distribution {family.name!r} must give log_density, and each "
                 f"member at most once, among {', '.join(FAMILY_MEMBER_ROLES)}; "
                 f"unknown {unknown}, missing {missing}",
+                "qiec-declared-law",
+            )
+        if family.contract.support == "extended_positive" and (
+            family.value_type != REAL
+            or "log_ccdf" not in roles
+            or MOMENT_MEMBERS.intersection(roles)
+        ):
+            raise KernelError(
+                f"extended_positive distribution {family.name!r} requires scalar Real, "
+                "log_ccdf and no finite moment declarations",
                 "qiec-declared-law",
             )
         for member in family.members:
@@ -1386,20 +1427,24 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 validate_linear_goal(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TextRelationQuery):
                 validate_text_relation(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, JudgmentQuery):
+                from quivers.qiec._judgment_query import validate_judgment
+
+                validate_judgment(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TapeSymbols):
                 _text_relation_contract.validate_tape_symbols(
                     handler, handler.foreign, registry
                 )
             elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
                 validate_string_graph(handler, handler.foreign, registry)
-            elif isinstance(handler.foreign, DeductionBooleanChart):
-                from quivers.qiec._boolean_chart import validate_boolean_chart
+            elif isinstance(handler.foreign, DeductionChart):
+                from quivers.qiec._weighted_chart import validate_chart
 
-                validate_boolean_chart(handler, handler.foreign, registry)
-            elif isinstance(handler.foreign, DeductionQuotient):
-                _structural_quotient.validate_quotient(
-                    handler, handler.foreign, registry
-                )
+                presentation = validate_chart(handler, handler.foreign, registry)
+                if presentation.conditions:
+                    guard_bodies = _check_deduction_guard_scope(
+                        module, registry, presentation, guard_bodies
+                    )
             elif isinstance(handler.foreign, DeductionWitness):
                 presentation = _deduction_witness.validate_witness(
                     handler, handler.foreign, registry, module.module
@@ -1788,6 +1833,22 @@ def hole_observations(module: QiecModule) -> tuple[HoleObservation, ...]:
     return module.__dict__[_RECHECKED]
 
 
+def instance_names(module: QiecModule) -> dict[EffectInstanceId, str]:
+    """The source name of each lexical instance of a module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    dict[EffectInstanceId, str]
+        Instance identity to its declared name.
+    """
+    return {instance.entry.instance: instance.name for instance in module.instances}
+
+
 def render_computation_type(
     type_: ComputationType, names: Mapping[EffectInstanceId, str] | None = None
 ) -> str:
@@ -1805,7 +1866,9 @@ def render_computation_type(
     str
         ``Result !{row}``.
     """
-    return f"{render_static(type_.result)} {render_row(type_.effects, names)}"
+    return (
+        f"{render_named_static(type_.result, names)} {render_row(type_.effects, names)}"
+    )
 
 
 def inferred_computation_type(
@@ -1857,11 +1920,32 @@ def _infer_named_body(
     -------
     ComputationType
         The inferred result and outstanding effect row.
+
+    Raises
+    ------
+    KernelError
+        If the body is ill-typed. The message names the computation, since a
+        module read from its wire form may carry no source position.
     """
     context = CheckContext().with_rows(signature_row_theory(computation))
     for parameter in computation.parameters:
         context = context.extend(parameter)
-    return infer_computation(computation.body, registry, context)
+    try:
+        return infer_computation(computation.body, registry, context)
+    except KernelError as error:
+        raise KernelError(
+            phrase(
+                "in computation ",
+                mention_name(computation.name, quoted=True),
+                ": ",
+                error.message if error.phrase is None else error.phrase,
+            ),
+            error.code,
+            expected=error.expected,
+            actual=error.actual,
+            operand=error.operand,
+            argument=error.argument,
+        ) from error
 
 
 def _rows_in(type_: TypeExpr) -> tuple[TypeRow, ...]:
@@ -2174,18 +2258,22 @@ def _validate_index_sorts(module: QiecModule) -> None:
         module.handlers,
         module.computations,
     ]
+    # A term shares its parts, and a part once checked checks everywhere, so
+    # each is read at its first place. The parts read are held, so that no
+    # other part takes the identity of one that is gone.
+    seen: dict[int, object] = {}
     while pending:
         node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen[id(node)] = node
         if isinstance(node, DeductionLinearGoal):
             # The nested presentation has its own checked lexical index
             # sorts. The operation exchanges only ordinary outer types.
             continue
         if isinstance(
             node,
-            DeductionOutcomes
-            | DeductionBooleanChart
-            | DeductionWitness
-            | DeductionQuotient,
+            DeductionOutcomes | DeductionChart | DeductionWitness,
         ):
             # Its rule presentation validates a separate module of index
             # sorts and can have nominal sorts named by another scope.
@@ -2327,6 +2415,7 @@ __all__ = [
     "module_linearity",
     "program_computations",
     "reachable_computations",
+    "instance_names",
     "render_computation_type",
     "require_control_flow_linearity",
     "validate_module",

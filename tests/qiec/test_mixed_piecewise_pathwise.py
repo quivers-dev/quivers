@@ -77,7 +77,7 @@ _EXPORT = """
 object UnitInput : FinSet 1
 object Answer : FinSet 1
 
-program measured(p : Real, m : Real, s : Real, c : Real) : UnitInput -> Answer
+program measured(p : Real, m : Real, s : Real, c : Real) : UnitInput -> Real 1
     let result <- subject(p, m, s, c)
     return result
 

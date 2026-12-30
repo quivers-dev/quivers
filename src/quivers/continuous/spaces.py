@@ -289,6 +289,40 @@ class Simplex(ContinuousSpace):
         return f"Simplex({self.name!r}, {self.dim})"
 
 
+class OpenSimplex(ContinuousSpace):
+    """The probability simplex over as many components as the data give.
+
+    A draw has this space when its parameter's length is the input data's,
+    as with ``Dirichlet(concentration=alpha)`` for a host vector ``alpha``.
+    Its ``dim`` is nominal, as is that of any inline law with an open
+    parameter: the law is built, and its values are read, at the width of
+    the data.
+    """
+
+    name: str
+    kind: Literal["open_simplex"] = "open_simplex"
+
+    @property
+    def dim(self) -> int:
+        """The nominal width, one."""
+        return 1
+
+    def contains(self, x: torch.Tensor) -> torch.Tensor:
+        """Whether each last-axis row of ``x`` is a point of its simplex.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The points, their components on the last axis.
+
+        Returns
+        -------
+        torch.Tensor
+            One truth value per row.
+        """
+        return Simplex(name=self.name, dim=x.shape[-1]).contains(x)
+
+
 # ---------------------------------------------------------------------------
 # PositiveReals
 # ---------------------------------------------------------------------------

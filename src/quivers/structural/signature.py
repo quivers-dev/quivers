@@ -896,7 +896,7 @@ class Term(ValueModel):
 
     ``args`` are positional children. Object positions carry a
     `Term`; data positions carry a `DataLeaf` raw
-    value; index positions carry a non-negative ``int``. ``args``
+    value; index positions carry an ``int``. ``args``
     is held opaque (its element type is the open union
     `TermArg`, which didactic cannot encode because one of its arms
     is `Term` itself); construction checks that ``args`` is a tuple
@@ -993,7 +993,8 @@ def bound_var(sort: str, index: int) -> Term:
         The variable's sort.
     index : int
         Its de-Bruijn index among the variables of that sort: 0 refers to
-        the innermost one.
+        the innermost one. A negative index names no variable of any
+        context, so the term is out of scope wherever it stands.
 
     Returns
     -------
@@ -1003,13 +1004,12 @@ def bound_var(sort: str, index: int) -> Term:
     Raises
     ------
     TypeError
-        If ``sort`` is not a string or ``index`` is not a non-negative
-        ``int``.
+        If ``sort`` is not a string or ``index`` is not an ``int``.
     """
     if not isinstance(sort, str):
         raise TypeError(f"bound_var requires a sort's name, got {sort!r}")
-    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
-        raise TypeError(f"bound_var requires a non-negative int, got {index!r}")
+    if not isinstance(index, int) or isinstance(index, bool):
+        raise TypeError(f"bound_var requires an int, got {index!r}")
     return Term(op=BOUND_VAR, args=(sort, index))
 
 
@@ -1024,7 +1024,8 @@ def variable_of(term: Term) -> Variable:
     Returns
     -------
     tuple of str and int
-        Its sort and its index among the variables of that sort.
+        Its sort and its index among the variables of that sort. A
+        negative index names no variable of any context.
 
     Raises
     ------
@@ -1034,7 +1035,11 @@ def variable_of(term: Term) -> Variable:
     if term.op != BOUND_VAR or len(term.args) != 2:
         raise ValueError(f"{term!r} is not a variable with its sort and index")
     sort, index = term.args
-    if not isinstance(sort, str) or not isinstance(index, int) or index < 0:
+    if (
+        not isinstance(sort, str)
+        or not isinstance(index, int)
+        or isinstance(index, bool)
+    ):
         raise ValueError(f"{term!r} is not a variable with its sort and index")
     return sort, index
 
@@ -1299,7 +1304,7 @@ class SortSubstitution(ValueModel):
 
     The variable with index ``i`` becomes ``replacements[i]`` when ``i`` is
     below their number ``n``, and the variable ``i - n + shift`` of the same
-    sort otherwise.
+    sort otherwise. A negative index names no variable and stays in place.
 
     Parameters
     ----------
@@ -1337,7 +1342,10 @@ class SortSubstitution(ValueModel):
     @property
     def identity(self) -> bool:
         """Whether every variable of the sort is left in place."""
-        return not self.replacements and self.shift == 0
+        return self.shift == len(self.replacements) and all(
+            image == bound_var(self.sort, index)
+            for index, image in enumerate(self.replacements)
+        )
 
     def image(self, index: int) -> Term:
         """The replacement of one variable of the sort.
@@ -1352,6 +1360,8 @@ class SortSubstitution(ValueModel):
         Term
             Its replacement.
         """
+        if index < 0:
+            return bound_var(self.sort, index)
         if index < len(self.replacements):
             return self.replacements[index]
         return bound_var(self.sort, index - len(self.replacements) + self.shift)
@@ -1766,7 +1776,8 @@ def free_indices(term: Term, signature: Signature) -> frozenset[Variable]:
     -------
     frozenset of tuple of str and int
         Its free variables, each the sort and the index among the variables
-        of that sort in the term's context.
+        of that sort in the term's context. A negative index names no
+        variable, so it is not among them.
 
     Raises
     ------

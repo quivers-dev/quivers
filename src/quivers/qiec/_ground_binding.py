@@ -26,11 +26,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
+from quivers.qiec._ground_values import Ground, Walk, walked
 from quivers.qiec.kinds import BinderDepths, UserIndexSort
-
-type Ground = int | str | tuple["Ground", ...]
-"""A ground index value: a number, a nullary constructor's label or a string
-head, or a constructor applied to its arguments."""
 
 
 @lru_cache(maxsize=4096)
@@ -158,7 +155,7 @@ def _map_free(
     """
     binders, variables, references = _layout(sort)
 
-    def walk(node: Ground, crossed: BinderDepths) -> Ground | None:
+    def walk(node: Ground, crossed: BinderDepths) -> Walk[Ground | None]:
         """Rebuild one subterm, replacing its free variables.
 
         Parameters
@@ -167,6 +164,11 @@ def _map_free(
             The subterm.
         crossed : BinderDepths
             The variables bound between the root and the subterm.
+
+        Yields
+        ------
+        Walk of Ground or None
+            The walk of each argument, in order.
 
         Returns
         -------
@@ -192,7 +194,7 @@ def _map_free(
             own = named[position] if named else None
             rebuilt: Ground | None
             if own is None or not isinstance(argument, int):
-                rebuilt = walk(argument, inner)
+                rebuilt = yield walk(argument, inner)
             elif argument < inner[own]:
                 rebuilt = argument
             else:
@@ -203,7 +205,7 @@ def _map_free(
             parts.append(rebuilt)
         return tuple(parts)
 
-    return walk(term, sort.empty_scope)
+    return walked(walk(term, sort.empty_scope))
 
 
 def shift(term: Ground, amount: BinderDepths, sort: UserIndexSort) -> Ground:
@@ -421,6 +423,50 @@ def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[tuple[int, in
     return frozenset(found)
 
 
+def within_scope(term: Ground, sort: UserIndexSort, space: int, limit: int) -> bool:
+    """Whether every variable of one space names a binder in scope.
+
+    Parameters
+    ----------
+    term : Ground
+        The value.
+    sort : UserIndexSort
+        Its sort.
+    space : int
+        The space of the variables to test.
+    limit : int
+        How many variables of that space are in scope around the value.
+
+    Returns
+    -------
+    bool
+        True when each such index is at least zero and below the limit plus
+        the variables bound between the value's root and the occurrence.
+    """
+    binders, variables, references = _layout(sort)
+    pending: list[tuple[Ground, int]] = [(term, limit)]
+    while pending:
+        node, scope = pending.pop()
+        if not isinstance(node, tuple) or not node:
+            continue
+        label = node[0] if isinstance(node[0], str) else ""
+        own = variables.get(label)
+        if own is not None and len(node) == 2 and isinstance(node[1], int):
+            if own == space and not 0 <= node[1] < scope:
+                return False
+            continue
+        scopes = binders.get(label)
+        named = references.get(label)
+        for position, argument in enumerate(node[1:]):
+            inner = scope + scopes[position][space] if scopes else scope
+            if named and named[position] is not None and isinstance(argument, int):
+                if named[position] == space and not 0 <= argument < inner:
+                    return False
+            else:
+                pending.append((argument, inner))
+    return True
+
+
 __all__ = [
     "abstract",
     "extend",
@@ -429,4 +475,5 @@ __all__ = [
     "parameter_indices",
     "shift",
     "variable_spaces",
+    "within_scope",
 ]

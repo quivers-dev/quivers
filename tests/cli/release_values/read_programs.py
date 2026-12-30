@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from math import inf
 from pathlib import Path
 from types import FrameType
 
@@ -45,11 +46,12 @@ from quivers.qiec.distributions import (
 )
 from quivers.qiec.elimination import nodes
 from quivers.qiec.entries import HostValue, invoke_entry
+from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import PositionDependentControl
 from quivers.qiec.program_runtime import sample_program
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.terms import LiteralValue, ParameterName, Perform
+from quivers.qiec.terms import Call, LiteralValue, ParameterName, Perform
 from quivers.qiec.types import REAL
 from tests.cli.release_values.compiled_densities import (
     GENERATED,
@@ -59,8 +61,17 @@ from tests.cli.release_values.compiled_densities import (
     NoDensity,
     site_labels,
 )
-from tests.cli.release_values.law_domains import Laws, family_laws, outside_domain
+from tests.cli.release_values.fixtures import fixture_root
+from tests.cli.release_values.law_domains import (
+    SUPPORT,
+    Laws,
+    family_laws,
+    numbers,
+    outside_domain,
+    satisfies,
+)
 from tests.cli.release_values.program_inputs import (
+    LONGEST_SENTENCE,
     STYLES,
     InputError,
     InputStyle,
@@ -68,9 +79,11 @@ from tests.cli.release_values.program_inputs import (
     program_plans,
     program_statics,
     scan_extents,
+    takes_sentences_alone,
     type_input,
 )
 from tests.cli.release_values.records import (
+    TOLERANCE,
     Decoded,
     DrawRecord,
     FileRecord,
@@ -78,8 +91,10 @@ from tests.cli.release_values.records import (
     RunRecord,
     UnwrittenValue,
     decode,
+    difference,
     encode,
 )
+from tests.cli.release_values.rounding import rounding_spread
 
 SEEDS = (0, 1, 2)
 """The seeds each accepted set of inputs is run with."""
@@ -225,6 +240,9 @@ class RecordingBackend:
     ) -> torch.Tensor:
         """Evaluate the log density at a value.
 
+        A value outside the family's support is noted as an argument outside
+        its domain is: a program observes it, and no law gives it a density.
+
         Parameters
         ----------
         distribution : RuntimeDistribution
@@ -240,6 +258,11 @@ class RecordingBackend:
             The log density.
         """
         self._hold(distribution)
+        support = self._laws.get(distribution.family, {}).get(SUPPORT, "dependent")
+        held = numbers(value)
+        if not self.outside and held is not None and not satisfies(support, held):
+            self.outside = f"{distribution.family} {SUPPORT}"
+            self.constraint = SUPPORT
         return self._inner.log_prob(distribution, value, keep_batch)
 
     def log_mass(
@@ -463,6 +486,11 @@ class ProgramReader:
         outside: list[RunRecord] = []
         aside: dict[str, RunRecord] = {}
         styles, seen, reason = 0, set[str](), "it has no runs"
+        limited = (
+            f"no sentence of more than {LONGEST_SENTENCE} words was tried"
+            if takes_sentences_alone(entry)
+            else ""
+        )
         declarations = ModuleDeclarations(self._module)
         try:
             with time_limit(seconds):
@@ -588,8 +616,8 @@ class ProgramReader:
                 name=entry.name, runs=tuple(accepted), aside=tuple(aside.values())
             )
         if outside:
-            return ProgramRecord(name=entry.name, runs=tuple(outside))
-        return ProgramRecord(name=entry.name, reason=reason)
+            return ProgramRecord(name=entry.name, runs=tuple(outside), limited=limited)
+        return ProgramRecord(name=entry.name, reason=reason, limited=limited)
 
     def repeated(self, record: ProgramRecord, seconds: int) -> ProgramRecord:
         """Run a program on recorded inputs and draws.
@@ -623,8 +651,10 @@ class ProgramReader:
             name=record.name, runs=tuple(runs[:inside]), aside=tuple(runs[inside:])
         )
 
-    def run(self, entry: ProgramEntry, run: RunRecord, *, repeat: bool) -> RunRecord:
-        """Run a program once.
+    def machine(
+        self, entry: ProgramEntry, run: RunRecord, *, repeat: bool
+    ) -> tuple[RunRecord, DrawnSites]:
+        """Run a program once on the reference machine.
 
         Parameters
         ----------
@@ -637,9 +667,9 @@ class ProgramReader:
 
         Returns
         -------
-        RunRecord
+        tuple[RunRecord, DrawnSites]
             The run with its draws, value and density, or with why it gave
-            none.
+            none, and the sites it drew.
 
         Raises
         ------
@@ -704,11 +734,72 @@ class ProgramReader:
                 log_joint=encode(done.log_joint, self._constructors),
             )
         except Exception as error:  # noqa: BLE001 - every refusal is reported
-            return run.with_(failure=failure_text(error))
-        if sites.draws:
-            replay = ran.with_(draws=tuple(sites.draws))
-            return self.compiled(entry, replay, sites.names).with_(draws=ran.draws)
-        return self.compiled(entry, ran, sites.names)
+            return run.with_(failure=failure_text(error)), sites
+        if not ran.outside and joint_density(ran) == -inf:
+            ran = ran.with_(outside="an observation", constraint=SUPPORT)
+        return ran, sites
+
+    def run(self, entry: ProgramEntry, run: RunRecord, *, repeat: bool) -> RunRecord:
+        """Run a program once, and score the run in both runtimes.
+
+        Parameters
+        ----------
+        entry : ProgramEntry
+            The program.
+        run : RunRecord
+            The inputs, the seed, and the draws to repeat.
+        repeat : bool
+            Whether the draws are repeated or made.
+
+        Returns
+        -------
+        RunRecord
+            The run with its draws, value and densities, or with why it gave
+            none.
+
+        Raises
+        ------
+        OutOfTime
+            If the time allowed ends during the run.
+        """
+        ran, sites = self.machine(entry, run, repeat=repeat)
+        if ran.failure:
+            return ran
+        replay = ran.with_(draws=tuple(sites.draws)) if sites.draws else ran
+        scored = self.compiled(entry, replay, sites.names).with_(draws=ran.draws)
+        return self.rounded(entry, scored)
+
+    def rounded(self, entry: ProgramEntry, run: RunRecord) -> RunRecord:
+        """Measure what rounding decides of a density the runtimes differ on.
+
+        Parameters
+        ----------
+        entry : ProgramEntry
+            The program.
+        run : RunRecord
+            The run, with the density of each runtime.
+
+        Returns
+        -------
+        RunRecord
+            The run, with how far other roundings move the reference
+            machine's density where the other runtime's is not within the
+            tolerance of it.
+
+        Raises
+        ------
+        OutOfTime
+            If the time allowed ends during a repetition.
+        """
+        if not run.runtime or not difference(
+            run.compiled, run.log_joint, tolerance=TOLERANCE
+        ):
+            return run
+
+        def again() -> float:
+            return joint_density(self.machine(entry, run, repeat=True)[0])
+
+        return run.with_(rounding=rounding_spread(again, joint_density(run)))
 
     def compiled(
         self, entry: ProgramEntry, run: RunRecord, names: Sequence[str]
@@ -740,14 +831,30 @@ class ProgramReader:
             entry.name, CompiledProgram(self._path, entry)
         )
         try:
-            runtime, density = program.density(run, names)
+            runtime, density, reason = program.density(run, names)
         except NoDensity as error:
             reason = str(error)
         except Exception as error:  # noqa: BLE001 - every refusal is reported
             reason = f"{REFUSED}: {failure_text(error)}"
         else:
-            return run.with_(runtime=runtime, compiled=density, uncompiled="")
+            return run.with_(runtime=runtime, compiled=density, uncompiled=reason)
         return run.with_(runtime="", compiled="null", uncompiled=reason)
+
+
+def joint_density(run: RunRecord) -> float:
+    """The log joint density of a run on the reference machine.
+
+    Parameters
+    ----------
+    run : RunRecord
+        The run.
+
+    Returns
+    -------
+    float
+        The density.
+    """
+    return float(torch.as_tensor(decode(run.log_joint), dtype=torch.float64))
 
 
 def host_data(value: Decoded) -> HostValue:
@@ -768,6 +875,45 @@ def host_data(value: Decoded) -> HostValue:
     if isinstance(value, dict):
         return {name: host_data(item) for name, item in value.items()}
     return value
+
+
+def source_callers(
+    module: QiecModule, declared: Sequence[str]
+) -> dict[str, tuple[str, ...]]:
+    """The programs of a source that reach each other entry of its module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+    declared : Sequence[str]
+        The programs the source declares.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The programs, by the name of an entry that the source does not
+        declare and that a call of theirs reaches, directly or through others.
+    """
+    bodies = {item.id: item for item in module.computations}
+    reaching: dict[str, list[str]] = {}
+    for entry in module.entries:
+        if entry.name not in declared:
+            continue
+        reached: set[ComputationId] = set()
+        waiting = [entry.computation]
+        while waiting:
+            name = waiting.pop()
+            if name in reached or name not in bodies:
+                continue
+            reached.add(name)
+            waiting += [
+                node.callee for node in nodes(bodies[name]) if isinstance(node, Call)
+            ]
+        for other in module.entries:
+            if other.name not in declared and other.computation in reached:
+                reaching.setdefault(other.name, []).append(entry.name)
+    return {name: tuple(callers) for name, callers in reaching.items()}
 
 
 def singleton_inputs(
@@ -833,7 +979,8 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
     try:
         with time_limit(job.seconds):
             path = Path(job.root) / file.path
-            module = load(path).qiec
+            base = fixture_root(path)
+            module = load(path, roots=(base,) if base is not None else None).qiec
             statements = parse(read_module_text(path), str(path)).statements
             declared = [s.name for s in statements if isinstance(s, ProgramDecl)]
             written = set(declared) | {
@@ -877,7 +1024,13 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
     ]
     reader = ProgramReader(module, job.laws, path, declared, words)
     if job.repeat:
-        programs = [reader.repeated(record, job.seconds) for record in file.programs]
+        callers = source_callers(module, declared)
+        programs = [
+            reader.repeated(record, job.seconds).with_(
+                within=callers.get(record.name, ())
+            )
+            for record in file.programs
+        ]
     else:
         singletons = singleton_inputs(statements, module.entries)
         programs = [

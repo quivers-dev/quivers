@@ -19,7 +19,7 @@ symbol of `Sigma`; an index also ranges over integers, as in `c[k : 0..3]` (the 
 0, 1, 2). States are numbered in declaration order, a family's members with the first index
 varying slowest.
 
-`for x in A, y in B when GUARD` repeats the entries indented under it for every binding of its
+`for x : A, y : B when GUARD` repeats the entries indented under it for every binding of its
 variables that the guard accepts. The first variable varies slowest, an enumerated object's
 symbols come in their declared order, and a range ascends. A guard compares symbols with `==` and
 `!=`, integers also with `<`, `<=`, `>`, and `>=`, tests membership of a symbol in an enumerated
@@ -94,6 +94,52 @@ expect heard("atʃ", "atʃ") == 0.6 * 0.5 * 0.5 within 1e-12
 expect heard("atʃ", "itʃ") == 0.1 * 0.5 * 0.5 within 1e-12
 expect copies("atʃ") == [1.0, 0.0, 1.0] within 1e-12
 ```
+
+## Static relation families
+
+Suppose we want one relation that reads two steps and another that reads four. We can
+write the chain once, indexed by its number of states. Since `0..k` excludes `k`,
+the last state has index `k - 1`. A path from the first state to the last traverses
+`k - 1` arcs.
+
+```qvr
+object Tick : {step}
+object Parity : {odd, even}
+relation chain[k : Nat] [algebra=markov]
+    input Tick
+    output Parity
+    state at[i : 0..k]
+    initial at[0] [weight=1.0]
+    final at[k - 1] [weight=1.0]
+    for i : 0..k when i + 1 < k
+        for j : 0..2 when i % 2 == j
+            arc at[i] -> at[i + 1] [labels=(step, j), weight=step_size]
+
+relation three = chain[3]
+relation five = chain[5]
+```
+
+`three` writes `odd` on the first step and `even` on the second. Since both arcs
+read the same field of `three.Weights`, the weight of this path is the square of
+`step_size`. We can change this weight at run time. We fix the number of states
+when we apply `chain` to a literal natural number. Each application introduces
+its own relation, with the ordinary queries and records of a primitive relation.
+
+Guards and state indices admit integer addition, subtraction, multiplication, floor
+division (`/`), remainder (`%`) and `pow(x, n)` for nonnegative `n`. For a variable
+`s` bound over an alphabet, `int(s)` is its position, starting at zero. We can
+also call a checked computation with an empty effect row. For instance,
+`P.next(s) == t` consults the definition of `next` in the module passed as `P`.
+The expansion evaluates the call on ground arguments. Repeated calls within one
+expansion reuse the answer for those arguments.
+
+A binder `v : Sigma[Fin k]` ranges over ordered vectors of `k` symbols of `Sigma`.
+Thus an alphabet of size three gives nine states in `state at[v : Sigma[Fin 2]]`.
+`distinct(v) == 1` selects the six vectors with different entries. To replace
+the oldest entry with a new symbol `z`, we can test `contains(v, z) == 0` and
+move from `at[v]` to `at[snoc(remove_at(v, 0), z)]`. Here `v[0]` is the oldest
+entry. A guard evaluates `&&` and `||` from left to right, so `i < k && v[i] == z`
+can restrict a nonnegative index before projecting the symbol.
 
 ## Separate weights for reused relations
 

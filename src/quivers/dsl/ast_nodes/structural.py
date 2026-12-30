@@ -9,14 +9,14 @@ These are the non-Statement support models used by
 
 from typing import Literal
 
-import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.structural.patterns import PatternSyntax
 
 
-class SortVocabLiteral(dx.Model):
+class SortVocabLiteral(SettledModel):
     """One entry of a data sort's closed vocabulary.
 
     The literal carries its surface text plus a tag so the compiler
@@ -29,7 +29,7 @@ class SortVocabLiteral(dx.Model):
     text: str
 
 
-class SortDecl(dx.Model):
+class SortDecl(SettledModel):
     """One sort within a signature.
 
     `kind` is one of ``"object"``, ``"index"``, ``"data"``. The
@@ -48,7 +48,7 @@ class SortDecl(dx.Model):
     col: int = 0
 
 
-class BoundVariableDecl(dx.Model):
+class BoundVariableDecl(SettledModel):
     """A variable an argument binds: ``x : Term`` or ``x : Term : ty``.
 
     ``name`` is a display name; references inside the argument are by
@@ -61,7 +61,7 @@ class BoundVariableDecl(dx.Model):
     annotation: str | None = None
 
 
-class ArgumentDecl(dx.Model):
+class ArgumentDecl(SettledModel):
     """One argument of a constructor and its binding arity.
 
     ``Term`` is an unbound argument, ``(ty : Type)`` an unbound argument
@@ -77,7 +77,7 @@ class ArgumentDecl(dx.Model):
     written: str | None = None
 
 
-class ConstructorDecl(dx.Model):
+class ConstructorDecl(SettledModel):
     """A typed operation ``name : a_1, ..., a_n -> s`` in a signature.
 
     Each argument ``a_i`` carries its sort and the variables it binds.
@@ -116,7 +116,7 @@ class ConstructorDecl(dx.Model):
         return tuple(argument.sort for argument in self.arguments)
 
 
-class EquationDecl(dx.Model):
+class EquationDecl(SettledModel):
     """One equation of a signature: ``name : lhs = rhs`` or ``lhs ~> rhs``.
 
     The sides are written second-order terms whose names are resolved
@@ -134,7 +134,7 @@ class EquationDecl(dx.Model):
     col: int = 0
 
 
-class VertexKindDecl(dx.Model):
+class VertexKindDecl(SettledModel):
     """A vertex kind in a graph-shaped signature.
 
     Like `SortDecl`, the surface threads ``dim`` and any
@@ -148,7 +148,7 @@ class VertexKindDecl(dx.Model):
     col: int = 0
 
 
-class EdgeKindDecl(dx.Model):
+class EdgeKindDecl(SettledModel):
     """An edge kind in a graph-shaped signature.
 
     ``directed`` is True for ``src -> tgt``, False for ``src -- tgt``.
@@ -162,14 +162,14 @@ class EdgeKindDecl(dx.Model):
     col: int = 0
 
 
-class SortDim(dx.Model):
+class SortDim(SettledModel):
     """A `(sort, dim)` association declared in a encoder/decoder."""
 
     sort: str
     dim: int
 
 
-class EncoderVarInit(dx.Model):
+class EncoderVarInit(SettledModel):
     """One `var_init <var_sort> [from <annot_sort> [as <name>]]` rule.
 
     ``annot_sort=None`` is the unannotated-binder case (no type
@@ -186,7 +186,7 @@ class EncoderVarInit(dx.Model):
     col: int = 0
 
 
-class EncoderRule(dx.Model):
+class EncoderRule(SettledModel):
     """A per-operation encoder function.
 
     The body is a let-expression evaluated in an environment where the
@@ -212,7 +212,7 @@ class EncoderRule(dx.Model):
     col: int = 0
 
 
-class EncoderInitRule(dx.Model):
+class EncoderInitRule(SettledModel):
     """Graph-signature initializer: maps vertex `data` payloads to
     initial vertex embeddings before message passing."""
 
@@ -223,7 +223,7 @@ class EncoderInitRule(dx.Model):
     col: int = 0
 
 
-class EncoderMessageRule(dx.Model):
+class EncoderMessageRule(SettledModel):
     """Graph-signature message: maps a `(src, tgt)` pair on an edge
     kind to a message vector."""
 
@@ -235,7 +235,7 @@ class EncoderMessageRule(dx.Model):
     col: int = 0
 
 
-class EncoderUpdateRule(dx.Model):
+class EncoderUpdateRule(SettledModel):
     """Graph-signature update: maps `(self_embed, aggregated_msgs)`
     to the next vertex embedding, per vertex kind."""
 

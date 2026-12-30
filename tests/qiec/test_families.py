@@ -191,6 +191,16 @@ def test_parameters_constraints_and_ranks_match_the_torch_classes() -> None:
             ):
                 assert (symbolic, rank) == ("real", 1)
                 symbolic = "category_logits"
+            # Torch closes these domains, moving a probability at either end
+            # inside. A relaxed law has no density there.
+            if name in {"ContinuousBernoulli", "RelaxedBernoulli"} and (
+                parameter.name == "probs"
+            ):
+                assert symbolic == "unit_interval"
+                symbolic = "unit_interval_open"
+            if (name, parameter.name) == ("RelaxedOneHotCategorical", "probs"):
+                assert symbolic == "simplex"
+                symbolic = "simplex_open"
             if name in {"Truncated", "TruncatedNormal"} and parameter.name in {
                 "low",
                 "high",

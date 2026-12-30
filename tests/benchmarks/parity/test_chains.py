@@ -193,7 +193,7 @@ FOLD_STEPS = 50
 FOLD = f"""
 object One : FinSet 1
 
-program likelihood(start : Real[Fin {FOLD_STATES}], transition : Real[Fin {FOLD_STATES}, Fin {FOLD_STATES}], emissions : Real[Fin {FOLD_STEPS}, Fin {FOLD_STATES}]) : One -> One
+program likelihood(start : Real[Fin {FOLD_STATES}], transition : Real[Fin {FOLD_STATES}, Fin {FOLD_STATES}], emissions : Real[Fin {FOLD_STEPS}, Fin {FOLD_STATES}]) : One -> Real 1
     let alpha = fold(emissions, start, message -> emission -> map(transition, column -> logsumexp(message + column)) + emission)
     score evidence = logsumexp(alpha)
     let z <- sample Normal(loc=0.0, scale=1.0)

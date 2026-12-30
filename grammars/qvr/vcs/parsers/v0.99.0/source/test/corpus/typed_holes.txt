@@ -1,0 +1,140 @@
+================================================================================
+Value holes in returns, bindings, and annotations
+================================================================================
+
+define pick(b : Bool, x : Int) : Int !{} =
+    if b then
+        return x
+    else
+        return ?fallback
+
+define scaled(x : Real) : Real !{} =
+    let y = ?factor : Real
+    return x * y
+
+define grouped(x : Int) : Int !{} =
+    return (?inner : Int)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_if_computation
+      (let_var
+        (identifier))
+      (qiec_return_computation
+        (let_var
+          (identifier)))
+      (qiec_return_computation
+        (let_hole
+          (identifier)))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_hole
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_return_computation
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_paren
+        (let_hole
+          (identifier)
+          (qiec_type_name
+            (identifier)))))))
+
+================================================================================
+Type holes in parameter and result positions
+================================================================================
+
+define project(p : ?P) : ?P !{} =
+    return ?todo
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_hole
+        (identifier)))
+    (qiec_type_hole
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_hole
+        (identifier)))))
+
+================================================================================
+Declaration holes
+================================================================================
+
+?helper[A : Type](n : Int, a : A) : A !{}
+
+?seed : Int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typed_hole_decl
+    (identifier)
+    (qiec_static_telescope
+      (qiec_type_binder
+        (identifier)
+        (qiec_type_kind)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal)))
+  (typed_hole_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))))

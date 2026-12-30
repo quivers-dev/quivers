@@ -13,8 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli import main
 from quivers.dsl.modules import ModuleError
 from quivers.experiments.data import file_digest
+from quivers.packages.git import GitCache
 from quivers.packages.index import PackageIndexError, parse_entry, render_entry
 from quivers.packages.lockfile import read_lockfile, render_lockfile
 from quivers.packages.release import publish
@@ -498,3 +500,65 @@ _ENTRY = '[package]\nname = "lexicon"\nversion = "1.0.0"\ngit = "u"\ncommit = "c
 def test_a_malformed_index_data_pin_is_refused(text: str, message: str) -> None:
     with pytest.raises(PackageIndexError, match=message):
         parse_entry(text, where="lexicon/1.0.0.toml")
+
+
+def _with_fetched_library(tmp_path: Path, directory: Path) -> Path:
+    """A package, ``app``, that depends on a library in a git repository."""
+    library = write_package(
+        tmp_path / "library",
+        package_manifest("library", "1.0.0"),
+        {"library.lib": LIBRARY.format(value="2.0")},
+    )
+    commit_all(library, "library", tag="v1.0.0")
+    url = bare_clone(library, tmp_path / "library.git")
+    return write_package(
+        directory,
+        package_manifest(
+            "app", "0.1.0", f'library = {{ git = "{url}", rev = "v1.0.0" }}\n'
+        ),
+        {
+            "app.lib": "import library.lib as L\n\n"
+            "export define main() : Real !{} =\n    let v <- L.value()\n    return v\n"
+        },
+    )
+
+
+def test_a_members_tests_find_offline_what_its_fetch_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Mutation caught: a cache chosen by the command and not by the package."""
+    isolate_git(monkeypatch, tmp_path)
+    root = tmp_path / "project"
+    member = _with_fetched_library(tmp_path, root / "packages" / "app")
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/app"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(member)
+    assert main(["lock", "--package", "."]) == 0
+    assert main(["fetch", "--package", "."]) == 0
+    assert (root / ".qvr" / "packages" / "git").is_dir()
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
+    assert main(["test", "--no-cache", "app/lib.qvr"]) == 0, capsys.readouterr()
+    assert not (member / ".qvr" / "packages").exists()
+
+
+def test_a_package_no_workspace_lists_keeps_its_own_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A package outside every workspace, and one below a workspace that does not
+    list it. Mutation caught: the cache of any workspace above the package."""
+    isolate_git(monkeypatch, tmp_path)
+    package = _with_fetched_library(tmp_path, tmp_path / "alone")
+    monkeypatch.chdir(package)
+    assert main(["lock"]) == 0
+    assert (package / ".qvr" / "packages" / "git").is_dir()
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
+    assert main(["test", "--no-cache", "app/lib.qvr"]) == 0, capsys.readouterr()
+
+    (tmp_path / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["library"]\n', encoding="utf-8"
+    )
+    own = package.resolve() / ".qvr" / "packages"
+    assert GitCache.for_package(package).directory == own
+    shared = tmp_path.resolve() / ".qvr" / "packages"
+    assert GitCache.for_package(tmp_path / "library").directory == shared

@@ -15,6 +15,7 @@ from quivers.cli.migrations._features import IdentityProbe, tree_signature
 from quivers.dsl import loads
 from quivers.qiec.kernels import TENSOR_KERNELS
 
+from tests.cli._chain_support import at_head
 from tests.cli._migration_support import parse_at
 
 _FEATURE = next(
@@ -46,7 +47,7 @@ def test_every_probe_checks_with_the_working_builtins(probe: IdentityProbe) -> N
     probe : IdentityProbe
         The probe.
     """
-    loads(probe.source.decode())
+    loads(at_head(probe.source))
 
 
 def test_every_new_builtin_is_a_registered_kernel_and_a_contextual_keyword() -> None:

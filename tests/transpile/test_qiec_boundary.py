@@ -147,7 +147,7 @@ def test_typed_qiec_ir_round_trips_through_didactic_json() -> None:
     [
         "object A : FinSet 3\nobject B : FinSet 2\n",
         _OLD_PROGRAM.rpartition("export prog")[0]
-        + "program other : Resp -> Resp\n    let answer = 1\n    return answer\n",
+        + "program other : Resp -> Int\n    let answer = 1\n    return answer\n",
     ],
 )
 def test_checked_only_lowering_needs_no_target_or_export(text: str) -> None:
@@ -456,7 +456,7 @@ def test_stan_reserved_input_is_distinct_from_its_authored_spelling() -> None:
     program = parse(f"""
 object One : FinSet 1
 
-program names(target : Real, {reserved_spelling} : Real) : One -> One
+program names(target : Real, {reserved_spelling} : Real) : One -> Real 1
     let value = target + {reserved_spelling}
     return value
 

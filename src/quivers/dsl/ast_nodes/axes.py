@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.qiec import (
     QiecIndexExpr,
@@ -70,7 +70,7 @@ class QiecTensorType(QiecTypeExpr):
     kind: Literal["qiec_tensor_type"] = "qiec_tensor_type"
 
 
-class LetAxisBinder(dx.Model):
+class LetAxisBinder(SettledModel):
     """One ``name : T`` binder of a tabulation or a reduction.
 
     Parameters

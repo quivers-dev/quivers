@@ -291,12 +291,14 @@ from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec._deduction_guards import _TermGuard
 from quivers.qiec._slot_normal_forms import SlotNormalForms
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
+from quivers.structural import signature as _signature, patterns as _patterns
+from quivers.structural.theories import judgments as _judgments
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     TextRelationQuery,
+    JudgmentQuery,
     TapeSymbols,
     StringGraphQuery,
     StringGraphBeliefQuery,
@@ -351,6 +353,7 @@ from quivers.qiec.kinds import (
     TypeKind,
     UserIndexSort,
 )
+from quivers.qiec.erasure import ErasedForm
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -565,6 +568,22 @@ _ENUM_CLASSES = (
 )
 
 _NODE_CLASSES = (
+    ErasedForm,
+    _signature.Signature,
+    _signature.Sort,
+    _signature.SortVocabEntry,
+    _signature.Constructor,
+    _signature.BoundVariable,
+    _signature.InheritedSort,
+    _patterns.PatternApplication,
+    _patterns.PatternVariable,
+    _patterns.Metavariable,
+    _judgments.JudgmentArgument,
+    _judgments.JudgmentForm,
+    _judgments.JudgmentRule,
+    _judgments.Atom,
+    _judgments.ContextPattern,
+    _judgments.VariablePattern,
     DistributionFamily,
     FamilyParameter,
     FiniteMessages,
@@ -688,10 +707,10 @@ _NODE_CLASSES = (
     _NodeBoundedDeductionProofs,
     IndexMap,
     IndexMapClause,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     TextRelationQuery,
+    JudgmentQuery,
     TapeSymbols,
     StringGraphQuery,
     StringGraphBeliefQuery,
@@ -987,7 +1006,13 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     ),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset(
-        {"declared_families", "declared_bijectors", "checking", "abstract"}
+        {
+            "declared_families",
+            "declared_bijectors",
+            "checking",
+            "abstract",
+            "erasure",
+        }
     ),
     RulePresentation: frozenset({"laws", "abstract", "total", "normal_forms"}),
     _TermGuard: frozenset({"abstract", "total"}),

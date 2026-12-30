@@ -56,7 +56,7 @@ deduction signature Swapped
 
 QUERIES = """
 define query() : D.WitnessResult !{} =
-    D.Certificate.search(D.weighted_nil, D.done, 100, 1000)
+    D.Certificate.search(D.weighted_nil, D.done, 100, 1000, D.SearchOrder.Earliest)
 
 define replay(proof : D.Certificate) : D.WitnessResult !{} =
     D.Certificate.check(D.weighted_nil, D.done, proof)
@@ -186,7 +186,7 @@ deduction Plain[W = std.semiring.Boolean] : Domain -> Domain
     extends S
 
 define proves(module K : Deduction[W = std.semiring.Boolean] extends Swapped) : Bool !{} =
-    let r <- K.Certificate.search(K.weighted_nil, K.done, 10, 100)
+    let r <- K.Certificate.search(K.weighted_nil, K.done, 10, 100, K.SearchOrder.Earliest)
     case r
         K.WitnessResult.Proved(p) =>
             return true

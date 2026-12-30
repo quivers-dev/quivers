@@ -24,8 +24,13 @@ text: a type's axes and a weight's indices' domains from
 run-time program, and a tabulation's value
 from the target compiler's check of the file (its tabulation observer).
 A functor body is read at its parameters' abstract types and once per
-instance. A site whose v0.97.0 layout depended on the instance (an axis
-over an abstract family) keeps its written order when every instance in
+instance. An ``alphabet`` of a functor's signature is filled only by a type
+that enumerates its symbols, whose axis is named, so every instance laid out
+``Real[Fin m, M.Component]`` with the alphabet's axis first, one in a file
+that imports the functor among them. Such a site is written in that order. A
+site whose v0.97.0 layout depended on the instance (an axis over an abstract
+family, which ``Fin 2`` may fill, or an alphabet's beside another named axis,
+which it may sort before or after) keeps its written order when every instance in
 the unit laid it out as written, and is refused when an instance laid it
 out otherwise, or when two instances disagree, since one spelling cannot
 serve them. A site no instance in the unit reads is noted. A tabulation
@@ -52,7 +57,13 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import offset_of
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._released_layout import (
     released_layout,
 )
-from quivers.qiec.types import AbstractAxisExtent, IndexTerm
+from quivers.dsl.ast_nodes import ObjectDecl, TypeAbstractAlphabet
+from quivers.qiec.types import (
+    AbstractAxisExtent,
+    AxisExtent,
+    IndexTerm,
+    TypeApplication,
+)
 
 __all__: list[str] = []
 
@@ -69,23 +80,61 @@ Layout = tuple[int, ...] | None
 reading whose layout depended on the instance."""
 
 
-def _layout(dimensions: tuple[IndexTerm, ...]) -> Layout:
+def _alphabets(context: FileContext) -> frozenset[str]:
+    """The abstract alphabets of a file's program.
+
+    Parameters
+    ----------
+    context : FileContext
+        The file's place in the unit.
+
+    Returns
+    -------
+    frozenset[str]
+        The names the checking program declares for the ``alphabet`` items
+        of its functors' parameters.
+    """
+    checking = context.unit.flat_program(context.path).checking
+    if checking is None:
+        return frozenset()
+    return frozenset(
+        name
+        for statement in checking.statements
+        if isinstance(statement, ObjectDecl)
+        and isinstance(statement.init, TypeAbstractAlphabet)
+        for name in statement.names
+    )
+
+
+def _layout(dimensions: tuple[IndexTerm, ...], alphabets: frozenset[str]) -> Layout:
     """The layout v0.97.0 gave a reading of a site.
 
     Parameters
     ----------
     dimensions : tuple[IndexTerm, ...]
         The axes the reading denotes, in written order.
+    alphabets : frozenset[str]
+        The program's abstract alphabets (`_alphabets`).
 
     Returns
     -------
     tuple[int, ...] or None
-        The written positions in layout order, or None when an axis is
-        over an abstract family, so that the layout depended on the
-        instance.
+        The written positions in layout order, or None when the layout
+        depended on the instance: an axis is over an abstract type other
+        than an alphabet, or over an alphabet beside an axis named otherwise.
     """
-    if any(isinstance(item, AbstractAxisExtent) for item in dimensions):
-        return None
+    named = {
+        item.axis
+        for item in dimensions
+        if isinstance(item, AxisExtent | AbstractAxisExtent)
+    }
+    for item in dimensions:
+        if isinstance(item, AbstractAxisExtent) and (
+            len(named) > 1
+            or not isinstance(item.axis, TypeApplication)
+            or item.axis.constructor.name not in alphabets
+        ):
+            return None
     return released_layout(dimensions)
 
 
@@ -293,11 +342,13 @@ def released_layouts(view: SchemaView, context: FileContext) -> list[Edit]:
     types: dict[tuple[int, int], list[Layout]] = defaultdict(list)
     weights: dict[tuple[int, int], list[Layout]] = defaultdict(list)
     widths: dict[tuple[int, int], int] = {}
-    for site in context.tensor_sites():
+    sites = context.tensor_sites()
+    alphabets = _alphabets(context)
+    for site in sites:
         if site.form == "tabulation":
             continue
         readings = types if site.form == "type" else weights
-        readings[(site.line, site.column)].append(_layout(site.dimensions))
+        readings[(site.line, site.column)].append(_layout(site.dimensions, alphabets))
         widths[(site.line, site.column)] = len(site.dimensions)
     for (line, column), layouts in sorted(types.items()):
         offset = offset_of(view.source, line, column)
@@ -313,7 +364,7 @@ def released_layouts(view: SchemaView, context: FileContext) -> list[Edit]:
         vid = _weight_vertex(view, offset, widths[(line, column)])
         edits.extend(_decided(view, context, vid, layouts))
     if any(view.kind(vertex.id) == "let_tabulation" for vertex in view.schema.vertices):
-        edits.extend(_tabulations(view, context))
+        edits.extend(_tabulations(view, context, alphabets))
     return edits
 
 
@@ -363,7 +414,9 @@ def _decided(
     return _moves(view, _slots(view, vid), decided)
 
 
-def _tabulations(view: SchemaView, context: FileContext) -> list[Edit]:
+def _tabulations(
+    view: SchemaView, context: FileContext, alphabets: frozenset[str]
+) -> list[Edit]:
     """The binder moves of a file's tabulations, read from its checked program.
 
     Parameters
@@ -372,6 +425,8 @@ def _tabulations(view: SchemaView, context: FileContext) -> list[Edit]:
         The parse of the file.
     context : FileContext
         The file's place in the unit.
+    alphabets : frozenset[str]
+        The program's abstract alphabets (`_alphabets`).
 
     Returns
     -------
@@ -402,7 +457,7 @@ def _tabulations(view: SchemaView, context: FileContext) -> list[Edit]:
     binders: dict[tuple[int, int], int] = {}
     for item in checked.tabulations:
         key = (item.line, item.column)
-        layout = _layout(item.dimensions)
+        layout = _layout(item.dimensions, alphabets)
         binders[key] = item.binders
         if layout is not None and (
             sorted(layout[: item.binders]) != list(range(item.binders))

@@ -10,12 +10,23 @@ differs from it only in the compared property.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
+import torch
 
 from quivers.dsl import loads, parse
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
+from quivers.dsl.compiler._checked_lowerings import using_checked_lowerings
+from quivers.dsl.loading import check_past_codomains
+from quivers.dsl.modules import interpret_source
+from quivers.dsl.program_elaboration import (
+    CODOMAIN_OBSERVER,
+    CodomainFactor,
+    CodomainRefusal,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.qiec.types import render_static
 
 _HEAD = "object Row : FinSet 4\nobject Class : FinSet 3\nobject Dim : FinSet 3\n"
@@ -215,7 +226,7 @@ def test_each_factor_is_compared_with_its_own_name() -> None:
         )
     )
     assert message.startswith(
-        "program 'p' returns 'z' of type Fin 3 at its codomain `Val`"
+        "program 'p' returns 'x' of type Real at its codomain `Class` (`Fin 3`)"
     )
 
 
@@ -277,13 +288,14 @@ def test_no_plate_ranges_over_a_value_set() -> None:
     )
 
 
-@pytest.mark.parametrize("width", [1, 3])
+@pytest.mark.parametrize("width", [2, 3])
 def test_data_sized_axes_take_the_codomain_width(width: int) -> None:
     """A returned vector whose extents only data would size takes the width.
 
     The location vector and the square scale factor of a multivariate
-    normal returned at `Real N` are sized `N`, at width one as at three,
-    so the program's inputs are typed by its codomain.
+    normal returned at `Real N` are sized `N`, so the program's inputs are
+    typed by its codomain. `Real 1` holds tables of single numbers, and
+    leaves the axes to the data (`test_open_widths`).
     """
     source = (
         "object Row : FinSet 4\n"
@@ -359,6 +371,105 @@ def test_a_host_application_is_compared() -> None:
     )
 
 
+def _drawn_at_a_parameter(codomain: str) -> str:
+    """Three programs over a type, each drawing the last at its own parameter."""
+    return (
+        "object Row : FinSet 3\n\n"
+        f"program inner[A : Type](x : A) : Row -> {codomain}\n    return x\n\n"
+        f"program middle[B : Type](y : B) : Row -> {codomain}\n"
+        "    let v <- program inner[B](y)\n    return v\n\n"
+        f"program outer[C : Type](z : C) : Row -> {codomain}\n"
+        "    let w <- program middle[C](z)\n    return w\n\n"
+    )
+
+
+_USER = (
+    "program main(given : {0}) : Row -> {1}\n"
+    "    let r <- program outer[{0}](given)\n    return r\n\nexport main\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("codomain", "argument", "given"),
+    [
+        ("Real 1", "Real", 2.5),
+        ("Real 3", "Real[Fin 3]", [1.0, -2.0, 0.5]),
+        ("Row", "Fin 3", 2),
+        ("Bool", "Bool", True),
+    ],
+    ids=["line", "vector", "finite", "bool"],
+)
+def test_a_program_drawn_at_a_type_parameter_returns_its_value(
+    codomain: str, argument: str, given: float | int | bool | list[float]
+) -> None:
+    """The value passes through every program that is generic in its type."""
+    module = loads(_drawn_at_a_parameter(codomain) + _USER.format(argument, codomain))
+    returned = module.run("main", data={"given": given}).value
+    assert torch.as_tensor(returned).tolist() == given
+
+
+@pytest.mark.parametrize(
+    ("codomain", "argument", "written"),
+    [
+        ("Real 1", "Bool", "`Real[Fin 1]`"),
+        ("Row", "Real", "`Row`"),
+        ("Row", "Fin 4", "`Row`"),
+        ("Bool", "Int", "`Bool`"),
+    ],
+)
+def test_a_program_drawn_at_a_type_parameter_is_compared_at_each_instance(
+    codomain: str, argument: str, written: str
+) -> None:
+    """The programs are accepted, and an instance that does not fit is refused."""
+    generic = _drawn_at_a_parameter(codomain)
+    loads(generic + "export outer\n")
+    for use in (
+        _USER.format(argument, codomain),
+        f"define applied = outer[{argument}](given)\nexport applied\n",
+    ):
+        message = _refusal(generic + use)
+        assert message.startswith("program 'inner', instantiated here, returns ")
+        assert f"at its codomain {written}" in message
+
+
+def test_a_host_application_reaches_a_program_drawn_at_its_parameter() -> None:
+    module = loads(_drawn_at_a_parameter("Real 1") + "export outer\n")
+    module.outer(C="Real")
+    with pytest.raises(QiecDiagnosticError) as raised:
+        module.outer(C="Bool")
+    assert "of type Bool at its codomain `Real[Fin 1]`" in raised.value.message
+
+
+def test_a_draw_at_a_type_parameter_compares_its_determined_factors() -> None:
+    """A factor the caller's parameter does not reach is compared at the draw."""
+    source = (
+        "object Row : FinSet 3\n\n"
+        "program pair[A : Type, D : Type](x : A, k : D) : Row -> Real 1 * Real 1\n"
+        "    return (x, k)\n\n"
+        "program outer[B : Type](z : B, k : {0}) : Row -> Real 1 * Real 1\n"
+        "    let (x, y) <- program pair[B, {0}](z, k)\n    return (x, y)\n\n"
+        "export outer\n"
+    )
+    loads(source.format("Real"))
+    message = _refusal(source.format("Bool"))
+    assert message.startswith("program 'pair', instantiated here, returns 'y' of type ")
+
+
+def test_a_codomain_over_the_parameter_is_compared_in_the_drawing_program() -> None:
+    """`Opt[A]` at `A = B` is `Opt[B]`, which holds `Some(x)` for every `B`."""
+    source = (
+        "object Row : FinSet 3\n\n"
+        "family Opt[A : Type] : Type\n"
+        "    constructor None : Opt[A]\n    constructor Some : A -> Opt[A]\n\n"
+        "program wrap[A : Type](x : A) : Row -> Opt[A]\n"
+        "    let v = Some(x)\n    return v\n\n"
+        "program outer[B : Type](z : B) : Row -> {}\n"
+        "    let w <- program wrap[B](z)\n    return w\n\nexport outer\n"
+    )
+    loads(source.format("Opt[B]"))
+    assert "at its codomain `Opt[Opt[B]]`" in _refusal(source.format("Opt[Opt[B]]"))
+
+
 def test_the_determined_factors_of_a_generic_return_are_compared_at_once() -> None:
     """Only the binder-typed factor waits; a wrong determined one is refused."""
     source = (
@@ -388,7 +499,7 @@ def test_one_product_value_gives_each_factor_its_component() -> None:
     loads(_HEAD + _PAIR + main.format("Val * Class"))
     message = _refusal(_HEAD + _PAIR + main.format("Class * Val"))
     assert message.startswith(
-        "program 'main' returns component 1 of 'y' of type Fin 3 at its codomain `Val`"
+        "program 'main' returns component 0 of 'y' of type Real at its codomain `Class`"
     )
 
 
@@ -534,7 +645,7 @@ def _observed(source: str) -> list[CodomainFactor]:
 
 
 def test_the_observer_sees_each_compared_factor() -> None:
-    """Coordinate and declared-type factors are reported; finite ones are not."""
+    """Each factor is reported with the value it receives."""
     source = (
         _HEAD
         + "object Val : Real 1\nobject Flags : Bool\n\n"
@@ -561,9 +672,11 @@ def test_the_observer_sees_each_compared_factor() -> None:
         for item in records
     ] == [
         ("p", 7, 0, 7, "Val", "x", "Real", ("Real",), "Real", 1, True),
+        ("p", 7, 1, 7, "Class", "z", "Fin 3", ("Fin",), None, None, True),
         ("p", 7, 2, 7, "Flags", "flag", "Bool", ("Bool",), None, None, True),
     ]
-    assert [item.returned_type_written for item in records] == [None, None]
+    assert [item.returned_type_written for item in records] == [None, None, None]
+    assert [item.finite for item in records] == [False, True, False]
 
 
 def test_the_observer_sees_a_refused_factor_before_the_refusal() -> None:
@@ -611,3 +724,149 @@ def test_the_observer_sees_every_factor_of_a_miscounted_return() -> None:
 
 def test_a_generic_return_is_not_observed_at_its_declaration() -> None:
     assert _observed(_GENERIC + "export sub\n") == []
+
+
+@pytest.mark.parametrize("record", [False, True])
+def test_a_finite_result_is_distinct_from_a_plate_of_other_values(record: bool) -> None:
+    """A one-point object holds neither a real nor a pair of reals."""
+    source = (
+        """object Point : FinSet 1
+export record Pair {a : Real, b : Real}
+
+define pair(u : Real, v : Real) : Pair !{} =
+    return {a = u, b = v}
+
+program paired() : Point -> Point
+    let u <- sample Normal(loc=0.0, scale=1.0)
+    let p <- pair(u, u)
+    return """
+        + ("p" if record else "u")
+        + "\n"
+    )
+    message = _refusal(source)
+    assert "Point" in message and "Fin 1" in message
+    assert ("{a : Real, b : Real}" if record else "Real") in message
+    valid = source.replace("-> Point", "-> Pair" if record else "-> Real 1")
+    assert loads(valid).run("paired", seed=0).value is not None
+
+
+def test_finite_results_distinguish_equal_sized_alphabets() -> None:
+    """Cardinality alone does not identify the returned alphabet."""
+    source = """object Left : {a, b}
+object Right : {c, d}
+
+program copy(x) : Left -> Left
+    return x
+"""
+    loads(source)
+    message = _refusal(source.replace("-> Left", "-> Right"))
+    assert "Left" in message and "Right" in message
+
+
+_FINITE_MISMATCHES = {
+    "a real": ("Row", _SCALAR, ""),
+    "a plate of reals": ("Row", _SCALAR.replace("let x <-", "let x : Row <-"), ""),
+    "a vector": ("Dim", _VECTOR, ""),
+    "simplex weights": (
+        "Class",
+        "    let x <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])\n    return x\n",
+        "",
+    ),
+    "a truth value": ("Row", "    return b\n", "(b : Bool)"),
+    "a number": ("Row", "    return k\n", "(k : Int)"),
+    "elements of another size": ("Row", _CLASS_CODES, ""),
+    "two values": ("Row", "    return (b, k)\n", "(b : Bool, k : Int)"),
+    "the second value": (
+        "Class * Class",
+        _CLASS_CODES[:-13] + "    return (z, b)\n",
+        "(b : Bool)",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _FINITE_MISMATCHES)
+def test_no_way_of_checking_accepts_a_value_its_finite_codomain_does_not_hold(
+    case: str,
+) -> None:
+    """Asking for every refusal postpones the refusal and never drops it."""
+    codomain, body, params = _FINITE_MISMATCHES[case]
+    source = _program("", codomain, body, params)
+    assert CODOMAIN_OBSERVER.get() is None
+    message = _refusal(source)
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert raised.value.message == message
+    assert [item.error.message for item in refusals] == [message]
+    assert _refusal(source) == message
+
+
+def _checked_past(source: str, refusals: list[CodomainRefusal]) -> None:
+    check_past_codomains(
+        interpret_source(source), refusals, module_name="source", file_path="<source>"
+    )
+
+
+def test_every_misfit_of_a_module_is_listed_and_the_first_is_raised() -> None:
+    source = (
+        _HEAD
+        + "program p : Row -> Row\n"
+        + _SCALAR
+        + "program q : Row -> Class\n"
+        + _CLASS_CODES
+        + "program r(b : Bool) : Row -> Class\n    return b\n"
+    )
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert [
+        [(factor.program, factor.finite, factor.fits) for factor in item.factors]
+        for item in refusals
+    ] == [[("p", True, False)], [("r", True, False)]]
+    assert raised.value is refusals[0].error
+
+
+class _Kept:
+    """A provider that keeps every lowering made for it, by key."""
+
+    def __init__(self) -> None:
+        self.lowerings: dict[str, CheckedQvrQiec] = {}
+
+    def lowered(self, key: str, lower: Callable[[], CheckedQvrQiec]) -> CheckedQvrQiec:
+        if key not in self.lowerings:
+            self.lowerings[key] = lower()
+        return self.lowerings[key]
+
+
+def test_a_lowering_made_past_a_refusal_is_not_kept() -> None:
+    """A command's cache cannot serve a program the compiler refuses."""
+    source = _program("", "Row", _SCALAR)
+    kept = _Kept()
+    with using_checked_lowerings(kept):
+        with pytest.raises(QiecDiagnosticError):
+            _checked_past(source, [])
+        assert kept.lowerings == {}
+        _refusal(source)
+        assert kept.lowerings == {}
+        loads(_program("", "Class", _CLASS_CODES))
+        assert kept.lowerings
+
+
+def test_a_later_error_is_raised_where_it_occurs() -> None:
+    source = (
+        _HEAD
+        + "program p : Row -> Row\n"
+        + _SCALAR
+        + "define f(x : Real) : Bool !{} =\n    return x\n"
+    )
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert raised.value.code != "qiec-program"
+    assert len(refusals) <= 1
+
+
+def test_a_program_that_fits_passes_with_no_refusal() -> None:
+    refusals: list[CodomainRefusal] = []
+    _checked_past(_program("", "Class", _CLASS_CODES), refusals)
+    assert refusals == []

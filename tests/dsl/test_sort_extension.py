@@ -595,7 +595,7 @@ define given(f : A.F) : S.G !{} =
 define proves(f : A.F, wanted : S.G) : Bool * Bool !{} =
     let start <- given(f)
     let facts = D.weighted_cons(D.true_(start), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.true_(wanted), 100, 10000)
+    let r <- D.Certificate.search(facts, D.true_(wanted), 100, 10000, D.SearchOrder.Earliest)
     let searched <- accepted(r)
     let rows <- D.closure(facts)
     let closed <- derived(rows, wanted)

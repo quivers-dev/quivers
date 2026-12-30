@@ -41,6 +41,7 @@ from quivers.qiec.structural_laws import (
     TermPattern,
     UnitIncoherence,
 )
+from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 type Tree = str | tuple[Tree, Tree]
 """A leaf, or a fork of two trees."""
@@ -590,7 +591,7 @@ def test_a_rule_that_shrinks_at_every_unit_is_no_cycle() -> None:
 
 CERTIFIED = """
 define search() : G.WitnessResult !{} =
-    G.Certificate.search(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, 100, 10000)
+    G.Certificate.search(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, 100, 10000, G.SearchOrder.Earliest)
 
 define replay(proof : G.Certificate) : G.WitnessResult !{} =
     G.Certificate.check(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, proof)
@@ -700,3 +701,122 @@ def test_a_premise_that_is_a_structure_matches_a_fact_of_another_form(
     for fact, expected in (("a", 1.0), (("b", "a"), 1.0), ("b", None)):
         chart = dict(system.run([(_item(fact), torch.tensor(1.0))]).chart.items())
         assert (float(chart[GOAL]) if GOAL in chart else None) == expected
+
+
+_CALCULUS = """import std.semiring
+
+object Domain : FinSet 1
+
+family Formula : Type deriving (Eq, Show)
+    constructor Atom : String -> Formula
+    constructor Over : Formula, Formula -> Formula
+
+theory Unital
+    sorts Structure
+    operations
+        node : Structure, Structure -> Structure
+        empty : Structure
+    equations
+        left_unit : node(empty, x) = x
+        right_unit : node(x, empty) = x
+
+deduction signature Core
+    atoms nothing, need, sub, done
+    constructor hyp : Formula -> Item
+    constructor node : Item, Item -> Item
+    rule demand : need(G, C) |- sub(G)
+    rule left_part : sub(node(X, Y)) |- sub(X)
+    rule right_part : sub(node(X, Y)) |- sub(Y)
+    rule axiom : sub(hyp(A)) |- done(hyp(A), A)
+    rule open : need(G, Over(A, B)) |- need(node(G, hyp(B)), A)
+    rule intro : need(G, Over(A, B)), done(node(G, hyp(B)), A) |- done(G, Over(A, B))
+    rule minor : sub(node(X, Y)), done(X, Over(A, B)) |- need(Y, B)
+    rule over : sub(node(X, Y)), done(X, Over(A, B)), done(Y, B) |- done(node(X, Y), A)
+
+view unital : Unital -> Core
+    Structure => Item
+    node(x, y) => node(x, y)
+    empty => nothing
+
+deduction Lawful[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core, unital
+
+deduction Ruled[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+    rule drop_left : sub(node(nothing, X)), done(X, A) |- done(node(nothing, X), A)
+    rule drop_right : sub(node(X, nothing)), done(X, A) |- done(node(X, nothing), A)
+    rule keep_left : need(node(nothing, X), A) |- need(X, A)
+    rule keep_right : need(node(X, nothing), A) |- need(X, A)
+    rule minor_empty : sub(X), done(X, Over(A, B)) |- need(nothing, B)
+    rule over_empty : sub(X), done(X, Over(A, B)), done(nothing, B) |- done(X, A)
+"""
+
+_A, _B = 'Atom("a")', 'Atom("b")'
+_SEQUENTS = {
+    "an identity from nothing": ("{K}.nothing", f"Over({_A}, {_A})", True),
+    "no proof from nothing": ("{K}.nothing", f"Over({_A}, {_B})", False),
+    "an empty argument": (
+        f"{{K}}.hyp(Over({_A}, Over({_B}, {_B})))",
+        _A,
+        True,
+    ),
+    "an argument written empty": (
+        f"{{K}}.node({{K}}.hyp(Over({_A}, Over({_B}, {_B}))), {{K}}.nothing)",
+        _A,
+        True,
+    ),
+    "a word beside nothing": (
+        f"{{K}}.node({{K}}.nothing, {{K}}.node({{K}}.hyp(Over({_A}, {_B})), {{K}}.hyp({_B})))",
+        _A,
+        True,
+    ),
+    "the other order": (
+        f"{{K}}.node({{K}}.hyp({_B}), {{K}}.hyp(Over({_A}, {_B})))",
+        _A,
+        False,
+    ),
+    "a missing argument": (f"{{K}}.hyp(Over({_A}, {_B}))", _A, False),
+}
+"""Sequents and whether each is derivable, worked out by hand. ``b/b`` holds of
+the empty structure, by its axiom and the unit; ``b`` does not."""
+
+
+def unit_program(deduction: str) -> str:
+    """The sequents decided by one of the two calculi.
+
+    Parameters
+    ----------
+    deduction : str
+        ``Lawful``, whose units are laws, or ``Ruled``, whose units are rules.
+
+    Returns
+    -------
+    str
+        The program, with a test for each sequent.
+    """
+    text = (
+        _CALCULUS
+        + f"""
+define derives(structure : {deduction}.Item, formula : Formula) : Int !{{}} =
+    let facts = {deduction}.weighted_cons({deduction}.need(structure, formula), true, {deduction}.weighted_nil)
+    let result <- {deduction}.Certificate.search(facts, {deduction}.done(structure, formula), 200, 40000, {deduction}.SearchOrder.Earliest)
+    case result
+        {deduction}.WitnessResult.Proved(_) =>
+            return 1
+        {deduction}.WitnessResult.Refuted =>
+            return 0
+        _ =>
+            return -1
+"""
+    )
+    for name, (structure, formula, derivable) in _SEQUENTS.items():
+        call = f"derives({structure.replace('{K}', deduction)}, {formula})"
+        text += f'\ntest "{name}" =\n    expect {call} == {int(derivable)}\n'
+    return text
+
+
+@pytest.mark.parametrize("deduction", ["Lawful", "Ruled"])
+def test_unit_laws_and_unit_rules_decide_the_same_sequents(deduction: str) -> None:
+    """Both give the verdict worked out by hand, and a search that a limit cuts
+    is neither."""
+    assert _outcomes(unit_program(deduction), {}) == dict.fromkeys(_SEQUENTS, "passed")

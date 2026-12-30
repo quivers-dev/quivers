@@ -40,6 +40,7 @@ from quivers.dsl.compiler._options import (
     get_option_value,
     has_option,
 )
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.structural.encoder import (
     Encoder,
     PerOpFn,
@@ -515,6 +516,33 @@ def _build_encoder_from_factory(decl: "EncoderDecl", sig) -> "Encoder":
                 entry_col,
             )
     return factory(**kwargs)
+
+
+def syntax_refusal(error: CompileError, file_path: str) -> QiecDiagnosticError:
+    """The diagnostic of a syntax that does not build.
+
+    Every reader of a syntax before its elaboration reports the refusal of
+    `_signature_from_declaration` by this, as the elaboration does.
+
+    Parameters
+    ----------
+    error : CompileError
+        The refusal.
+    file_path : str
+        The path the diagnostic records.
+
+    Returns
+    -------
+    QiecDiagnosticError
+        The diagnostic, with the refusal's message, code and place.
+    """
+    return QiecDiagnosticError(
+        error.message,
+        code=error.code,
+        file=file_path,
+        line=error.line,
+        column=error.col,
+    )
 
 
 def _signature_from_declaration(decl: SyntaxDecl) -> Signature:

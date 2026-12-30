@@ -37,7 +37,7 @@ from tests.packages._support import LIBRARY, package_manifest, write_package
 
 MODEL = """object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

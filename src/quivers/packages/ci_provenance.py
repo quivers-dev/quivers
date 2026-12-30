@@ -77,8 +77,10 @@ from quivers.packages.provenance import (
     ClaimRelease,
     Export,
     WorkspaceKind,
+    change_level,
     export_digest,
     infer_pairs,
+    label,
     member_relation,
 )
 from quivers.packages.provenance_sources import (
@@ -267,7 +269,7 @@ def _endpoint(value: JsonValue, size: int, where: str) -> JsonObject:
 
 
 def _package_fields(
-    row: JsonObject, where: str, sources: int, targets: int
+    row: JsonObject, where: str, sources: int, targets: int, *, labeled: bool
 ) -> JsonObject:
     pairs: list[JsonValue] = []
     for entry in _array(row, "pairs", where):
@@ -276,10 +278,12 @@ def _package_fields(
         _endpoint(pair.get("source"), sources, f"{label}.source")
         _endpoint(pair.get("target"), targets, f"{label}.target")
         relation = pair.get("relation")
-        if relation not in RELATIONS:
+        if relation not in RELATIONS and (labeled or "relation" in pair):
             raise CiError(f"{label}: invalid relation {relation!r} for {pair}")
-        if (relation == "adapted" and pair.get("change") not in CHANGES) or (
-            relation != "adapted" and "change" in pair
+        if (
+            pair["change"] not in CHANGES or relation in ("same", "renamed")
+            if "change" in pair
+            else labeled and relation == "adapted"
         ):
             raise CiError(f"{label}: invalid change level for {pair}")
         if "note" in pair:
@@ -354,6 +358,8 @@ def _declaration(
     path: Path,
     publisher: str,
     workspace: str,
+    *,
+    labeled: bool,
 ) -> tuple[str, Declaration]:
     where = str(path)
     if not isinstance(value, dict):
@@ -409,7 +415,9 @@ def _declaration(
             raise CiError(f"{where}: no targets")
         _unique([item.uri() for item in targets], f"{where}.targets")
         _unaccounted(row, where)
-        fields = _package_fields(row, where, len(sources), len(targets))
+        fields = _package_fields(
+            row, where, len(sources), len(targets), labeled=labeled
+        )
     elif kind in _MOVES:
         if kind == "package_move":
             targets = tuple(
@@ -536,32 +544,87 @@ def read_declarations(
         A declaration is malformed, duplicated, or names an invalid target
         or witness.
     """
-    if not files:
-        return ()
     _unique(files, "[provenance].claims")
-    version = release.version or members[0].version
-    active: dict[str, Declaration] = {}
-    seen: set[tuple[str, str]] = set()
+    values: list[tuple[Path, JsonValue]] = []
     for relative in files:
         path = (root / relative).resolve()
         if not path.is_relative_to(root.resolve()) or not path.is_file():
             raise CiError(
                 f"{relative}: provenance file must exist inside the repository"
             )
-        try:
-            value: JsonValue = json.loads(
-                path.read_text(encoding="utf-8"),
-                object_pairs_hook=_json_object,
-            )
-        except (OSError, ValueError) as error:
-            raise CiError(f"{relative}: {error}") from error
+        values.append((path, read_declaration_file(path)))
+    return active_declarations(values, release, members)
+
+
+def read_declaration_file(path: Path) -> JsonValue:
+    """Read the JSON value of a declaration file.
+
+    Parameters
+    ----------
+    path : Path
+        The file.
+
+    Returns
+    -------
+    JsonValue
+        Its value.
+
+    Raises
+    ------
+    CiError
+        The file cannot be read, is not JSON, or repeats a key of an object.
+    """
+    try:
+        return json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=_json_object
+        )
+    except (OSError, ValueError) as error:
+        raise CiError(f"{path}: {error}") from error
+
+
+def active_declarations(
+    values: Sequence[tuple[Path, JsonValue]],
+    release: ReleaseSettings,
+    members: Sequence[Member],
+    *,
+    labeled: bool = True,
+) -> tuple[Declaration, ...]:
+    """Validate declarations and select those of the configured release.
+
+    Parameters
+    ----------
+    values : Sequence[tuple[Path, JsonValue]]
+        Each declaration's file, for diagnostics, and its value.
+    release : ReleaseSettings
+        The configured release.
+    members : Sequence[Member]
+        Members at their manifest versions.
+    labeled : bool
+        Whether each pair must state its relation, and its change when it is
+        adapted. `ClaimResolution.prepare` computes those a pair leaves out.
+
+    Returns
+    -------
+    tuple[Declaration, ...]
+        Active declarations, with package claims before the workspace claim.
+
+    Raises
+    ------
+    CiError
+        A declaration is malformed, duplicated, or names an invalid target
+        or witness.
+    """
+    version = release.version or members[0].version
+    active: dict[str, Declaration] = {}
+    seen: set[tuple[str, str]] = set()
+    for path, value in values:
         selected, claim = _declaration(
-            value, path, release.publisher, release.workspace
+            value, path, release.publisher, release.workspace, labeled=labeled
         )
         key = selected, claim.name
         if key in seen:
             raise CiError(
-                f"{relative}: duplicate claim {claim.name} for release {selected}"
+                f"{path}: duplicate claim {claim.name} for release {selected}"
             )
         seen.add(key)
         if selected == version:
@@ -680,6 +743,34 @@ def _ref(view: ProvenanceView, uri: str) -> StrongRef:
 
 def _parties(declaration: Declaration, publisher: str) -> tuple[str, ...]:
     return tuple(sorted({item.publisher for item in declaration.sources} - {publisher}))
+
+
+def completed_declaration(value: JsonObject, claim: ResolvedClaim) -> JsonObject:
+    """A declaration with the relation and the change of every pair.
+
+    Parameters
+    ----------
+    value : JsonObject
+        The declaration as it was written.
+    claim : ResolvedClaim
+        What `ClaimResolution.prepare` resolved it to.
+
+    Returns
+    -------
+    JsonObject
+        The declaration, with those the resolution computed for the pairs
+        that omit them. A declaration without pairs is returned as written.
+    """
+    if "pairs" not in value:
+        return value
+    written = cast(list[JsonObject], value["pairs"])
+    resolved = cast(list[JsonObject], claim.record["pairs"])
+    keys = ("source", "target", "relation", "change", "note")
+    pairs: list[JsonValue] = []
+    for pair, labels in zip(written, resolved, strict=True):
+        labeled = {**labels, **pair}
+        pairs.append({key: labeled[key] for key in keys if key in labeled})
+    return {**value, "pairs": pairs}
 
 
 def _claim_error(claim: Declaration, error: Exception) -> str:
@@ -882,7 +973,33 @@ class ClaimResolution:
             template["dropped"] = list(claim.dropped)
         if claim.from_files:
             template["fromFiles"] = list(claim.from_files)
-        return complete_draft(template, self.interfaces)
+        record = complete_draft(template, self.interfaces)
+        for pair in cast(list[JsonObject], record["pairs"]):
+            self._label(claim, pair)
+        return record
+
+    def _label(self, claim: Declaration, pair: JsonObject) -> None:
+        """Add the relation and the change that a pair with completed symbols omits."""
+        ends: list[InterfaceSymbol] = []
+        for side, releases in (("source", claim.sources), ("target", claim.targets)):
+            end = cast(JsonObject, pair[side])
+            symbols = self.interfaces[releases[cast(int, end["release"])].uri()]
+            ends.extend(
+                item
+                for item in symbols
+                if (item.path, item.kind) == (end["path"], end["kind"])
+            )
+        source, target = ends
+        relation = label(Export.of(source), Export.of(target))
+        if "relation" not in pair:
+            if relation is None:
+                raise CiError(
+                    f"{source.path} is a {source.kind} and {target.path} is a "
+                    f"{target.kind}; a kind change is a drop and a new symbol"
+                )
+            pair["relation"] = relation
+        if relation == pair["relation"] == "adapted" and "change" not in pair:
+            pair["change"] = change_level(source, target)
 
     def _move(self, item: Declaration, *, planned: bool) -> JsonObject:
         source, target = item.sources[0], item.targets[0]

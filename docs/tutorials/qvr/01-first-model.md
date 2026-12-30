@@ -44,7 +44,7 @@ $$
     ```qvr
     object Item : FinSet 100
 
-    program regression : Item -> Item
+    program regression : Item -> Real 1
         let sigma  <- sample HalfNormal(scale=1.0)
         let beta_0 <- sample Normal(loc=0.0, scale=5.0)
         let beta_1 <- sample Normal(loc=0.0, scale=2.0)
@@ -89,7 +89,7 @@ The QVR declarations, in order:
 | Declaration | Meaning |
 |---|---|
 | `object Item : FinSet 100` | A finite set `Item` of size 100 that indexes the rows of the data. |
-| `program regression : Item -> Item` | A probabilistic program with domain `Item` and codomain `Item`. |
+| `program regression : Item -> Real 1` | A probabilistic program with domain `Item` and codomain `Real 1`. |
 | `let sigma <- sample HalfNormal(scale=1.0)` | Draw a latent variable, as `pm.HalfNormal(...)` in PyMC or `numpyro.sample(...)` in NumPyro. |
 | `let mu = beta_0 + beta_1 * x_design` | A deterministic binding. `x_design` is bound nowhere in the program, so the compiler records it as a *data input*: a name the program reads but does not bind, given at run time with the observations (Stan's `data` block plays the same part). |
 | `observe y : Item <- Normal(loc=mu, scale=sigma)` | A vectorized observe statement, one draw for each element of `Item`. At inference time `y` takes its observed value, and the step adds its log likelihood to the program's log joint density. |
@@ -139,7 +139,7 @@ from quivers.inference import AutoNormalGuide, ELBO, SVI
 REGRESSION_SRC = """
 object Item : FinSet 100
 
-program regression : Item -> Item
+program regression : Item -> Real 1
     let sigma <- sample HalfNormal(scale=1.0)
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)

@@ -169,6 +169,7 @@ _qvr_qiec_host_math.update(
         "real_to_int": lambda value: jnp.trunc(value).astype(jnp.int32),
         "select_real": jnp.where,
         "select_int": jnp.where,
+        "select_bool": jnp.where,
         "bool_to_real": lambda value: jnp.asarray(value).astype(jnp.result_type(float)),
         "bool_to_int": lambda value: jnp.asarray(value).astype(jnp.int32),
         "erf": _qvr_qiec_jax_special.erf,

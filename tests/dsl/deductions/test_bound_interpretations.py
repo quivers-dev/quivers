@@ -17,6 +17,7 @@ from quivers.dsl.ast_nodes import QiecInterpretationDecl
 from quivers.dsl.loading import check_module_language
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 CALCULI = """import std.semiring
@@ -83,7 +84,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)
         return 10000 * (index + 1)
 
     export define measure(goal : K.Item, facts : K.WeightedItems) : Int !{} =
-        let result <- K.Certificate.search(facts, goal, 20, 1000)
+        let result <- K.Certificate.search(facts, goal, 20, 1000, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -115,7 +116,7 @@ define given(item : Longer.Item, index : Int) : Int !{} =
     return 10000 * (index + 1)
 
 define measured(goal : Longer.Item, facts : Longer.WeightedItems) : Int !{} =
-    let result <- Longer.Certificate.search(facts, goal, 20, 1000)
+    let result <- Longer.Certificate.search(facts, goal, 20, 1000, Longer.SearchOrder.Earliest)
     case result
         Longer.WitnessResult.Proved(proof) =>
             direct(proof)
@@ -478,7 +479,7 @@ module X = Sizes(Words)
 module P = Sizes(Plain)
 
 define read(tokens : String[Fin 1]) : Int !{} =
-    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.a, 10, 100)
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.a, 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             X.size(proof)
@@ -570,7 +571,7 @@ module Sums(K : Deduction[W = std.semiring.Boolean] extends Counting)
         return 0
 
     export define total(facts : K.WeightedItems, goal : K.Item) : Int !{} =
-        let result <- K.Certificate.search(facts, goal, 20, 1000)
+        let result <- K.Certificate.search(facts, goal, 20, 1000, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 sum(proof)
@@ -623,7 +624,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)
         axiom fact = nought
 
     export define measure(goal : K.Item) : Int !{} =
-        let result <- K.Certificate.search(K.weighted_nil, goal, 10, 100)
+        let result <- K.Certificate.search(K.weighted_nil, goal, 10, 100, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -652,7 +653,7 @@ import library as L
 module Here = L.Sizes(D.Longer)
 
 define folded(goal : D.Longer.Item) : Int !{} =
-    let result <- D.Longer.Certificate.search(D.Longer.weighted_nil, goal, 20, 1000)
+    let result <- D.Longer.Certificate.search(D.Longer.weighted_nil, goal, 20, 1000, D.Longer.SearchOrder.Earliest)
     case result
         D.Longer.WitnessResult.Proved(proof) =>
             Here.size(proof)
@@ -711,3 +712,138 @@ def test_the_run_time_program_has_the_instances_alone() -> None:
         "Longer": [*shared, "grow", "fact"],
     }
     assert flat.module.bounds == ()
+
+
+def test_bound_certificate_fields_follow_the_telescope_of_each_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check the private slots against two public certificate families.
+
+    The first premise of join introduces Y before X. The second premise
+    introduces M after both, and the conclusion reuses X and Y in reverse
+    order. The extension adds a rule, so it can have more nodes than the
+    bound. Its extra node must not become a case of the generic proof.
+    """
+    from quivers.dsl import _deduction_interpretations as interpretations, loads
+    from quivers.dsl.compiler._deduction_presentation import deduction_presentation
+    from quivers.qiec.types import INT, IndexBinder, TypeApplication
+
+    source = """import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Core
+    atoms a, b, seed, pair, target
+    constructor tag : Nat, Item -> Item
+    rule zero : |- seed(a)
+    rule one : seed(X) |- pair(X, b)
+    rule join : pair(Y, X), tag(M, X) |- target(X, Y)
+
+deduction Base[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+
+deduction Extra[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+    rule another : |- tag(1, b)
+
+module Count(K : Deduction[W = std.semiring.Boolean] extends Core)
+    export interpret count : K -> Int
+        axiom fact = nil
+        rule zero = nil
+        rule one = identity
+        rule join = combine
+        rule another = nil
+
+    define nil() : Int !{} =
+        return 0
+
+    define identity(n : Int) : Int !{} =
+        return n
+
+    define combine(x : K.Item, y : K.Item, m : Int, l : Int, r : Int) : Int !{} =
+        return l + m + r
+
+define unknown(module K : Deduction[W = std.semiring.Boolean] extends Core, p : K.Certificate) : Bool !{} =
+    case p
+        _ =>
+            return true
+
+module P = Count(Base)
+module Q = Count(Extra)
+"""
+    original = interpretations.bound_slots
+    seen = []
+
+    def capture(elaborator, bound):
+        slots, certificate = original(elaborator, bound)
+        presentation = deduction_presentation(
+            bound.declaration, defer_guards=True
+        ).presentation
+        assert [
+            [b.name for b in r.telescope if isinstance(b, IndexBinder)]
+            for r in presentation.rules
+        ] == [[], ["X"], ["Y", "X", "M"]]
+        seen.append(slots)
+        return slots, certificate
+
+    monkeypatch.setattr(interpretations, "bound_slots", capture)
+    module = loads(source).qiec
+    assert module is not None
+    (slots,) = seen
+    assert slots.extensible
+    assert [node.name for node in slots.nodes] == [
+        "Certificate.fact",
+        "Certificate.rule.zero",
+        "Certificate.rule.one",
+        "Certificate.rule.join",
+    ]
+    constructors = {c.name: c for c in module.constructors}
+    assert "Extra.Certificate.rule.another" in constructors
+    assert "Base.Certificate.rule.another" not in constructors
+    for node in slots.nodes:
+        for name in ("Base", "Extra"):
+            concrete = constructors[f"{name}.{node.name}"]
+            assert [f.name for f in node.fields] == [f.name for f in concrete.fields]
+            for abstract, actual in zip(node.fields, concrete.fields, strict=True):
+                if abstract.type == INT:
+                    assert actual.type == INT
+                else:
+                    assert isinstance(abstract.type, TypeApplication)
+                    assert isinstance(actual.type, TypeApplication)
+                    sort = abstract.type.constructor.name.removeprefix("main.Count#K:")
+                    assert sort in {"Item", "Certificate"}
+                    assert actual.type.constructor.name == f"{name}.{sort}"
+
+
+@pytest.mark.parametrize("target", available_targets())
+def test_a_target_treats_an_instance_as_the_interpretation_over_its_argument(
+    target: str,
+) -> None:
+    """A program that calls the fold through the functor and one that calls the
+    interpretation written over the argument get the same refusal, which names
+    the capability the target lacks. Mutation caught: a target that reads the
+    instance as another construct, or drops it."""
+    program = """
+object Trial : FinSet 1
+object Count : Int
+
+program scored() : Trial -> Count
+    let n <- {call}(Longer.more, Longer.weighted_nil)
+    return n
+
+export scored
+"""
+    sources = (
+        CALCULI
+        + SIZES
+        + "\nmodule R = Sizes(Longer)\n"
+        + program.format(call="R.measure"),
+        CALCULI + DIRECT + program.format(call="measured"),
+    )
+    refusals = []
+    for source in sources:
+        flat = interpret_source(source, loader=MappingLoader({}))
+        with pytest.raises(UnsupportedConstruct, match="deduction-outcomes") as raised:
+            transpile(flat.module, target=target)
+        refusals.append(str(raised.value))
+    assert refusals[0] == refusals[1]

@@ -244,12 +244,6 @@ syntax Colors
 decoder D : Colors [depth=1, max_candidates=2]
     body |-> recursive
 
-instance random : Random
-
-define draw_color(code : Real[Fin 2]) : Colors.Term !{random} =
-    let law <- D.law(code)
-    perform random.sample[Colors.Term](site("color"), law)
-
 define read_color(color : Colors.Term) : Real !{} =
     case color motive => Real
         Red =>
@@ -261,7 +255,7 @@ object Input : FinSet 1
 object Out : Real 1
 
 program measure(code : Real[Fin 2]) : Input -> Out
-    let color <- draw_color(code)
+    let color <- sample D.law(code)
     let center <- read_color(color)
     observe response <- Normal(loc=center, scale=1.0)
     return center
@@ -281,6 +275,11 @@ both the encoder computation and the decoder’s log probability.
 
 The call takes one code and returns a `Sampleable[Colors.Term]`,
 which also admits `log_prob(law, color)` and replay at the same site.
+A program step draws from the call, from a name bound to it by
+`let law <- D.law(code)`, or from a function that returns it. The site
+holds one term, so the step takes no index annotation and no `over` or
+`iid_over` axes. `Mixture`, `Restrict`, `Truncated`, and `Transformed`
+are built from laws of numbers and take no law of terms.
 The bound is carried in the checked request. Running serialized QIEC
 requires the compiled decoder attachment with the same carrier and
 bound. The namespaced values coexist with the opaque term type used

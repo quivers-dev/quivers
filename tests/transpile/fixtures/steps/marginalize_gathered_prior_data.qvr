@@ -6,7 +6,7 @@ object Doc : FinSet 2
 object Topic : FinSet 2
 object Vocab : FinSet 3
 object Token : FinSet 6
-program lda : Token -> Token
+program lda : Token -> Int
     let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
     let phi : Topic <- sample Dirichlet(concentration=0.5) [over=Vocab, iid_over=Topic]
     let theta_tok = theta[doc_idx]

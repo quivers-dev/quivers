@@ -1,0 +1,23 @@
+===================
+Fixed relation scores
+===================
+
+#! A score with a live runtime relation.
+define pair : Real = pair_weight()
+define conditional : LogWeight = conditional_log_prob()
+
+---
+
+(source_file
+  (score_binding_decl
+    (doc_comment_group
+      (doc_comment))
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (relation_score_operation))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (relation_score_operation)))

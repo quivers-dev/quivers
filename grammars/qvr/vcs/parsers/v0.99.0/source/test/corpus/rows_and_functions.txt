@@ -1,0 +1,436 @@
+==================
+Record and variant types, row binders, and predicates
+==================
+
+record WorldModel {facts : Real, prior : Real}
+
+record Weighted[r : Row] {weight : Real | r}
+
+define merge[r : Row, s : Row, t : Row, r ++ s ~ t, {prior : Real} <= t](x : {| r}, y : {| s}) : {| t} !{} =
+    return x ++ y
+
+define pick(v : <event, slider : Real * Real>) : <event, slider : Real * Real | r> !{} =
+    return v
+
+---
+
+(source_file
+  (record_decl
+    (identifier)
+    (qiec_record_type
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier)))))
+  (record_decl
+    (identifier)
+    (qiec_static_telescope
+      (qiec_type_binder
+        (identifier)
+        (qiec_row_kind)))
+    (qiec_record_type
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (identifier)))
+  (computation_decl
+    (identifier)
+    (qiec_static_telescope
+      (qiec_type_binder
+        (identifier)
+        (qiec_row_kind))
+      (qiec_type_binder
+        (identifier)
+        (qiec_row_kind))
+      (qiec_type_binder
+        (identifier)
+        (qiec_row_kind))
+      (qiec_row_predicate
+        (identifier)
+        (identifier)
+        (identifier))
+      (qiec_row_predicate
+        (qiec_record_type
+          (qiec_row_field
+            (identifier)
+            (qiec_type_name
+              (identifier))))
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_record_type
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_record_type
+        (identifier)))
+    (qiec_record_type
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier)))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_variant_type
+        (qiec_row_field
+          (identifier))
+        (qiec_row_field
+          (identifier)
+          (qiec_product_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier))))))
+    (qiec_variant_type
+      (qiec_row_field
+        (identifier))
+      (qiec_row_field
+        (identifier)
+        (qiec_product_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier))))
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))
+
+==================
+Record, projection, extension, restriction, and concatenation values
+==================
+
+define fields(w : {facts : Real, prior : Real}) : Real !{} =
+    let built = {facts = 1.0, prior = 0.5}
+    let wider = {w with weight = 2.0}
+    let narrow = wider \ weight
+    let both = {a = 1} ++ {b = 2}
+    return w.prior + built.facts
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_record_type
+        (qiec_row_field
+          (identifier)
+          (qiec_type_name
+            (identifier)))
+        (qiec_row_field
+          (identifier)
+          (qiec_type_name
+            (identifier)))))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_record
+        (let_record_field
+          (identifier)
+          (let_literal
+            (float)))
+        (let_record_field
+          (identifier)
+          (let_literal
+            (float))))
+      (qiec_pure_binding
+        (qiec_local_binding
+          (identifier))
+        (let_record
+          (let_var
+            (identifier))
+          (let_record_field
+            (identifier)
+            (let_literal
+              (float))))
+        (qiec_pure_binding
+          (qiec_local_binding
+            (identifier))
+          (let_binop
+            (let_var
+              (identifier))
+            (let_var
+              (identifier)))
+          (qiec_pure_binding
+            (qiec_local_binding
+              (identifier))
+            (let_binop
+              (let_record
+                (let_record_field
+                  (identifier)
+                  (let_literal
+                    (integer))))
+              (let_record
+                (let_record_field
+                  (identifier)
+                  (let_literal
+                    (integer)))))
+            (qiec_return_computation
+              (let_binop
+                (let_var
+                  (identifier))
+                (let_var
+                  (identifier))))))))))
+
+==================
+Injections and first-class cases
+==================
+
+define injections() : <event, slider : Real * Real> -> Real !{} =
+    let e = <event>
+    let s = <slider = (0.2, 0.4)>
+    let n = <count = 3>
+    return case { event => 0.0, slider(p) => p[0] } ++ case { graded(g) => g }
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_function_type
+      (qiec_variant_type
+        (qiec_row_field
+          (identifier))
+        (qiec_row_field
+          (identifier)
+          (qiec_product_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier)))))
+      (qiec_type_name
+        (identifier)))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_injection
+        (identifier))
+      (qiec_pure_binding
+        (qiec_local_binding
+          (identifier))
+        (let_injection
+          (identifier)
+          (let_tuple
+            (let_literal
+              (float))
+            (let_literal
+              (float))))
+        (qiec_pure_binding
+          (qiec_local_binding
+            (identifier))
+          (let_injection
+            (identifier)
+            (let_literal
+              (integer)))
+          (qiec_return_computation
+            (let_binop
+              (let_case_value
+                (let_case_branch
+                  (identifier)
+                  (let_literal
+                    (float)))
+                (let_case_branch
+                  (identifier)
+                  (identifier)
+                  (let_index
+                    (let_var
+                      (identifier))
+                    (let_literal
+                      (integer)))))
+              (let_case_value
+                (let_case_branch
+                  (identifier)
+                  (identifier)
+                  (let_var
+                    (identifier)))))))))))
+
+==================
+Function types with effect rows and local definitions
+==================
+
+define apply_twice(f : Real -> Real !{score}, x : Real) : Real !{score} =
+    let y <- f(x)
+    let z <- f(y)
+    return z
+
+define pure_result() : Real -> Real !{} =
+    return x -> x + 1.0
+
+define effectful_result() : Real -> Real !{score} !{} =
+    return step
+
+define local_sum(x : Real) : Real !{} =
+    let y <- double(x)
+    return y
+where
+    define double(z : Real) : Real !{} =
+        return z + z
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_effectful_function_type
+        (qiec_function_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier)))
+        (qiec_effect_row
+          (qiec_effect_row_literal
+            (qiec_row_entry
+              (identifier))))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal
+        (qiec_row_entry
+          (identifier))))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier)))
+      (qiec_bind_computation
+        (qiec_local_binding
+          (identifier))
+        (qiec_call_computation
+          (identifier)
+          (let_var
+            (identifier)))
+        (qiec_return_computation
+          (let_var
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_function_type
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier)))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_lambda
+        (identifier)
+        (let_binop
+          (let_var
+            (identifier))
+          (let_literal
+            (float))))))
+  (computation_decl
+    (identifier)
+    (qiec_effectful_function_type
+      (qiec_function_type
+        (qiec_type_name
+          (identifier))
+        (qiec_type_name
+          (identifier)))
+      (qiec_effect_row
+        (qiec_effect_row_literal
+          (qiec_row_entry
+            (identifier)))))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier))))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier)))
+      (qiec_return_computation
+        (let_var
+          (identifier))))
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))))))
+
+==================
+Record field defaults
+==================
+
+record Limits {states : Int, tolerance : Real = 1e-13, iterations : Int = 10 * 10}
+
+---
+
+(source_file
+  (record_decl
+    (identifier)
+    (qiec_record_type
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (let_literal
+          (float)))
+      (qiec_row_field
+        (identifier)
+        (qiec_type_name
+          (identifier))
+        (let_binop
+          (let_literal
+            (integer))
+          (let_literal
+            (integer)))))))

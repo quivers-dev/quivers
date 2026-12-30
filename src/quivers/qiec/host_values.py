@@ -41,6 +41,7 @@ import torch
 
 from quivers._positions import everywhere
 from quivers._values import HeldValue
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
@@ -59,6 +60,7 @@ from quivers.qiec.numbers import (
     number_kind,
 )
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
+from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     BOOL,
     IndexLiteral,
@@ -71,6 +73,7 @@ from quivers.qiec.types import (
     UNIT,
     is_type,
     fin_extent,
+    fin_type,
     render_static,
     sum_summands,
 )
@@ -516,7 +519,6 @@ def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
     if not isinstance(extent, IndexLiteral) or not isinstance(extent.value, int):
         return
     size = extent.value
-    expected = render_static(element)
 
     def hold(item: object, where: str) -> None:
         """Refuse an entry, or an entry of an array, outside the extent.
@@ -551,14 +553,35 @@ def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
                 and not 0 <= int(item) < size
             )
         if outside:
-            raise HostValueError(
-                where,
-                expected,
-                f"{_json(item)} is outside {expected}, whose {size} elements are "
-                f"the positions 0 to {size - 1}",
-            )
+            raise outside_extent(where, _json(item), size)
 
     hold(value, path)
+
+
+def outside_extent(path: str, given: str, size: int) -> HostValueError:
+    """The refusal of a number that is no position of ``Fin n``.
+
+    Parameters
+    ----------
+    path : str
+        The path of the number.
+    given : str
+        The number, as the refusal shows it.
+    size : int
+        The number of elements.
+
+    Returns
+    -------
+    HostValueError
+        The refusal, for the caller to raise.
+    """
+    expected = render_static(fin_type(IndexLiteral(value=size, sort=NAT)))
+    return HostValueError(
+        path,
+        expected,
+        f"{given} is outside {expected}, whose {size} elements are "
+        f"the positions 0 to {size - 1}",
+    )
 
 
 def _family_shape(
@@ -748,80 +771,35 @@ def host_sum(registry: KernelRegistry, type_: TypeExpr) -> TypeApplication | Non
         The first sum the value reaches, in the order the value is read,
         or None when it reaches none.
     """
-    return _reached_sum(registry, type_, frozenset())
 
+    def opened(applied: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with the constructors a host value has.
 
-def _reached_sum(
-    registry: KernelRegistry, type_: TypeExpr, visiting: frozenset[TypeApplication]
-) -> TypeApplication | None:
-    """The first sum a host value at a type reaches.
+        Parameters
+        ----------
+        applied : TypeApplication
+            The application.
 
-    Parameters
-    ----------
-    registry : KernelRegistry
-        The module's declarations.
-    type_ : TypeExpr
-        The type.
-    visiting : frozenset[TypeApplication]
-        The family types enclosing this one, so a recursive family is read
-        once.
-
-    Returns
-    -------
-    TypeApplication or None
-        The sum, or None.
-    """
-    if isinstance(type_, TypeApplication) and sum_summands(type_) is not None:
-        return type_
-    if isinstance(type_, RecordType | VariantType):
-        parts: tuple[TypeExpr, ...] = tuple(field.type for field in type_.row.fields)
-    elif (shape := tensor_shape(type_)) is not None and shape[1]:
-        parts = (shape[0],)
-    elif isinstance(type_, TypeApplication) and type_ not in visiting:
-        reading = _family_shape(registry, type_)
+        Returns
+        -------
+        OpenedFamily or None
+            The family, or ``None`` for a type that is no declared family's.
+        """
+        reading = _family_shape(registry, applied)
         if reading is None:
-            parts = tuple(item for item in type_.arguments if is_type(item))
-        else:
-            parts = tuple(
-                field
-                for constructor in reading[1]
-                for field in _declared_field_types(registry, constructor, type_)
-            )
-            visiting = visiting | {type_}
-    else:
-        parts = ()
-    for part in parts:
-        found = _reached_sum(registry, part, visiting)
-        if found is not None:
-            return found
-    return None
+            return None
+        return OpenedFamily(
+            family=registry.family_for_type(applied), constructors=reading[1]
+        )
 
-
-def _declared_field_types(
-    registry: KernelRegistry, constructor: ConstructorDecl, type_: TypeApplication
-) -> tuple[TypeExpr, ...]:
-    """A constructor's field types, at the family type's arguments where it has them.
-
-    Parameters
-    ----------
-    registry : KernelRegistry
-        The module's declarations.
-    constructor : ConstructorDecl
-        The constructor.
-    type_ : TypeApplication
-        The family type.
-
-    Returns
-    -------
-    tuple of TypeExpr
-        Each field's type with the family's parameters substituted, or as
-        declared for an indexed family, whose fields are typed under its
-        indices.
-    """
-    family = registry.family_for_type(type_)
-    if family.indices or constructor.telescope:
-        return tuple(field.type for field in constructor.fields)
-    return _field_types(registry, constructor, type_, "$")
+    return next(
+        (
+            held
+            for held in HeldTypes(opened).types_in(type_)
+            if isinstance(held, TypeApplication) and sum_summands(held) is not None
+        ),
+        None,
+    )
 
 
 def position_count(registry: KernelRegistry, type_: TypeExpr) -> int | None:

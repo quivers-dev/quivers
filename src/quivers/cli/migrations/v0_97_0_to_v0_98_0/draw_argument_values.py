@@ -10,9 +10,11 @@ kept. The default of a morphism is not a draw's argument and keeps its rule.
 
 No word becomes a keyword. A word that begins a value expression, such as
 ``factor`` or ``not``, is still a name where an argument is one, and still
-names a parameter. Two released readings of such a word are lost, and the
-hop refuses each where it is written: a call of a distribution with that
-name, and an index of a table with that name.
+names a parameter; a word that is itself a value, such as ``true``, is
+another row's (`literal_binders`). Two released readings of a word that
+begins an expression are lost, and the hop refuses each where it is
+written: a call of a distribution with that name, and an index of a table
+with that name.
 """
 
 from __future__ import annotations

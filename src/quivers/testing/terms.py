@@ -59,22 +59,31 @@ from quivers.dsl.let_expr_traversal import free_let_names
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _Elaborator
 from quivers.dsl.term_elaboration import checked_elaborator, elaborated_value
+from quivers.qiec._judgment_query import stated_contexts
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
-from quivers.qiec.effects import EffectRow
-from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
+from quivers.qiec.effects import EffectRow, render_named_static
+from quivers.qiec.evaluator import (
+    RuntimeClosure,
+    RuntimeConstructor,
+    RuntimeRecord,
+    RuntimeVariant,
+)
 from quivers.core.exact import InexactOperation, RationalTensor, decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
+    RuntimeConfiguration,
+    _check_expression,
+    _run_selected,
     parse_static_argument,
     parse_static_arguments,
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.names import (
     MEMBER_SEPARATOR,
     ValueReading,
@@ -258,7 +267,7 @@ def _describe_value(value: TestValue) -> str:
     -------
     str
         ``a number``, ``a truth value``, ``a string``, ``a data value``,
-        ``a record``, or ``a tuple or tensor of n entries``, which a test
+        ``a record``, ``a variant``, or ``a tuple or tensor of n entries``, which a test
         reads alike.
     """
     if isinstance(value, bool):
@@ -275,6 +284,8 @@ def _describe_value(value: TestValue) -> str:
         return "a data value"
     if isinstance(value, RuntimeRecord):
         return "a record"
+    if isinstance(value, RuntimeVariant):
+        return "a variant"
     return f"a {type(value).__name__}"
 
 
@@ -602,6 +613,7 @@ class TermEvaluator:
         self.computations: dict[str, NamedComputation] = {
             computation.name: computation for computation in module.computations
         }
+        self._contexts = stated_contexts(module.computations)
         self.programs: frozenset[str] = frozenset(
             point.name for point in entry_points(module) if point.kind == "program"
         )
@@ -620,6 +632,21 @@ class TermEvaluator:
             if family is not None and MEMBER_SEPARATOR not in local:
                 spelled = member_name(family.name, local)
                 self.constructors.setdefault(spelled, constructor)
+
+    def _written(self, type_: TypeExpr) -> str:
+        """A type as a message about a test writes it.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        str
+            The type, each instance in a function's row by its source name.
+        """
+        return render_named_static(type_, instance_names(self.module))
 
     # ------------------------------------------------------------------
     # terms
@@ -778,6 +805,9 @@ class TermEvaluator:
         if isinstance(term, LetExprIndex):
             return self._entry(term, scope)
         if isinstance(term, LetExprCall):
+            stated = self._contexts.get((term.func, len(term.args)))
+            if stated is not None:
+                term = term.with_(func=stated)
             if term.func in self.programs or self._reading(term.func) is not None:
                 return self._call_typed(term, scope, expected)
             return self._applied_builtin(term, scope)
@@ -972,10 +1002,13 @@ class TermEvaluator:
                     line,
                     col,
                 )
-            cached = (
-                self.module.with_(computations=(*self.module.computations, named)),
-                named,
-            )
+            # Keep a checked first-order value beside the module. It
+            # adds no calls and has no handlers to attach. Other forms
+            # still run as declarations in a checked extension.
+            owner = self.module
+            if not _check_expression(owner, named):
+                owner = owner.with_(computations=(*owner.computations, named))
+            cached = (owner, named)
             self._elaborations[key] = cached
         extended, named = cached
         arguments = tuple(
@@ -983,14 +1016,24 @@ class TermEvaluator:
             for local in named.parameters
         )
         try:
-            result, _ = run_drawing(
-                extended,
-                named.name,
-                arguments,
-                record_trace=False,
-                fuel=self.settings.fuel,
-                numbers=self.settings.numbers,
-            )
+            if extended is self.module:
+                result = _run_selected(
+                    extended,
+                    named,
+                    arguments,
+                    config=RuntimeConfiguration(),
+                    fuel=self.settings.fuel,
+                    numbers=self.settings.numbers,
+                )
+            else:
+                result, _ = run_drawing(
+                    extended,
+                    named.name,
+                    arguments,
+                    record_trace=False,
+                    fuel=self.settings.fuel,
+                    numbers=self.settings.numbers,
+                )
         except ExecutionFailure as failure:
             raise TermError(
                 f"{form} failed: {failure.diagnostic.message}", line, col
@@ -1702,14 +1745,14 @@ class TermEvaluator:
         if not isinstance(held.value, RuntimeClosure):
             raise TermError(
                 f"{term.func!r} returns no function, where a function of type "
-                f"{render_static(expected)} is expected",
+                f"{self._written(expected)} is expected",
                 term.line,
                 term.col,
             )
         if not _function_fits(held.type, expected):
             raise TermError(
-                f"{term.func!r} returns a function of type {render_static(held.type)}, "
-                f"where one of type {render_static(expected)} is expected",
+                f"{term.func!r} returns a function of type {self._written(held.type)}, "
+                f"where one of type {self._written(expected)} is expected",
                 term.line,
                 term.col,
             )
@@ -1771,7 +1814,7 @@ class TermEvaluator:
         ):
             raise TermError(
                 f"computation {term.name!r} is not a function of type "
-                f"{render_static(expected)}",
+                f"{self._written(expected)}",
                 term.line,
                 term.col,
             )
@@ -1780,7 +1823,7 @@ class TermEvaluator:
         ]
         if missing:
             raise TermError(
-                f"the function type {render_static(expected)} does not determine "
+                f"the function type {self._written(expected)} does not determine "
                 f"{', '.join(missing)} of computation {term.name!r}",
                 term.line,
                 term.col,
@@ -1798,7 +1841,7 @@ class TermEvaluator:
         ):
             raise TermError(
                 f"computation {term.name!r} performs effects a function of type "
-                f"{render_static(expected)} may not",
+                f"{self._written(expected)} may not",
                 term.line,
                 term.col,
             )
@@ -1862,7 +1905,7 @@ class TermEvaluator:
         if function_domain(parameters) != expected.parameter:
             raise TermError(
                 f"constructor {term.name!r} is not a function of type "
-                f"{render_static(expected)}",
+                f"{self._written(expected)}",
                 term.line,
                 term.col,
             )
@@ -2361,7 +2404,7 @@ class TermEvaluator:
             return expected
         if expected is not None and expected not in (BOOL, INT, STRING, UNIT):
             raise TermError(
-                f"a value of {family.name!r} is passed where {render_static(expected)} is expected",
+                f"a value of {family.name!r} is passed where {self._written(expected)} is expected",
                 line,
                 col,
             )
@@ -2510,9 +2553,13 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     -------
     bool
         Numbers by exact value, tuples componentwise, data values by
-        constructor and fields, records by labels and fields, anything else
-        by ``==``.
+        constructor and fields, records by labels and fields, variants by
+        alternative and what they carry, anything else by ``==``.
     """
+    if isinstance(left, RuntimeVariant) and isinstance(right, RuntimeVariant):
+        return left.label == right.label and values_equal(
+            field_value(left.payload), field_value(right.payload)
+        )
     if isinstance(left, RuntimeRecord) or isinstance(right, RuntimeRecord):
         return (
             isinstance(left, RuntimeRecord)

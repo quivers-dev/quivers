@@ -107,7 +107,7 @@ def test_mixture_normal_sample_shape() -> None:
 def test_dsl_observe_zero_inflated_poisson() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- ZeroInflatedPoisson(zero_prob=pi, rate=rate)
     return y
@@ -128,7 +128,7 @@ export m
 def test_dsl_observe_hurdle_poisson() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- HurdlePoisson(zero_prob=pi, rate=rate)
     return y

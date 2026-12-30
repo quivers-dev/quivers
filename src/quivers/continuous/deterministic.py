@@ -37,6 +37,7 @@ from quivers.continuous.param_source import (
     ParamSource,
     PositionSource,
     SelfAttentionSource,
+    affine_layer_roles,
 )
 from quivers.continuous.spaces import (
     CholeskyFactor,
@@ -330,12 +331,10 @@ def weight_site_names(name: str, depth: int) -> tuple[tuple[str, str], ...]:
         ``<name>_param_layer<k>_weight`` and ``<name>_param_layer<k>_bias``,
         then ``<name>_param_weight`` and ``<name>_param_bias``.
     """
-    layers = [
-        (f"{name}_param_layer{k}_weight", f"{name}_param_layer{k}_bias")
-        for k in range(depth)
-    ]
-    layers.append((f"{name}_param_weight", f"{name}_param_bias"))
-    return tuple(layers)
+    return tuple(
+        (f"{name}_param_{weight}", f"{name}_param_{bias}")
+        for weight, bias in affine_layer_roles(depth)
+    )
 
 
 def network_weight_sites(source: nn.Module, name: str) -> dict[str, str]:

@@ -93,6 +93,29 @@ object A : FinSet 2
 morphism f : A -> Missing
 """
 
+FUNCTOR_INTERPRETATION = """\
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction Boxes[W = std.semiring.Boolean] : Domain -> Domain
+    atoms a, b
+    constructor box : Item -> Item
+    rule open : box(X) |- X
+
+signature Empty
+    family T : Type
+
+module Sizes(E : Empty)
+    interpret size : Boxes -> Int
+        rule open = pair
+        axiom fact = leaf
+    define pair(x : Int, y : Int) : Int !{} =
+        return x + y
+    define leaf(item : Boxes.Item, index : Int) : Int !{} =
+        return 1
+"""
+
 CASES = {
     "a refusal in a functor body's checking program": (FUNCTOR_BODY, "qiec-program"),
     "a program gap of a functor body's checking program": (
@@ -102,6 +125,10 @@ CASES = {
     "a program gap of the module itself": (PROGRAM_GAP, "qiec-program-gap"),
     "an abstract axis in a functor body": (CHECKING_AXIS, "qiec-axis"),
     "an abstract axis in an instantiated functor": (PROGRAM_AXIS, "qiec-axis"),
+    "an interpretation in a functor body": (
+        FUNCTOR_INTERPRETATION,
+        "qiec-interpretation",
+    ),
     "a compile refusal of a module with no QIEC surface": (LEGACY_COMPILE, "compile"),
 }
 

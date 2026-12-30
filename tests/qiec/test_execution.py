@@ -22,7 +22,8 @@ from quivers.qiec import (
     runtime_configuration_from_data,
     run_named,
 )
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.execution import _check_expression
+from quivers.qiec.types import BOOL, TypeExpr
 
 
 def _module(source: str):
@@ -32,6 +33,26 @@ def _module(source: str):
     compiler.compile()
     assert compiler.qiec_module is not None
     return compiler.qiec_module
+
+
+def test_a_value_checked_beside_a_module_cannot_shadow_or_bypass_the_kernel() -> None:
+    """The term and the module are checked even after a valid invocation."""
+    full = _module(
+        "define one() : Int !{} =\n    return 1\n"
+        "define two() : Int !{} =\n    return 2\n"
+    )
+    one, two = full.computations
+    module = full.with_(computations=(one,))
+    assert _check_expression(module, two)
+    assert not _check_expression(full, two)
+    assert not _check_expression(module, two.with_(name=one.name))
+    assert not _check_expression(module, two.with_(id=one.id))
+    forged = two.with_(type=two.type.with_(result=BOOL))
+    assert not _check_expression(module, forged)
+    invalid = module.with_(computations=(one.with_(type=forged.type),))
+    assert not _check_expression(invalid, two)
+    with pytest.raises(ExecutionFailure, match="module failed validation"):
+        run_named(invalid, one.name)
 
 
 def test_named_execution_specializes_and_validates_arguments() -> None:

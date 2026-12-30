@@ -252,14 +252,11 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
                     module, f"Lambda.{sort}.occurs.{kind}", (value, index)
                 ).value
                 assert bool(occurs) is ((kind, index) in free)
-        if not free:
-            printed = run_named(module, f"Lambda.{sort}.show", (value,)).value
-            assert printed == show(term, signature, naming="level")
+        printed = run_named(module, f"Lambda.{sort}.show", (value,)).value
+        assert printed == show(term, signature, naming="level")
     hashes: dict[Term, int] = {}
     for (_, sort, left), (_, other, right) in zip(cases, cases[1:] + cases[:1]):
-        if sort != other or free_variables(left, signature) | free_variables(
-            right, signature
-        ):
+        if sort != other:
             continue
         one, two = families.value(left, sort), families.value(right, sort)
         equal = run_named(module, f"Lambda.{sort}.eq", (one, two)).value
@@ -270,6 +267,7 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
             run_named(module, f"Lambda.{sort}.hash", (one,)).value, "hash"
         )
         assert hashes.setdefault(left, digest) == digest
+    assert len(set(hashes.values())) == len(hashes)
     for context, sort, term in cases[:10]:
         value = families.value(term, sort)
         assert bool(run_named(module, f"Lambda.{sort}.eq", (value, value)).value)
@@ -280,6 +278,41 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
             )
             == 0
         )
+
+
+@pytest.mark.parametrize("sort", ["Term", "Type"])
+def test_observers_separate_open_terms_by_their_free_variables(
+    compiled: _Compiled, sort: str
+) -> None:
+    """Compare the observers on every pair of variables and of terms over them."""
+    _, module, signature, families = compiled
+    variables = [bound_var(sort, index) for index in range(4)]
+    if sort == "Term":
+        # The second field is under a binder, so each index is one higher there.
+        terms = variables + [
+            Term(op="Let", args=(one, two)) for one in variables for two in variables
+        ]
+    else:
+        terms = variables + [
+            Term(op="Arr", args=(one, two)) for one in variables for two in variables
+        ]
+    assert sum(bool(free_variables(term, signature)) for term in terms) == len(terms)
+    values = [families.value(term, sort) for term in terms]
+    hashes: set[int] = set()
+    printed: set[str] = set()
+    for place, one in enumerate(values):
+        for other, two in enumerate(values):
+            equal = run_named(module, f"Lambda.{sort}.eq", (one, two)).value
+            assert bool(equal) is (place == other)
+            order = run_named(module, f"Lambda.{sort}.ord", (one, two)).value
+            # `terms` lists variables first, then pairs from left to right.
+            assert host_index(order, "order") == (place > other) - (place < other)
+        digest = run_named(module, f"Lambda.{sort}.hash", (one,)).value
+        hashes.add(host_index(digest, "hash"))
+        shown = run_named(module, f"Lambda.{sort}.show", (one,)).value
+        assert isinstance(shown, str)
+        printed.add(shown)
+    assert len(hashes) == len(printed) == len(terms)
 
 
 def test_program_run_converts_structural_terms(compiled: _Compiled) -> None:

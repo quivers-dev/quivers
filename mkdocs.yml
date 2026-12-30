@@ -739,6 +739,7 @@ nav:
       - Checking: api/qiec/checking.md
       - Canonical types: api/qiec/canonical.md
       - Families: api/qiec/families.md
+      - Finite refutations: api/qiec/finite_refutation.md
       - Bijectors: api/qiec/bijectors.md
       - Declared families: api/qiec/declared_families.md
       - Declared family runtime: api/qiec/declared_runtime.md

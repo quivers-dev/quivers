@@ -48,6 +48,7 @@ import torch
 from quivers._lazy import lazy_module
 from quivers._positions import evaluating
 from quivers._traced import GraphCache, replay_layout
+from quivers.continuous.inline import literal_dtype_for
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
@@ -188,6 +189,30 @@ def joint_signature(
         If the input or a site value is not a tensor.
     """
     return _joint_signature(x, values, fixed_site_values() or {})
+
+
+def signature_precision(
+    signature: JointSignature, weights: frozenset[str]
+) -> torch.dtype:
+    """The working precision of a run of one layout.
+
+    Parameters
+    ----------
+    signature : JointSignature
+        The layout.
+    weights : frozenset[str]
+        The values read only as the weights of observations.
+
+    Returns
+    -------
+    torch.dtype
+        The promotion of the input's floating dtype with those of every
+        value given, except the weights.
+    """
+    given, values, _ = signature
+    return literal_dtype_for(
+        given[1], *(layout[1] for name, layout in values if name not in weights)
+    )
 
 
 def _joint_signature(
@@ -864,7 +889,7 @@ class _Compiler:
         self.slots: dict[Local, int] = {}
         self.instructions: list[_Instruction] = []
         self.labels: list[str] = []
-        self.steps = {step.instance: step for step in kernel.steps}
+        self.steps = {step.address: step for step in kernel.steps}
 
     def slot(self, local: Local) -> int:
         """A fresh slot for a local.
@@ -945,8 +970,9 @@ class _Compiler:
         if not isinstance(first, Perform):
             return f"the program performs a {type(first).__name__}"
         request = first.request
-        if request.operation == COMPUTE_APPLY and request.instance in self.steps:
-            step = self.steps[request.instance]
+        address = str(request.origin.static_site)
+        if request.operation == COMPUTE_APPLY and address in self.steps:
+            step = self.steps[address]
             (environment,) = request.arguments
             if not isinstance(environment, TupleValue):
                 return f"host step {step.position} reads no environment tuple"
@@ -1135,6 +1161,7 @@ class JointPlan:
         self._instructions = tuple(instructions)
         self._slots = slots
         self._signature = signature
+        self._literal_dtype = signature_precision(signature, kernel.weights)
         self._value_names = tuple(name for name, _ in signature[1])
         self._fixed_names = tuple(name for name, _ in signature[2])
         self._sites = sites
@@ -1314,6 +1341,7 @@ class JointPlan:
             validator=host_value,
             observations=dict(run_sites),
             supplied={name: values[name] for name in self._supplied},
+            literal_dtype=self._literal_dtype,
             run_index=0,
             runs=1,
             slice_value=lambda label, value: _run_slice(kernel, label, value, 1, 0),

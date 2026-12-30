@@ -15,9 +15,9 @@ from quivers.cli.run import main as run_main
 from quivers.cli.repl_complete import all_completions
 from quivers.cli.repl_highlight import tokenize
 from quivers.cli.repl_session import ReplSession
-from quivers.dsl import parse
+from quivers.dsl import loads, parse
 from quivers.dsl.pygments_lexer import QvrLexer
-from quivers.dsl.qiec_tooling import qiec_binding_map
+from quivers.dsl.qiec_tooling import qiec_binding_map, render_effect
 from quivers.lsp.document import DocumentState
 from quivers.lsp.server import (
     _completion_kind,
@@ -25,6 +25,16 @@ from quivers.lsp.server import (
     _render_hover,
     _statement_symbols,
 )
+from quivers.qiec.kinds import (
+    INT_SORT,
+    NAT,
+    TEXT,
+    ContextSort,
+    IndexSort,
+    ShapeSort,
+    UserIndexSort,
+)
+from quivers.qiec.types import render_sort
 from lsprotocol import types as lsp
 
 
@@ -740,3 +750,45 @@ def test_entry_points_report_the_installed_version(
         getattr(importlib.import_module(module_name), entry)()
     assert exit_info.value.code == 0
     assert capsys.readouterr().out.strip() == f"{program} {__version__}"
+
+
+def test_the_repl_reports_a_module_that_breaks_its_signature() -> None:
+    session = ReplSession()
+    assert session.dispatch("signature S\n    define f(n : Int) : Int !{}\n").ok
+    before = session.module
+    response = session.dispatch(
+        "module M : S\n    export define f(n : Bool) : Int !{} =\n        return 1\n"
+    )
+    assert not response.ok
+    assert [item.code for item in response.diagnostics] == ["signature-mismatch"]
+    assert session.module == before
+
+
+def test_an_effect_over_an_index_is_written_as_its_declaration() -> None:
+    source = (
+        "effect Cell[a : Type, n : Nat]\n"
+        "    get : Real[Fin n]\n"
+        "    put : Real[Fin n] -> a"
+    )
+    module = loads(source + "\n").qiec
+    assert module is not None
+    (effect,) = (item for item in module.effects if item.ref.name == "Cell")
+    assert render_effect(effect) == source
+
+
+@pytest.mark.parametrize(
+    ("sort", "written"),
+    [
+        (NAT, "Nat"),
+        (INT_SORT, "Int"),
+        (TEXT, "String"),
+        (ShapeSort(), "Shape"),
+        (ShapeSort(rank=2), "Shape[2]"),
+        (ContextSort(signature="Sig"), "Context[Sig]"),
+        (UserIndexSort(name="Ty", constructors=("Entity",)), "Ty"),
+    ],
+)
+def test_an_index_sort_is_written_as_a_binder_writes_it(
+    sort: IndexSort, written: str
+) -> None:
+    assert render_sort(sort) == written

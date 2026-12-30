@@ -79,12 +79,16 @@ from quivers.qiec.coverage import (
     solve_equations,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.declared_families import DeclaredFamily
+from quivers.qiec.families import FamilyParameter
 from quivers.qiec.effects import (
     ComputationType,
     HandlerDef,
     RowSubstitution,
+    render_named_static,
 )
 from quivers.qiec.erasure import (
+    ErasedForm,
     FiniteLayout,
     ModuleFamilies,
     erase_axes,
@@ -94,6 +98,7 @@ from quivers.qiec.handler_instances import substitute_handler
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
+    EffectInstanceId,
     FamilyId,
     HandlerId,
     OperationId,
@@ -113,10 +118,12 @@ from quivers.qiec.kinds import (
     TypeBinder,
 )
 from quivers.qiec.module import (
+    called_computations,
     NamedComputation,
     QiecModule,
     _WeakenedComputation,
     declaration_registry,
+    instance_names,
     validate_module,
 )
 from quivers.qiec.rows import (
@@ -195,6 +202,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     StaticArgument,
+    fin_extent,
     product_type,
     render_static,
 )
@@ -580,6 +588,41 @@ def is_first_order(module: QiecModule) -> bool:
     )
 
 
+def higher_order_computations(
+    computations: tuple[NamedComputation, ...],
+) -> frozenset[ComputationId]:
+    """The computations whose first-order form is another computation.
+
+    Parameters
+    ----------
+    computations : tuple[NamedComputation, ...]
+        Computations of one module.
+
+    Returns
+    -------
+    frozenset[ComputationId]
+        Each that holds a row, a record, a variant, or a function, or states
+        a row predicate, and each that calls such a one among them, directly
+        or through others.
+    """
+    callers: dict[ComputationId, set[ComputationId]] = {}
+    for computation in computations:
+        for callee in called_computations(computation.body):
+            callers.setdefault(callee, set()).add(computation.id)
+    pending = [
+        computation.id
+        for computation in computations
+        if computation.predicates or _higher(computation)
+    ]
+    found: set[ComputationId] = set()
+    while pending:
+        identity = pending.pop()
+        if identity not in found:
+            found.add(identity)
+            pending.extend(callers.get(identity, ()))
+    return frozenset(found)
+
+
 # ---------------------------------------------------------------------------
 # free locals
 # ---------------------------------------------------------------------------
@@ -878,7 +921,7 @@ def _require_closed_operations(
                 effect, name, function = opened[node.request.operation]
                 raise EliminationError(
                     f"requests operation `{name}` of effect `{effect}`, whose "
-                    f"signature states the function type {render_static(function)}; "
+                    f"signature states the function type {render_named_static(function, instance_names(module))}; "
                     "that type mentions a binder of the declaration, and a "
                     "function has a first-order form at a closed type only. "
                     "Declare the operation at the types it is used at",
@@ -1131,20 +1174,29 @@ def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
     names: set[str] = set()
     for application in open_applications(root):
         variables = _declared_names(application)
+        # Distinct occurrences can name the same extent (Fin n + Fin n).
+        # Only declaration variables admit a substitution by name.
+        extents = dict.fromkeys(
+            node.name
+            for node in nodes(application)
+            if isinstance(node, IndexVariable)
+            and node.sort == NAT
+            and node.identity is None
+            and node.size_of is None
+        )
         smallest = StaticSubstitution(
             types=tuple((name, UNIT) for name in variables),
-            # a size depends on an index only through the extent of a Fin
-            indices=tuple(
-                (node.name, IndexLiteral(value=1, sort=NAT))
-                for node in nodes(application)
-                if isinstance(node, IndexVariable) and node.sort == NAT
-            ),
+            indices=tuple((name, IndexLiteral(value=1, sort=NAT)) for name in extents),
         )
         if layout.size(substitute_type(application, smallest)) is not None:
             names |= variables
     for node in nodes(root):
         if isinstance(node, Ordinal):
-            names |= _declared_names(node.axis)
+            # A Fin element already is its position at every extent. Forcing
+            # specialization at zero would check unreachable argmin calls
+            # as if their operands had been declared with empty axes.
+            if fin_extent(node.axis) is None:
+                names |= _declared_names(node.axis)
         elif isinstance(node, FromOrdinal):
             shape = tensor_shape(node.result_type)
             names |= _declared_names(node.result_type if shape is None else shape[0])
@@ -1939,7 +1991,8 @@ class _ClosureConverter:
     sources : list[tuple[str, str]]
         The generated-name table, extended in place.
     registry : KernelRegistry
-        The module's declarations, which give each case branch's givens.
+        The module's declarations, which give each case branch's givens, and
+        whose families a closure family's name may not repeat.
     """
 
     def __init__(
@@ -1954,6 +2007,7 @@ class _ClosureConverter:
         self.sources = sources
         self.registry = registry
         self.families: dict[FunctionType, _ClosureFamily] = {}
+        self.taken = {family.name for family in registry.families.values()}
         self.lifted: list[NamedComputation] = []
         self.serial = 0
 
@@ -1973,10 +2027,10 @@ class _ClosureConverter:
         existing = self.families.get(function_type)
         if existing is not None:
             return existing
-        name = f"__Closure_{len(self.families) + 1}"
+        name = _fresh_name("__Closure", self.taken)
         created = _ClosureFamily(
             family=FamilyDecl(
-                id=FamilyId.derive(self.module, "closure", function_type),
+                id=FamilyId.derive(self.module, "closure", name, function_type),
                 name=name,
                 parameters=(),
                 indices=(),
@@ -2163,6 +2217,7 @@ class _ClosureConverter:
                 f"builds the function {function.name!r}",
                 owner.name,
                 function.origin,
+                self.registry.instance_names,
             )
         unifier = solve_equations(equations)
         if unifier is None:
@@ -2338,7 +2393,11 @@ class _ClosureConverter:
         """
         function_type = cast(FunctionType, annotated_type(apply.function))
         _closed_function_type(
-            function_type, "applies a function", owner.name, apply.origin
+            function_type,
+            "applies a function",
+            owner.name,
+            apply.origin,
+            self.registry.instance_names,
         )
         family = self.family(function_type)
         argument = apply.argument
@@ -2391,6 +2450,7 @@ def _closed_function_type(
     what: str,
     computation: str,
     origin: SourceOrigin,
+    names: Mapping[EffectInstanceId, str],
 ) -> None:
     """Refuse a function type that mentions a static variable.
 
@@ -2404,6 +2464,8 @@ def _closed_function_type(
         The computation, for the refusal.
     origin : SourceOrigin
         Where the function or the application is written.
+    names : Mapping[EffectInstanceId, str]
+        The source name of each lexical instance, for the refusal.
 
     Raises
     ------
@@ -2414,7 +2476,7 @@ def _closed_function_type(
     """
     if _static_variables(function_type):
         raise EliminationError(
-            f"{what} of type {render_static(function_type)}, which mentions a "
+            f"{what} of type {render_named_static(function_type, names)}, which mentions a "
             "static variable bound by a pattern; a closure family exists only "
             "for a closed function type",
             computation,
@@ -2459,6 +2521,52 @@ def substitute_locals(
         """
         if isinstance(node, Var) and node.local in replacements:
             return replacements[node.local]
+        return node
+
+    return rewrite(term, rule)
+
+
+def instantiate_locals(
+    term: Computation, replacements: Mapping[Local, Value], prefix: str
+) -> Computation:
+    """Place a computation in a scope that names other locals.
+
+    Parameters
+    ----------
+    term : Computation
+        The computation, which binds none of the replaced locals again.
+    replacements : Mapping[Local, Value]
+        The value of each local the computation reads without binding.
+    prefix : str
+        What starts the new name of each local the computation binds. No
+        local of the scope may start with it.
+
+    Returns
+    -------
+    Computation
+        The computation with every read of a replaced local rewritten and
+        every local it binds renamed, so none it binds is bound in the scope.
+    """
+
+    def rule(original: object, node: object) -> object:
+        """Replace a read of a free local, or rename a bound one.
+
+        Parameters
+        ----------
+        original : object
+            The node before its children were rewritten.
+        node : object
+            The node after its children were rewritten.
+
+        Returns
+        -------
+        object
+            The replacement value, the renamed local, or the incoming node.
+        """
+        if isinstance(original, Var) and original.local in replacements:
+            return replacements[original.local]
+        if isinstance(node, Local) and original not in replacements:
+            return node.with_(name=f"{prefix}{node.name}")
         return node
 
     return rewrite(term, rule)
@@ -2999,6 +3107,35 @@ class _Eraser:
             return type_.with_(arguments=arguments)
         return type_
 
+    def law(self, family: DeclaredFamily) -> DeclaredFamily:
+        """Erase a declaration and its contract with the member bodies.
+
+        Parameters
+        ----------
+        family
+            The declaration before record erasure.
+
+        Returns
+        -------
+        DeclaredFamily
+            A structured parameter retains the type of the erased value,
+            even when one field collapses to a scalar.
+        """
+        if not any(p.structured_type is not None for p in family.contract.parameters):
+            return family
+        types = self.term(family.parameter_types)
+        parameters = tuple(
+            FamilyParameter(
+                name=p.name, constraint=p.constraint, rank=p.rank, structured_type=t
+            )
+            if p.structured_type is not None
+            else p
+            for p, t in zip(family.contract.parameters, types, strict=True)
+        )
+        return family.with_(
+            parameter_types=types, contract=family.contract.with_(parameters=parameters)
+        )
+
     def term[T](self, term: T) -> T:
         """Erase every type and row operation in a term or declaration.
 
@@ -3408,6 +3545,32 @@ still be the module, and dropped when the module is collected.
 """
 
 
+def erased_variant(
+    module: str, variant: VariantType
+) -> tuple[TypeApplication, tuple[ConstructorDecl, ...]]:
+    """Return the type and ordered constructors for a closed first-order variant.
+
+    Foreign handlers returning variants use the same representation as
+    injections and cases in the surrounding program.
+
+    Parameters
+    ----------
+    module
+        The module in which the nominal family is declared.
+    variant
+        The structural alternatives in row order.
+
+    Returns
+    -------
+    tuple[TypeApplication, tuple[ConstructorDecl, ...]]
+        The applied family and its constructors in the same order.
+    """
+    eraser = _Eraser(module, {})
+    erased = eraser.type(variant)
+    assert isinstance(erased, TypeApplication)
+    return erased, eraser.variant_family(variant.row.labels).constructors
+
+
 def _translations(module: QiecModule) -> dict[tuple[Strategy, bool], Elimination]:
     """The cached translations of this very module object.
 
@@ -3539,8 +3702,28 @@ def eliminate(
         copies.update(function_specializer.copies)
     original = {computation.id for computation in module.computations}
     computations = _reachable(computations, original, enumeration.of((), handlers))
+    # Erasing a declaration can generate a family of its own, so every
+    # declaration is erased before the generated families are listed.
+    declared = module.with_(
+        families=tuple(eraser.term(item) for item in module.families),
+        constructors=tuple(eraser.term(item) for item in module.constructors),
+        effects=tuple(eraser.term(item) for item in module.effects),
+        instances=tuple(eraser.term(item) for item in module.instances),
+        entries=tuple(eraser.term(item) for item in module.entries),
+        declared_families=tuple(eraser.law(item) for item in module.declared_families),
+    )
+    present = {family.id for family in declared.families}
     families, constructors = _used_families(
-        (*computations, *handlers),
+        (
+            *computations,
+            *handlers,
+            *declared.families,
+            *declared.constructors,
+            *declared.effects,
+            *declared.instances,
+            *declared.entries,
+            *declared.declared_families,
+        ),
         (
             *(
                 (family.family, tuple(item for item, _, _ in family.constructors))
@@ -3549,24 +3732,21 @@ def eliminate(
             *(
                 (family.family, family.constructors)
                 for family in eraser.variants.values()
+                # one a translated part of the module already declares
+                if family.family.id not in present
             ),
         ),
         closure_constructors,
-        module,
-        eraser,
     )
-    draft = module.with_(
-        families=(*(eraser.term(item) for item in module.families), *families),
-        constructors=(
-            *(eraser.term(item) for item in module.constructors),
-            *constructors,
-        ),
-        effects=tuple(eraser.term(item) for item in module.effects),
-        instances=tuple(eraser.term(item) for item in module.instances),
+    draft = declared.with_(
+        families=(*declared.families, *families),
+        constructors=(*declared.constructors, *constructors),
         handlers=handlers,
         computations=computations,
-        entries=tuple(eraser.term(item) for item in module.entries),
         abstract=module.abstract_among(computations, copies),
+        # The closures' families are not erased, so a module that held
+        # elements as ordinals has only its axes erased.
+        erasure=None if module.erasure is None else ErasedForm(elements=False),
     )
     first_order = _weakened(draft, original)
     validate_module(first_order)
@@ -3658,26 +3838,20 @@ def _reachable(
 
 
 def _used_families(
-    declarations: tuple[NamedComputation | HandlerDef, ...],
+    declarations: tuple[QiecModel, ...],
     generated: tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...],
     closure_constructors: Mapping[ConstructorId, ConstructorDecl],
-    module: QiecModule,
-    eraser: _Eraser,
 ) -> tuple[tuple[FamilyDecl, ...], tuple[ConstructorDecl, ...]]:
     """The generated families the translation still mentions.
 
     Parameters
     ----------
-    declarations : tuple[NamedComputation | HandlerDef, ...]
-        The surviving computations and handlers.
+    declarations : tuple[QiecModel, ...]
+        Everything the translation declares, erased.
     generated : tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...]
         Each generated family and its constructors.
     closure_constructors : Mapping[ConstructorId, ConstructorDecl]
         The erased closure constructors.
-    module : QiecModule
-        The source module, whose declarations may mention a family.
-    eraser : _Eraser
-        The erasure, for the source declarations.
 
     Returns
     -------
@@ -3686,29 +3860,27 @@ def _used_families(
         and their constructors.
     """
     by_type = {
-        family.type_constructor.id: (family, items) for family, items in generated
+        family.type_constructor.id: tuple(
+            closure_constructors.get(item.id, item) for item in items
+        )
+        for family, items in generated
     }
     used: set[object] = set()
-    pending: list[object] = [
-        *declarations,
-        *(eraser.term(item) for item in (*module.constructors, *module.effects)),
-    ]
+    pending: list[object] = list(declarations)
     while pending:
         root = pending.pop()
         for node in nodes(root):
             if isinstance(node, TypeApplication) and node.constructor.id in by_type:
                 if node.constructor.id not in used:
                     used.add(node.constructor.id)
-                    pending.extend(by_type[node.constructor.id][1])
+                    pending.extend(by_type[node.constructor.id])
     families: list[FamilyDecl] = []
     constructors: list[ConstructorDecl] = []
-    for family, items in generated:
+    for family, _ in generated:
         if family.type_constructor.id not in used:
             continue
         families.append(family)
-        constructors.extend(
-            closure_constructors.get(item.id, eraser.term(item)) for item in items
-        )
+        constructors.extend(by_type[family.type_constructor.id])
     return tuple(families), tuple(constructors)
 
 

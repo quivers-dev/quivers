@@ -4,10 +4,11 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes.qiec import QiecStaticArgument
 
 
-class Expr(dx.TaggedUnion, discriminator="kind"):
+class Expr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of value-expression node kinds (morphism computations)."""
 
 

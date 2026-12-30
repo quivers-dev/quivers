@@ -218,6 +218,20 @@ def test_passes_are_cached_by_content_and_failures_never(tmp_path: Path) -> None
     assert not retitled["one is one"].cached
 
 
+def test_a_pass_of_another_engine_is_run_again(tmp_path: Path) -> None:
+    """The machine that runs a test decides it as much as its text does."""
+    module = tmp_path / "cached.qvr"
+    module.write_text(
+        "define one() : Int !{} =\n    return 1\n\n"
+        'test "one" =\n    expect one() == 1\n'
+    )
+    root = tmp_path / "cache"
+    assert not _results(run_module(module, ResultCache(root)))["one"].cached
+    assert _results(run_module(module, ResultCache(root)))["one"].cached
+    other = ResultCache(root, engine="another engine")
+    assert not _results(run_module(module, other))["one"].cached
+
+
 def test_keywords_stay_names_outside_test_declarations() -> None:
     module = parse(
         "define test(expect : Real, exactly : Real) : Real !{} =\n"

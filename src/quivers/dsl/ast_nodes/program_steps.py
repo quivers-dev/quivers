@@ -28,15 +28,17 @@ Compiler-only IR (synthesized at compile time):
 from typing import Literal
 
 import didactic.api as dx
+
+from quivers._values import SettledModel
 from quivers._observation import ObservationEvent
 
-from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry
+from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry, RunAxes
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode, LetExprVar
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
 
 
-class DrawArg(dx.TaggedUnion, discriminator="kind"):
+class DrawArg(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A single argument in a draw step. Variants cover all four
     surface shapes the parser can produce: bare identifier
     (variable reference), numeric literal, distribution-call
@@ -249,7 +251,7 @@ def atom_to_draw_arg(value: str | float | int | DrawArg) -> DrawArg:
     )
 
 
-class ProgramStep(dx.TaggedUnion, discriminator="kind"):
+class ProgramStep(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of program-block step node kinds."""
 
 
@@ -262,7 +264,7 @@ type ModelBindOperation = Literal["sample", "program", "apply"]
 MODEL_BIND_OPERATIONS: tuple[ModelBindOperation, ...] = ("sample", "program", "apply")
 
 
-class ApplyBinding(dx.Model):
+class ApplyBinding(SettledModel):
     """One binding ``label = value`` of a step's bracket block.
 
     The label is an input label of what the step runs. For an ``apply``
@@ -305,6 +307,9 @@ class SampleStep(ProgramStep):
     bracket block of an ``apply`` step and of a draw from a program
     holds `ApplyBinding` entries, which supply the input labels of the
     applied definition or of the program, in place of options.
+
+    The ``runs`` of a site of a program drawn over a plate are the axes the
+    caller's plate gives it, which no source writes.
     """
 
     vars: tuple[str, ...]
@@ -317,6 +322,7 @@ class SampleStep(ProgramStep):
     options: tuple[OptionEntry, ...] = ()
     bindings: tuple[ApplyBinding, ...] = ()
     morphism_is_module_bound: bool = False
+    runs: RunAxes | None = None
     line: int = 0
     col: int = 0
     kind: Literal["sample_step"] = "sample_step"
@@ -331,7 +337,8 @@ class ObserveStep(ProgramStep):
     `SampleStep` (a bare name or a parenthesized tuple); the compiler
     validates arity against the morphism's codomain.
     A leaf resolved by the recipe expander names a module binding and
-    is independent of the enclosing program's morphism formals.
+    is independent of the enclosing program's morphism formals. ``runs`` is
+    as on a `SampleStep`.
     """
 
     vars: tuple[str, ...]
@@ -344,6 +351,7 @@ class ObserveStep(ProgramStep):
     via_axes: tuple[str, ...] | None = None
     options: tuple[OptionEntry, ...] = ()
     morphism_is_module_bound: bool = False
+    runs: RunAxes | None = None
     line: int = 0
     col: int = 0
     kind: Literal["observe_step"] = "observe_step"
@@ -519,7 +527,7 @@ class ReturnStep(ProgramStep):
 # ---------------------------------------------------------------------------
 
 
-class GroupedObserveEntry(dx.Model):
+class GroupedObserveEntry(SettledModel):
     """One entry in a `GroupedMarginalizeStep`'s
     ``body_observes`` list.
 

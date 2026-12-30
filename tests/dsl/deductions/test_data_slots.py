@@ -37,7 +37,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done] deriving (
 
 define outcome(context : D.Item, goal : Formula) : Int !{} =
     let facts = D.weighted_cons(D.need(context, goal), true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, D.done(context, goal), 100, 1000)
+    let result <- D.Certificate.search(facts, D.done(context, goal), 100, 1000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(facts, D.done(context, goal), proof)
@@ -98,7 +98,7 @@ module P = Rules(Props)
 
 define proved(f : Props.Formula) : Bool !{} =
     let facts = P.D.weighted_cons(P.D.need(P.D.hyp(f), f), true, P.D.weighted_nil)
-    let result <- P.D.Certificate.search(facts, P.D.done(P.D.hyp(f), f), 10, 100)
+    let result <- P.D.Certificate.search(facts, P.D.done(P.D.hyp(f), f), 10, 100, P.D.SearchOrder.Earliest)
     case result
         P.D.WitnessResult.Proved(_) =>
             return true

@@ -105,12 +105,22 @@ def _select(
     Returns
     -------
     HeldArgument
-        The entry its trailing plate axes select.
+        The argument when it has no plate axis, else its entry there.
+
+    Raises
+    ------
+    ValueError
+        If the argument has some of the plate's axes and not the others.
     """
     leading = _rank(value) - rank
     if leading <= 0:
         return value
-    for index in position[max(plate - leading, 0) :]:
+    if leading != plate:
+        raise ValueError(
+            f"a bijector's argument has {leading} of the {plate} axes of its draw, "
+            "and is not laid out over them"
+        )
+    for index in position:
         value = value[index]  # type: ignore[index]
     return value
 

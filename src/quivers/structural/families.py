@@ -27,7 +27,7 @@ from types import MappingProxyType
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_VALUE, ValueModel
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
@@ -46,6 +46,7 @@ from quivers.qiec.types import (
 )
 from quivers.structural.signature import (
     BOUND_VAR,
+    Constructor,
     DataLeaf,
     Signature,
     Term,
@@ -568,45 +569,95 @@ class SignatureFamilies(ValueModel):
         SignatureFamilyError
             If the term does not fit the signature.
         """
-        if term.op == BOUND_VAR:
-            own, index = variable_of(term)
-            if own != sort:
-                raise SignatureFamilyError(
-                    f"a variable of sort {own!r} stands where sort {sort!r} is required"
+        frames: list[tuple[Term, str, Constructor, list[Value]]] = []
+        current, required = term, sort
+        while True:
+            if current.op == BOUND_VAR:
+                done = self._variable_syntax(current, required)
+            else:
+                constructor = self.signature.constructors.get(current.op)
+                if constructor is None or constructor.codomain != required:
+                    raise SignatureFamilyError(
+                        f"{current.op!r} is not a constructor of sort {required!r} in "
+                        f"signature {self.signature.name!r}"
+                    )
+                if len(current.args) != constructor.arity:
+                    raise SignatureFamilyError(
+                        f"{current.op!r} takes {constructor.arity} arguments, got "
+                        f"{len(current.args)}"
+                    )
+                frames.append((current, required, constructor, []))
+                done = None
+            while frames:
+                node, own, constructor, fields = frames[-1]
+                if done is not None:
+                    fields.append(done)
+                    done = None
+                deeper: tuple[Term, str] | None = None
+                while len(fields) < constructor.arity:
+                    argument = node.args[len(fields)]
+                    argument_sort = constructor.domain[len(fields)]
+                    if self.signature.sorts[argument_sort].kind != "object":
+                        fields.append(self._datum_syntax(argument, argument_sort))
+                    elif isinstance(argument, Term):
+                        deeper = (argument, argument_sort)
+                        break
+                    else:
+                        raise SignatureFamilyError(
+                            f"sort {argument_sort!r} takes a term"
+                        )
+                if deeper is not None:
+                    current, required = deeper
+                    break
+                frames.pop()
+                done = ConstructorValue(
+                    constructor=self.constructors[node.op].id,
+                    static_arguments=(),
+                    fields=tuple(fields),
+                    result_type=self.type_of(own),
                 )
-            if sort not in self.signature.variable_sorts:
-                raise SignatureFamilyError(
-                    f"sort {sort!r} has no variables, but the term is a variable"
-                )
-            declared = self.constructors[self.variable_name(sort)]
-            return ConstructorValue(
-                constructor=declared.id,
-                static_arguments=(),
-                fields=(LiteralValue(value=index, type=INT),),
-                result_type=self.type_of(sort),
-            )
-        constructor = self.signature.constructors.get(term.op)
-        if constructor is None or constructor.codomain != sort:
+            else:
+                assert done is not None
+                return done
+
+    def _variable_syntax(self, term: Term, sort: str) -> ConstructorValue:
+        """The QIEC value of a variable.
+
+        Parameters
+        ----------
+        term : Term
+            The variable.
+        sort : str
+            The sort it must have.
+
+        Returns
+        -------
+        ConstructorValue
+            The sort's variable constructor at its index.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the variable has another sort or the sort has no variables.
+        """
+        own, index = variable_of(term)
+        if own != sort:
             raise SignatureFamilyError(
-                f"{term.op!r} is not a constructor of sort {sort!r} in signature "
-                f"{self.signature.name!r}"
+                f"a variable of sort {own!r} stands where sort {sort!r} is required"
             )
-        if len(term.args) != constructor.arity:
+        if sort not in self.signature.variable_sorts:
             raise SignatureFamilyError(
-                f"{term.op!r} takes {constructor.arity} arguments, got {len(term.args)}"
+                f"sort {sort!r} has no variables, but the term is a variable"
             )
-        fields: list[Value] = []
-        for argument, argument_sort in zip(term.args, constructor.domain, strict=True):
-            fields.append(self._field_syntax(argument, argument_sort))
         return ConstructorValue(
-            constructor=self.constructors[term.op].id,
+            constructor=self.constructors[self.variable_name(sort)].id,
             static_arguments=(),
-            fields=tuple(fields),
+            fields=(LiteralValue(value=index, type=INT),),
             result_type=self.type_of(sort),
         )
 
-    def _field_syntax(self, argument: TermArg, sort: str) -> Value:
-        """The QIEC value of one argument.
+    def _datum_syntax(self, argument: TermArg, sort: str) -> LiteralValue:
+        """The QIEC value of an argument of a data or index sort.
 
         Parameters
         ----------
@@ -617,19 +668,14 @@ class SignatureFamilies(ValueModel):
 
         Returns
         -------
-        Value
-            A constructor value or a literal.
+        LiteralValue
+            The literal.
 
         Raises
         ------
         SignatureFamilyError
-            If the argument's kind does not match its sort.
+            If the argument is not a value of the sort.
         """
-        kind = self.signature.sorts[sort].kind
-        if kind == "object":
-            if not isinstance(argument, Term):
-                raise SignatureFamilyError(f"sort {sort!r} takes a term")
-            return self.syntax(argument, sort)
         if isinstance(argument, Term):
             raise SignatureFamilyError(f"sort {sort!r} takes a value, not a term")
         self._refuse_constant(sort)
@@ -720,14 +766,71 @@ class SignatureFamilies(ValueModel):
                     f"a value is not of a family of signature {self.signature.name!r}"
                 )
             sort = found
-        if value.constructor in self._variable_ids:
-            if self._variable_ids[value.constructor] != sort:
-                raise SignatureFamilyError(
-                    f"a variable of sort {self._variable_ids[value.constructor]!r} "
-                    f"stands where sort {sort!r} is required"
-                )
-            (index,) = value.fields
-            return bound_var(sort, host_index(index, "a variable's index"))
+        frames: list[tuple[RuntimeConstructor, str, Constructor, list[TermArg]]] = []
+        current, required = value, sort
+        while True:
+            done: Term | None = None
+            if current.constructor in self._variable_ids:
+                own = self._variable_ids[current.constructor]
+                if own != required:
+                    raise SignatureFamilyError(
+                        f"a variable of sort {own!r} stands where sort "
+                        f"{required!r} is required"
+                    )
+                (index,) = current.fields
+                done = bound_var(required, host_index(index, "a variable's index"))
+            else:
+                frames.append((current, *self._constructed(current, required), []))
+            while frames:
+                node, name, constructor, arguments = frames[-1]
+                if done is not None:
+                    arguments.append(done)
+                    done = None
+                deeper: tuple[RuntimeConstructor, str] | None = None
+                while len(arguments) < constructor.arity:
+                    field = node.fields[len(arguments)]
+                    field_sort = constructor.domain[len(arguments)]
+                    if self.signature.sorts[field_sort].kind != "object":
+                        arguments.append(self._datum(field, field_sort))
+                    elif isinstance(field, RuntimeConstructor):
+                        deeper = (field, field_sort)
+                        break
+                    else:
+                        raise SignatureFamilyError(
+                            f"a field of sort {field_sort!r} is not a term"
+                        )
+                if deeper is not None:
+                    current, required = deeper
+                    break
+                frames.pop()
+                done = Term(op=name, args=tuple(arguments))
+            else:
+                assert done is not None
+                return done
+
+    def _constructed(
+        self, value: RuntimeConstructor, sort: str
+    ) -> tuple[str, Constructor]:
+        """The constructor of the signature a value is built by.
+
+        Parameters
+        ----------
+        value : RuntimeConstructor
+            The value.
+        sort : str
+            The sort it must have.
+
+        Returns
+        -------
+        tuple of str and Constructor
+            The constructor's name in the signature and its declaration.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the constructor is not of the families, has another sort, or
+            the value has the wrong number of fields.
+        """
         name = self._by_id.get(value.constructor)
         if name is None:
             raise SignatureFamilyError(
@@ -745,44 +848,53 @@ class SignatureFamilies(ValueModel):
                 f"constructor {constructor.member!r} has {len(value.fields)} fields, "
                 f"declared {constructor.arity}"
             )
-        arguments: list[TermArg] = []
-        for field, field_sort in zip(value.fields, constructor.domain, strict=True):
-            kind = self.signature.sorts[field_sort].kind
-            if kind == "object":
-                if not isinstance(field, RuntimeConstructor):
-                    raise SignatureFamilyError(
-                        f"a field of sort {field_sort!r} is not a term"
-                    )
-                arguments.append(self.term(field, field_sort))
-                continue
-            self._refuse_constant(field_sort)
-            value_type = data_value_type(self.signature, field_sort)
-            host: DataLeaf
-            if value_type == STRING:
-                if not isinstance(field, str):
-                    raise SignatureFamilyError(
-                        f"a field of sort {field_sort!r} is not a string"
-                    )
-                host = field
-            elif value_type == INT:
-                if isinstance(field, RuntimeConstructor):
-                    raise SignatureFamilyError(
-                        f"a field of sort {field_sort!r} is not an integer"
-                    )
-                host = host_index(field, f"a field of sort {field_sort!r}")
-            elif isinstance(field, torch.Tensor):
-                host = host_real(field, f"a field of sort {field_sort!r}")
-            elif isinstance(field, float | int | str) and not isinstance(field, bool):
-                host = field
-            else:
+        return name, constructor
+
+    def _datum(self, field: HeldValue, sort: str) -> DataLeaf:
+        """The host value of a field of a data or index sort.
+
+        Parameters
+        ----------
+        field : HeldValue
+            The field's runtime value.
+        sort : str
+            Its sort.
+
+        Returns
+        -------
+        DataLeaf
+            The value.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the field is not a value of the sort.
+        """
+        self._refuse_constant(sort)
+        value_type = data_value_type(self.signature, sort)
+        host: DataLeaf
+        if value_type == STRING:
+            if not isinstance(field, str):
+                raise SignatureFamilyError(f"a field of sort {sort!r} is not a string")
+            host = field
+        elif value_type == INT:
+            if isinstance(field, RuntimeConstructor):
                 raise SignatureFamilyError(
-                    f"a field of sort {field_sort!r} holds {type(field).__name__}"
+                    f"a field of sort {sort!r} is not an integer"
                 )
-            refusal = vocabulary_refusal(self.signature, field_sort, host)
-            if refusal is not None:
-                raise SignatureFamilyError(refusal)
-            arguments.append(host)
-        return Term(op=name, args=tuple(arguments))
+            host = host_index(field, f"a field of sort {sort!r}")
+        elif isinstance(field, torch.Tensor):
+            host = host_real(field, f"a field of sort {sort!r}")
+        elif isinstance(field, float | int | str) and not isinstance(field, bool):
+            host = field
+        else:
+            raise SignatureFamilyError(
+                f"a field of sort {sort!r} holds {type(field).__name__}"
+            )
+        refusal = vocabulary_refusal(self.signature, sort, host)
+        if refusal is not None:
+            raise SignatureFamilyError(refusal)
+        return host
 
     def sort_of_type(self, type_: TypeExpr) -> str | None:
         """The sort whose family a type is, if any.

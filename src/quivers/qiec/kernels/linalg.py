@@ -2243,7 +2243,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
     },
     "trace": {
         "edward2": _native("tf", "linalg", "trace"),
-        "pymc": _pt("linalg", "trace", ranks=(_M,)),
+        "pymc": _pt("trace", constants=(("axis1", -2), ("axis2", -1))),
         **_both("trace", (_M,)),
     },
     "outer": {

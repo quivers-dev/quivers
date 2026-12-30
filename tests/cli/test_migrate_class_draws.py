@@ -18,6 +18,7 @@ from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._unit import FileMigrationError, MigrationUnit
 from quivers.dsl import load, loads
 from quivers.qiec.entries import HostValue
+from tests.cli._chain_support import at_head, unit_at_head
 
 type RecordedValue = float | bool | list[RecordedValue]
 """A value as the recording holds it, a tensor as nested lists."""
@@ -74,7 +75,7 @@ object Row : FinSet 3
 def _migrated(text: str) -> str:
     """A source after the hop, which the target compiler checks."""
     result = hop.migrate(text.encode()).decode()
-    loads(result)
+    loads(at_head(result))
     return result
 
 
@@ -105,7 +106,10 @@ def test_a_program_keeps_its_released_value(case: ClassCase, tmp_path: Path) -> 
             for name, text in case["files"].items()
         )
     )
-    for item in hop.migrate_unit(unit).files:
+    released = hop.migrate_unit(unit)
+    for item in unit_at_head(
+        unit.with_sources((item.path, item.source) for item in released.files)
+    ):
         Path(item.path).write_bytes(item.source)
     program = load(tmp_path / "main.qvr")
     assert list(program.entry(case["entry"]).sites) == case["sites"]
@@ -229,6 +233,8 @@ program runs(k : Int, p : Real[Fin 3]) : Class -> Out
 """
     )
     assert _migrated(text) == text.replace("step(s : Int", "step(s : Fin 3").replace(
+        "probs=p", "probs=normalize(p)"
+    ).replace(
         "    let a <- program step(k, p)\n",
         "    let k_element = from_int[Fin 3](k)\n"
         "    let a <- program step(k_element, p)\n",
@@ -242,7 +248,9 @@ program runs(k : Int, p : Real[Fin 3]) : Class -> Out
 def test_the_rewrite_leaves_its_own_result_alone() -> None:
     for case in RECORDED["cases"]:
         for text in case["files"].values():
-            once = MigrationUnit.of((("p.qvr", hop.migrate(text.encode())),))
+            released = hop.migrate(text.encode())
+            assert hop.migrate(released) == released
+            once = MigrationUnit.of((("p.qvr", at_head(released).encode()),))
             assert once.checked("p.qvr").failure is None
 
 
@@ -267,7 +275,7 @@ def test_a_draw_read_at_any_position_keeps_its_released_value(
     assert POSITIONS["package"] == "quivers 0.97.0"
     migrated = hop.migrate(case["source"].encode()).decode()
     assert "x_position" in migrated or "x_count" in migrated
-    program = loads(migrated)
+    program = loads(at_head(migrated))
     for recorded in case["runs"]:
         site = recorded["site"]
         sites = {"x": (site,) if "Poisson" in case["source"] else site}

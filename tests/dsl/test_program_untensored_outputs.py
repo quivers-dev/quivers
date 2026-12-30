@@ -31,6 +31,8 @@ family Coin : Type
 
 object Coins : Coin
 
+family Point : Type = {x : Real, y : Real}
+
 define one() : Int !{} =
     return 1
 
@@ -52,7 +54,8 @@ CASES: dict[str, tuple[str, str, dict[str, HostDatum], str, str]] = {
         r"Product2\[Real, Real\]",
     ),
     "nested-product": (
-        "program out(a : Real, b : Real) : Row -> Row\n"
+        "object ValuesAndValues : Real 1 * Real 1\n\n"
+        "program out(a : Real, b : Real) : Row -> ValuesAndValues * Real 1\n"
         "    let p = ((a, b), a)\n"
         "    return p\n",
         "out(a, b)",
@@ -61,7 +64,7 @@ CASES: dict[str, tuple[str, str, dict[str, HostDatum], str, str]] = {
         r"Product2\[Product2\[Real, Real\], Real\]",
     ),
     "record": (
-        "program out(a : Real, b : Real) : Row -> Row\n"
+        "program out(a : Real, b : Real) : Row -> Point\n"
         "    let r = {x = a, y = b}\n"
         "    return r\n",
         "out(a, b)",
@@ -86,7 +89,7 @@ CASES: dict[str, tuple[str, str, dict[str, HostDatum], str, str]] = {
         "Coin",
     ),
     "labelled-component": (
-        "program out(a : Real, b : Real) : Row -> Row * Out\n"
+        "program out(a : Real, b : Real) : Row -> Point * Out\n"
         "    let r = {x = a, y = b}\n"
         "    let s = a + b\n"
         "    return (first: r, second: s)\n",

@@ -12,7 +12,6 @@ from quivers.family_catalog import FamilyCatalog
 
 from quivers.dsl.ast_nodes import (
     AxisSpec,
-    ContinuousConstructor,
     DiscreteConstructor,
     Module,
     ObjectDecl,
@@ -24,18 +23,17 @@ from quivers.dsl.ast_nodes import (
     OptionValue,
     ProgramDecl,
     QiecIndexBinder,
-    QiecIndexName,
-    QiecIndexLiteral,
+    QiecCallComputation,
     QiecNatSort,
     TypeFromExpr,
     TypeName,
-    CallStep,
     ExprMorphismCall,
     MarginalizeStep,
     ObserveStep,
     SampleStep,
 )
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.program_templates import specialize_program
 from quivers.qiec.structures import StructureDecl
 from quivers.qiec import (
     Call,
@@ -186,19 +184,6 @@ def _axis_option_names(value: OptionValue) -> tuple[str, ...]:
     if isinstance(value, OptionList):
         return tuple(name for item in value.items for name in _axis_option_names(item))
     return ()
-
-
-def _substitute_axis_option(
-    value: OptionValue, objects: Mapping[str, str]
-) -> OptionValue:
-    """Substitute static axis names without rewriting runtime option symbols."""
-    if isinstance(value, OptionName | OptionString):
-        return value.with_(value=objects.get(value.value, value.value))
-    if isinstance(value, OptionList):
-        return value.with_(
-            items=tuple(_substitute_axis_option(item, objects) for item in value.items)
-        )
-    return value
 
 
 def infer_data_objects(
@@ -681,12 +666,14 @@ def _specialize_program_parameters(
         node.morphism
         if isinstance(node, SampleStep | ObserveStep | MarginalizeStep)
         else node.callee
-        if isinstance(node, ExprMorphismCall)
-        else node.call.callee
         for node in _walk(module)
         if isinstance(
             node,
-            SampleStep | ObserveStep | MarginalizeStep | ExprMorphismCall | CallStep,
+            SampleStep
+            | ObserveStep
+            | MarginalizeStep
+            | ExprMorphismCall
+            | QiecCallComputation,
         )
     }
     names = {
@@ -730,27 +717,30 @@ def _specialize_program_parameters(
             if value.morphism not in shadowed:
                 if value.morphism in generic_names:
                     changed["morphism"] = generic_names[value.morphism]
-        elif isinstance(value, ExprMorphismCall):
+        elif isinstance(value, ExprMorphismCall | QiecCallComputation):
             if value.callee not in shadowed:
                 if value.callee in generic_names:
                     changed["callee"] = generic_names[value.callee]
-        elif isinstance(value, CallStep):
-            if value.call.callee not in shadowed and value.call.callee in generic_names:
-                changed["call"] = changed.get("call", value.call).with_(
-                    callee=generic_names[value.call.callee]
-                )
         return value.with_(**changed) if changed else value
 
     if generic_names:
-        declarations = {
-            s.name: s for s in module.statements if isinstance(s, ProgramDecl)
-        }
-        clones = tuple(
-            declarations[name].with_(name=generic)
-            for name, generic in generic_names.items()
-        )
+        # Each template stands where its original does, after what it calls.
         module = retain_generic_calls(
-            module.with_(statements=(*clones, *module.statements))
+            module.with_(
+                statements=tuple(
+                    item
+                    for statement in module.statements
+                    for item in (
+                        (
+                            statement.with_(name=generic_names[statement.name]),
+                            statement,
+                        )
+                        if isinstance(statement, ProgramDecl)
+                        and statement.name in generic_names
+                        else (statement,)
+                    )
+                )
+            )
         )
     occupied = set(names)
     statements = []
@@ -794,49 +784,7 @@ def _specialize_program_parameters(
                 )
             )
 
-        def substitute(value: object) -> object:
-            if isinstance(value, OptionEntry) and value.key in {"over", "iid_over"}:
-                return value.with_(value=_substitute_axis_option(value.value, objects))
-            if isinstance(value, TypeName) and value.name in objects:
-                return value.with_(name=objects[value.name])
-            if isinstance(value, QiecIndexName) and value.name in sizes:
-                return QiecIndexLiteral(
-                    value=sizes[value.name], line=value.line, col=value.col
-                )
-            if isinstance(value, AxisSpec):
-                return value.with_(
-                    over=tuple(objects.get(name, name) for name in value.over),
-                    iid_over=tuple(objects.get(name, name) for name in value.iid_over),
-                )
-            if isinstance(value, ContinuousConstructor | DiscreteConstructor):
-                from quivers.dsl.program_templates import substitute_program_object
-
-                return substitute_program_object(
-                    value,
-                    {name: TypeName(name=str(size)) for name, size in sizes.items()},
-                )
-            if isinstance(value, tuple):
-                return tuple(substitute(item) for item in value)
-            if isinstance(value, dx.Model):
-                return value.with_(
-                    **{
-                        field: substitute(getattr(value, field))
-                        for field in type(value).__field_specs__
-                        if field not in {"binders", "type_params"}
-                    }
-                )
-            return value
-
-        specialized = substitute(declaration)
-        remaining = tuple(
-            p for p in declaration.type_params or () if p.name not in sizes
-        )
-        statements.append(
-            specialized.with_(
-                binders=tuple(p for p in declaration.binders if p.name not in sizes),
-                type_params=remaining or None,
-            )
-        )
+        statements.append(specialize_program(declaration, sizes, objects))
     return module.with_(statements=tuple(statements))
 
 

@@ -48,6 +48,7 @@ export seen
 
 FEATURE = Feature(
     name="parameter_sets",
+    handles=("qiec-parameter",),
     unit_collectors=(refused_at(_REFUSAL),),
     site_bound=no_sites,
     probes=(IdentityProbe(name="arguments-inside-their-sets", source=_MEMBERS),),

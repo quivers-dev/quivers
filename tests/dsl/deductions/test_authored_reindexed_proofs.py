@@ -53,6 +53,48 @@ def test_authored_ccg_folds_reindexed_proofs(checked_ccg, punctuation):
     torch.testing.assert_close(gradient, log_mass.exp())
 
 
+def test_derived_reindexed_fold_keeps_the_proof_indices_and_the_gradient():
+    """Interpret each entry under its own indices before accumulating the weighted sum."""
+    source = (
+        CCG
+        + """
+deriving (Fold) for meaning.Proofs
+
+define mass_scaled(rows : meaning.Proofs, scale : Real) : Real !{} =
+    meaning.Proofs.fold[Real](empty, step, rows)
+where
+    define empty(u : Unit) : Real !{} =
+        return 0.0
+    define step(row : meaning.proof_entry.Fields[Real]) : Real !{} =
+        let meaning.proof_entry.fields[i, j, cat, ty](proof, weight, rest) = row
+        let value <- meaning[i, j, cat, ty](proof)
+        return rest + scale * exp(weight)
+
+program scaled : Word -> Mass
+    let rows = parse_proofs(Scale, sentence, 2, meaning)
+    let mass <- mass_scaled(rows, 2.0)
+    return mass
+
+export scaled
+"""
+    )
+    module = load_source(source).qiec
+    assert module is not None
+    weights = torch.tensor([-1.2, -0.25], dtype=torch.float64, requires_grad=True)
+    result = run_program(
+        module,
+        "scaled",
+        data={"sentence": ("how", "tall", "is", "jo")},
+        sites={},
+        parameters=dict(
+            zip(("Scale.lex.3", "Scale.lex.4"), weights.unbind(), strict=True)
+        ),
+    )
+    torch.testing.assert_close(result.value, 2 * weights.exp().sum())
+    (gradient,) = torch.autograd.grad(result.value, weights)
+    torch.testing.assert_close(gradient, 2 * weights.exp())
+
+
 def test_lexical_jo_meanings_build_closed_lambda_terms(checked_ccg):
     constructors = {
         node.id: node.name.rsplit(":", 1)[-1] for node in checked_ccg.constructors

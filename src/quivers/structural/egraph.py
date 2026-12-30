@@ -386,7 +386,15 @@ def _named(variable: Variable) -> Ref:
     -------
     Ref
         `VARIABLE_CLASS` at the variable.
+
+    Raises
+    ------
+    SaturationError
+        If the index is negative, which names no variable of any context.
     """
+    sort, index = variable
+    if index < 0:
+        raise SaturationError(f"index {index} names no variable of sort {sort!r}")
     return Ref(eclass=VARIABLE_CLASS, slots=(variable,))
 
 

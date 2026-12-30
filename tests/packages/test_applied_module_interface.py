@@ -152,3 +152,41 @@ def test_a_hand_written_module_and_the_application_are_the_same(
     assert label(hand, renamed) == "renamed"
     changed = Export.of(_symbol(built["changed"], "fmri.vascular.Classic.rates"))
     assert label(hand, changed) == "adapted"
+
+
+def test_a_semiring_bound_keeps_its_imported_identity(tmp_path: Path) -> None:
+    """A private application must not change how a public bound is hashed."""
+    source = """import std.semiring
+
+deduction signature Core
+    atoms seed
+
+export module Reader(K : Deduction[W = std.semiring.Boolean] extends Core)
+    export define seed() : K.Item !{} =
+        return K.seed
+"""
+    applied = (
+        source
+        + """
+object Domain : FinSet 1
+deduction Cases[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+module Private = Reader(Cases)
+"""
+    )
+    renamed = source.replace("import std.semiring", "import std.semiring as S").replace(
+        "std.semiring.Boolean", "S.Boolean"
+    )
+
+    def reader(directory: str, body: str) -> InterfaceSymbol:
+        return _symbol(
+            _interface(tmp_path, directory, "lib", "lib.main", body), "lib.main.Reader"
+        )
+
+    bound = reader("alone", source)
+    assert reader("applied", applied).identity == bound.identity
+    assert reader("renamed", renamed).identity == bound.identity
+    assert (
+        reader("changed", source.replace("Boolean", "Counting")).identity
+        != bound.identity
+    )

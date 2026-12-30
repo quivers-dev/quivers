@@ -34,6 +34,11 @@ from typing import NoReturn
 
 import didactic.api as dx
 
+from quivers.dsl.let_expr_traversal import (
+    free_let_callees,
+    free_let_names,
+    substitute_let_expr,
+)
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
     ITEM_FIELD,
@@ -48,8 +53,10 @@ from quivers.dsl.ast_nodes import (
     DeductionDataType,
     constructor_spellings,
     DeductionDecl,
+    DeductionSignatureDecl,
     DeductionItemConstructor,
     DeductionView,
+    LetExprVar,
     LexiconCategoryFixed,
     ObjectCoproduct,
     ObjectEffectApply,
@@ -81,7 +88,6 @@ from quivers.dsl.ast_nodes import (
     SyntaxDecl,
     TypeName,
 )
-from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.structural import (
     _signature_from_declaration,
     constant_type_expressions,
@@ -94,7 +100,7 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.deduction_schemata import scoped_binders
 from quivers.dsl.emit import _emit_object_expr, _emit_qiec_type
 from quivers.dsl.step_resolution import located
-from quivers.qiec.names import MODULE_SEPARATOR, member_name, split_module
+from quivers.qiec.names import member_name, module_qualified, split_module
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import (
     VARIABLE_MEMBER,
@@ -120,6 +126,31 @@ class DataTypeError(ValueError):
         super().__init__(message)
         self.line = line
         self.col = col
+
+
+class ConstructorPlaceError(DataTypeError):
+    """A constructor's name written where its value cannot stand.
+
+    Parameters
+    ----------
+    message : str
+        What is wrong.
+    line : int
+        Where.
+    col : int
+        Where.
+    constructor : str
+        The constructor's name, as written.
+    slot : str
+        What the place holds, as the message spells it.
+    """
+
+    def __init__(
+        self, message: str, line: int, col: int, *, constructor: str, slot: str
+    ) -> None:
+        super().__init__(message, line, col)
+        self.constructor = constructor
+        self.slot = slot
 
 
 type _Where = tuple[int, int]
@@ -357,7 +388,7 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
 
     Raises
     ------
-    DataTypeError
+    CompileError
         If a term syntax does not build (a duplicate or unknown sort).
     """
     families: list[QiecFamilyDecl] = []
@@ -479,13 +510,10 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
 
     Raises
     ------
-    DataTypeError
-        If the syntax does not build.
+    CompileError
+        If the syntax does not build, as its declaration is refused.
     """
-    try:
-        signature = _signature_from_declaration(syntax)
-    except CompileError as error:
-        raise DataTypeError(error.message, error.line, error.col) from error
+    signature = _signature_from_declaration(syntax)
     # the signature's sorts, which hold a constant's implicit sort beside
     # the declared ones
     kinds = {name: sort.kind for name, sort in signature.sorts.items()}
@@ -1174,8 +1202,110 @@ def describe_data(
     DataTypeError
         If a data slot's type, or a field type reached from it, is not
         first-order data.
+    CompileError
+        If a term syntax of the program does not build.
     """
     return rule_variable_keys(statements, deduction)[0]
+
+
+def _local(module: str, name: str) -> str:
+    """The flat name of what a module writes by a name of its own.
+
+    Parameters
+    ----------
+    module : str
+        The module's dotted path.
+    name : str
+        The name as written there.
+
+    Returns
+    -------
+    str
+        The name in that module, or the name itself when it is flat already.
+    """
+    return name if split_module(name)[0] is not None else module_qualified(module, name)
+
+
+def called_members(
+    deductions: Iterable[DeductionDecl | DeductionSignatureDecl],
+    families: DataFamilies,
+) -> frozenset[str]:
+    """The members of families that rules call, by flat name.
+
+    A name below a family that is no constructor of it, such as ``Shape.eq``
+    or ``Tree.show``, is a computation a deriving clause gives the family. The
+    meta phase generates it once a computation calls it, so a rule is composed
+    before any declaration of it exists.
+
+    Parameters
+    ----------
+    deductions : Iterable[DeductionDecl | DeductionSignatureDecl]
+        The deductions and the signatures whose rules are read.
+    families : DataFamilies
+        The program's families.
+
+    Returns
+    -------
+    frozenset[str]
+        The members that some conclusion or condition applies.
+    """
+    constructors = {
+        family.name: {split_module(item.name)[1] for item in family.constructors}
+        for family in families.families
+    }
+    found: set[str] = set()
+    for deduction in deductions:
+        home = split_module(deduction.name)[0]
+        modules = (
+            {
+                origin.symbol: split_module(origin.origin)[0]
+                for origin in deduction.rule_origins
+            }
+            if isinstance(deduction, DeductionDecl)
+            else {}
+        )
+        for rule in deduction.rules:
+            module = modules.get(rule.name, home)
+            heads = set(_applied_names(rule.conclusion))
+            if rule.guard is not None:
+                heads.update(free_let_callees(rule.guard))
+            for head in heads:
+                for name in (head,) if module is None else (head, _local(module, head)):
+                    family, separator, member = name.rpartition(".")
+                    if (
+                        separator
+                        and family in constructors
+                        and member not in constructors[family]
+                    ):
+                        found.add(name)
+    return frozenset(found)
+
+
+def _applied_names(expr: ObjectExpr) -> Iterator[str]:
+    """The heads a conclusion applies, at any depth.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The conclusion, or a part of one.
+
+    Yields
+    ------
+    str
+        Each head, as written.
+    """
+    if isinstance(expr, ObjectEffectApply):
+        yield expr.effect
+    if isinstance(expr, ObjectCoproduct):
+        parts = expr.components
+    elif isinstance(expr, ObjectNegated):
+        parts = (expr.value,)
+    elif isinstance(expr, ObjectScope):
+        parts = (expr.body,)
+    else:
+        parts = pattern_arguments(expr)
+    for part in parts:
+        yield from _applied_names(part)
 
 
 def rule_variable_keys(
@@ -1203,6 +1333,8 @@ def rule_variable_keys(
     ------
     DataTypeError
         As `describe_data`.
+    CompileError
+        As `describe_data`.
     """
     families = data_families(statements).with_(
         item=member_name(deduction.name, ITEM_SORT)
@@ -1216,9 +1348,12 @@ def rule_variable_keys(
         families,
         _refined_atoms(statements, deduction),
         {
-            statement.name: statement.result_type
-            for statement in statements
-            if isinstance(statement, QiecComputationDecl)
+            **dict.fromkeys(called_members((deduction,), families)),
+            **{
+                statement.name: statement.result_type
+                for statement in statements
+                if isinstance(statement, QiecComputationDecl)
+            },
         },
     )
     return described, {
@@ -1492,8 +1627,9 @@ class _Typing:
         The program's families, whose constructors a pattern may name.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines.
-    computations : Mapping[str, QiecTypeExpr]
-        The program's computations by name, each with its result type. A
+    computations : Mapping[str, QiecTypeExpr | None]
+        The program's computations by name, each with its result type, or
+        ``None`` for a member not yet generated (`called_members`). A
         conclusion may call one; a pattern may not.
     """
 
@@ -1502,17 +1638,19 @@ class _Typing:
         deduction: DeductionDecl,
         families: DataFamilies,
         inherited: frozenset[str] = frozenset(),
-        computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
+        computations: Mapping[str, QiecTypeExpr | None] = MappingProxyType({}),
     ) -> None:
         self.deduction = deduction
         # The types with a constructor of each flat name.
         self.constructed: dict[str, tuple[str, ...]] = {}
         for family in families.families:
             for constructor in family.constructors:
-                self.constructed[constructor.name] = (
-                    *self.constructed.get(constructor.name, ()),
-                    family.name,
-                )
+                local = split_module(constructor.name)[1]
+                for name in (constructor.name, f"{family.name}.{local}"):
+                    self.constructed[name] = (
+                        *self.constructed.get(name, ()),
+                        family.name,
+                    )
         self.computations = computations
         self.types = {data.key: data for data in deduction.data}
         self.home = split_module(deduction.name)[0]
@@ -1608,6 +1746,40 @@ class _Typing:
         self.conclusion: ObjectExpr | None = None
         self.changed = True
 
+    def refusal(
+        self, message: str, node: _Node, at: ObjectExpr | None = None
+    ) -> tuple[str, int, int]:
+        """The text and the place of a refusal at a rule or at the declaration.
+
+        Parameters
+        ----------
+        message : str
+            What is wrong.
+        node : _Node
+            Where.
+        at : ObjectExpr or None
+            The term to blame, when it has a location of its own. A term
+            written off the rule's line, as the clause of a former is, is
+            blamed where it is written, and the text names the rule.
+
+        Returns
+        -------
+        tuple[str, int, int]
+            The text, with the deduction and any rule that reads the term
+            named in it, and the line and column to blame.
+        """
+        place = node if at is None or not at.line else at
+        reader = (
+            f" (read in rule {node.name!r} on line {node.line})"
+            if isinstance(node, SequentRule) and place.line != node.line
+            else ""
+        )
+        return (
+            f"deduction {self.deduction.name!r}: {message}{reader}",
+            place.line,
+            place.col,
+        )
+
     def fail(self, message: str, node: _Node, at: ObjectExpr | None = None) -> NoReturn:
         """Refuse the deduction at a rule or at the declaration.
 
@@ -1618,17 +1790,14 @@ class _Typing:
         node : _Node
             Where.
         at : ObjectExpr or None
-            The term to blame, when it has a location of its own.
+            The term to blame, as in `refusal`.
 
         Raises
         ------
         DataTypeError
             Always.
         """
-        place = node if at is None or not at.line else at
-        raise DataTypeError(
-            f"deduction {self.deduction.name!r}: {message}", place.line, place.col
-        )
+        raise DataTypeError(*self.refusal(message, node, at))
 
     def module(self, node: _Node) -> str | None:
         """The module whose names a pattern is written in.
@@ -1731,12 +1900,81 @@ class _Typing:
             return ()
         if name in self.sorted:
             return self.constructed[self.sorted[name]]
+        return self.constructed.get(self.flat(name, node), ())
+
+    def flat(self, name: str, node: _Node) -> str:
+        """The flat name a bare name has where it is written.
+
+        Parameters
+        ----------
+        name : str
+            The name as written.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        str
+            What an ``open`` of the writing module reads the name as, or the
+            name as a declaration of that module.
+        """
         module = self.module(node)
-        flat = self.opened.get(
+        return self.opened.get(
             (module, name),
-            name if module is None else f"{module}{MODULE_SEPARATOR}{name}",
+            name if module is None else _local(module, name),
         )
-        return self.constructed.get(flat, ())
+
+    def read(self, name: str, node: _Node, *, applied: bool) -> str:
+        """The name a value expression of a rule reads.
+
+        A name of the deduction stays, as it hides a computation's and a
+        constructor's; `_resolved_condition` spells it as the member it is.
+
+        Parameters
+        ----------
+        name : str
+            The name as written.
+        node : _Node
+            The rule.
+        applied : bool
+            Whether it is the head of a call, which alone may name a
+            computation.
+
+        Returns
+        -------
+        str
+            The flat name of the constructor or the computation it denotes,
+            and otherwise the name as written.
+        """
+        if name in self.declared or name in self.atoms or name in self.sorted:
+            return name
+        flat = self.flat(name, node)
+        if self.constructs(name, node) or (applied and flat in self.computations):
+            return flat
+        return self.spelling(name, node)
+
+    def free(self, name: str, node: _Node) -> bool:
+        """Whether a name of an expression is a variable the premises must bind.
+
+        Parameters
+        ----------
+        name : str
+            The name, as `read` gives it.
+        node : _Node
+            The rule.
+
+        Returns
+        -------
+        bool
+            Whether it is an identifier that names no symbol of the
+            deduction and no constructor.
+        """
+        named = TypeName(name=name)
+        return (
+            is_pattern_variable(named, self.atoms)
+            and name not in self.declared
+            and not self.constant(named, node)
+        )
 
     def constant(self, expr: ObjectExpr, node: _Node) -> bool:
         """Whether an identifier of a pattern names a constructor, never a variable.
@@ -1810,7 +2048,8 @@ class _Typing:
         ------
         DataTypeError
             If the slot holds no value of the constructor's type, or the
-            constructor takes arguments.
+            constructor takes arguments; a `ConstructorPlaceError` when the
+            name is a constructor in scope where it is written.
         """
         name = expr.name
         denoted = self.constructs(name, node)
@@ -1831,31 +2070,38 @@ class _Typing:
             if expected is not None and expected[0] == "data"
             else None
         )
+        slot = (
+            "a symbol of the deduction or a position"
+            if expected is None or expected == _PLAIN
+            else _spell(expected)
+        )
         if found is None:
             types = denoted or tuple(owners)
             if not types and expected is not None and expected[0] == "data":
                 self.constructor(expected[1], name, node, expr)
-            place = (
-                "a symbol of the deduction or a position is expected"
-                if expected is None or expected == _PLAIN
-                else f"{_spell(expected)} is expected"
+            if not types:
+                self.fail(
+                    f"{name!r} is no symbol of the deduction and no constructor of "
+                    "the data its items hold",
+                    node,
+                    expr,
+                )
+            wrong = (
+                f"{name!r} is {self.described(types)}, written where {slot} is "
+                f"expected{advice}"
             )
-            self.fail(
-                f"{name!r} is {self.described(types)}, written where {place}{advice}"
-                if types
-                else f"{name!r} is no symbol of the deduction and no constructor of "
-                "the data its items hold",
-                node,
-                expr,
-            )
-        if found.fields:
-            self.fail(
+        elif found.fields:
+            wrong = (
                 f"{name!r} takes {len(found.fields)} arguments and is written with "
-                f"none{advice}",
-                node,
-                expr,
+                f"none{advice}"
             )
-        return expected
+        else:
+            return expected
+        if not denoted:
+            self.fail(wrong, node, expr)
+        raise ConstructorPlaceError(
+            *self.refusal(wrong, node, expr), constructor=name, slot=slot
+        )
 
     def owners_of(self, symbol: str, node: _Node) -> list[str]:
         """The data types a head names a constructor of, read where it is written.
@@ -2364,7 +2610,7 @@ class _Typing:
             return expected == _INT
         return (
             isinstance(expr, ObjectEffectApply)
-            and self.spelling(expr.effect, node) in self.computations
+            and self.read(expr.effect, node, applied=True) in self.computations
             and expr.effect not in self.declared
             and expr.effect not in self.atoms
             and not self.owners_of(expr.effect, node)
@@ -2396,7 +2642,9 @@ class _Typing:
             If the slot holds a value of another type.
         """
         if isinstance(expr, ObjectEffectApply):
-            result = self.computations[self.spelling(expr.effect, node)]
+            result = self.computations[self.read(expr.effect, node, applied=True)]
+            if result is None:
+                return expected
             if isinstance(result, QiecTypeName) and result.name in (
                 INT_FIELD,
                 NAT_FIELD,
@@ -2968,7 +3216,7 @@ class _Labeler:
         ] = {}
 
     def resolved(self, expr: ObjectExpr, node: _Node) -> ObjectExpr:
-        """An expression with each computation it calls under its flat name.
+        """An expression with each name it reads resolved where it is written.
 
         Parameters
         ----------
@@ -2980,8 +3228,8 @@ class _Labeler:
         Returns
         -------
         ObjectExpr
-            The expression. A name of the deduction stays, as it hides a
-            computation's.
+            The expression, each computation and each constructor under its
+            flat name (`_Typing.read`), and each variable as written.
         """
         typing = self.typing
         if isinstance(expr, ObjectCoproduct):
@@ -2990,17 +3238,52 @@ class _Labeler:
             )
         if isinstance(expr, ObjectNegated):
             return expr.with_(value=self.resolved(expr.value, node))
+        if isinstance(expr, TypeName):
+            return (
+                expr.with_(name=typing.read(expr.name, node, applied=False))
+                if typing.constant(expr, node)
+                else expr
+            )
         if not isinstance(expr, ObjectEffectApply):
             return expr
-        flat = typing.spelling(expr.effect, node)
-        called = (
-            flat in typing.computations
-            and expr.effect not in typing.declared
-            and expr.effect not in typing.atoms
-        )
         return expr.with_(
-            effect=flat if called else expr.effect,
+            effect=typing.read(expr.effect, node, applied=True),
             args=tuple(self.resolved(item, node) for item in expr.args),
+        )
+
+    def guarded(self, rule: SequentRule) -> SequentRule:
+        """A rule whose condition reads each name as its patterns do.
+
+        Parameters
+        ----------
+        rule : SequentRule
+            The rule.
+
+        Returns
+        -------
+        SequentRule
+            The rule, each constructor and each computation its condition
+            names under its flat name (`_Typing.read`). A symbol of the
+            deduction and a variable stay as written.
+        """
+        if rule.guard is None:
+            return rule
+        typing = self.typing
+        values = {
+            name: LetExprVar(name=flat)
+            for name in free_let_names(rule.guard)
+            if typing.constant(TypeName(name=name), rule)
+            and (flat := typing.read(name, rule, applied=False)) != name
+        }
+        callees = {
+            name: flat
+            for name in free_let_callees(rule.guard)
+            if (flat := typing.read(name, rule, applied=True)) != name
+        }
+        if not values and not callees:
+            return rule
+        return rule.with_(
+            guard=substitute_let_expr(rule.guard, values, callees=callees)
         )
 
     def result(self, expr: ObjectExpr, expected: _Kind | None, node: _Node) -> TypeName:
@@ -3268,7 +3551,7 @@ def _typed(
     deduction: DeductionDecl,
     families: DataFamilies,
     inherited: frozenset[str] = frozenset(),
-    computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
+    computations: Mapping[str, QiecTypeExpr | None] = MappingProxyType({}),
 ) -> tuple[DeductionDecl, dict[_NodeKey, dict[str, _Kind | None]]]:
     """Fix which slots hold data and spell data constructors by their labels.
 
@@ -3281,8 +3564,9 @@ def _typed(
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines,
         which its patterns may write beside its own.
-    computations : Mapping[str, QiecTypeExpr]
-        The program's computations by name, each with its result type. A
+    computations : Mapping[str, QiecTypeExpr | None]
+        The program's computations by name, each with its result type, or
+        ``None`` for a member not yet generated (`called_members`). A
         conclusion may call one; a pattern may not.
 
     Returns
@@ -3328,7 +3612,9 @@ def _typed(
             variables[names[written]] = _field_kind(
                 slot_key(view.type, (rule.line, rule.col))
             )
-    rules = tuple(_viewed(typing, labeler, rule) for rule in deduction.rules)
+    rules = tuple(
+        labeler.guarded(_viewed(typing, labeler, rule)) for rule in deduction.rules
+    )
     templates = frozenset(item.name for item in deduction.templates)
     lexicon = tuple(
         entry.with_(
@@ -3451,7 +3737,7 @@ def _viewed(typing: _Typing, labeler: _Labeler, rule: SequentRule) -> SequentRul
         arguments = tuple(
             item
             for item in dict.fromkeys(_expression_names(expression))
-            if is_pattern_variable(TypeName(name=item), typing.atoms)
+            if typing.free(item, rule)
         )
         unmatched = [item for item in arguments if item not in bound]
         if unmatched:

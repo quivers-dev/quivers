@@ -23,11 +23,13 @@ from torch.distributions import constraints as _constraints, biject_to, transfor
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
 from quivers.continuous.supports import stated_support
+from quivers._domain_errors import ParameterDomainError
 from quivers._positions import (
     anywhere,
     demand,
     depends_on_position,
     everywhere,
+    reject_unless,
     rsample_distribution,
 )
 from quivers._independent import independent_ndims
@@ -48,6 +50,28 @@ from quivers.continuous._truncated_mean import truncated_mean
 
 _NEG_INF = float("-inf")
 _STOCK_INDEPENDENT_RSAMPLE = torch.distributions.Independent.rsample
+
+
+def _require_mass(log_mass: Tensor) -> None:
+    """Refuse a measure that no probability measure is proportional to.
+
+    Parameters
+    ----------
+    log_mass : Tensor
+        The log of the total mass, one value per batch entry.
+
+    Raises
+    ------
+    ParameterDomainError
+        If a mass is zero or not finite. A sampler reads it as a position of
+        zero density.
+    """
+    reject_unless(
+        torch.isfinite(log_mass),
+        lambda: ParameterDomainError(
+            "Normalize requires a finite positive measure mass"
+        ),
+    )
 
 
 class Measure(Distribution, ABC):
@@ -152,8 +176,18 @@ class Measure(Distribution, ABC):
         Returns
         -------
         Tensor
-            Log density after subtracting the raw total log mass."""
-        return self.log_prob(value) - self.log_normalizer()
+            Log density after subtracting the raw total log mass.
+
+        Raises
+        ------
+        ParameterDomainError
+            If the mass is zero or not finite in some batch row, where no
+            probability measure is proportional to this one. A sampler reads
+            it as a position of zero density.
+        """
+        mass = self.log_normalizer()
+        _require_mass(mass)
+        return self.log_prob(value) - mass
 
     def log_interval_mass(self, low, high, *, lower_closed=True, upper_closed=True):
         """Read a raw event mass supplied by the concrete measure algebra.
@@ -2437,10 +2471,7 @@ class Normalize(Measure):
         self._base_log_normalizer = _native_log_mass(
             base, batch_axes=len(base.batch_shape)
         )
-        demand(
-            torch.isfinite(self._base_log_normalizer),
-            lambda: ValueError("Normalize requires a finite positive measure mass"),
-        )
+        _require_mass(self._base_log_normalizer)
         super().__init__(
             batch_shape=base.batch_shape,
             event_shape=base.event_shape,

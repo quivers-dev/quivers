@@ -72,14 +72,14 @@ export define scaled(refs : Seq[Ref], k : Int) : Real !{} =
     let n <- weigh(refs)
     return n * k
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return a
 
-export program refs_fit(refs : Seq[Ref], y : Real[Fin Obs]) : Obs -> Obs
+export program refs_fit(refs : Seq[Ref], y : Real[Fin Obs]) : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let w <- weigh(refs)
     let loc = mu + w
@@ -181,7 +181,7 @@ export define levels(k : Int) : Real[Fin 3] !{} =
     let v = k * 1.0
     return [v, v + 1.0, v + 2.0]
 
-export program by_row(ys : Real[Fin Row]) : Row -> Obs
+export program by_row(ys : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=10.0)
     observe ys : Row <- Normal(loc=mu, scale=0.5)
     return mu
@@ -668,7 +668,7 @@ def test_locking_a_reader_locks_the_files_of_its_upstream(tmp_path: Path) -> Non
 FITS = """object Obs : FinSet 1
 object Row : FinSet _
 
-export program by_row(ys : Real[Fin Row]) : Row -> Obs
+export program by_row(ys : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=10.0)
     observe ys : Row <- Normal(loc=mu, scale=0.5)
     return mu

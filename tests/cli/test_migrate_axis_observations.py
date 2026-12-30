@@ -10,22 +10,17 @@ import torch
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import (
     MigrationError,
-    SchemaView,
-    parse_validated_source,
 )
-from quivers.cli.migrations._features import Feature, apply_edits, migrate_unit_with
+from quivers.cli.migrations._features import Feature, migrate_unit_with
 from quivers.cli.migrations._unit import (
-    CheckedFile,
-    FileContext,
-    LocatedObservation,
     MigrationUnit,
 )
-from quivers.cli.migrations.v0_97_0_to_v0_98_0.fin_selections import released_axes
 from quivers.dsl._axis_elaboration import SelectedIndex, SelectionObservation
 from quivers.qiec.types import NAT, IndexLiteral, fin_type
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import released_selection
-from quivers.dsl import Compiler, parse
+from quivers.dsl import Compiler, loads, parse
 from quivers.qiec import run_named
+from tests.cli._chain_support import at_head
 from tests.cli._release_0_98_support import feature
 
 FLATTENS = feature("positional_flattens")
@@ -152,49 +147,67 @@ def test_the_released_rule_gives_an_int_index_the_next_positional_axis() -> None
     assert released_selection(_selection((0, 1), (3, 2))) == (0, 1)
 
 
-SOURCE = (
-    "define column(m : Real[Fin 3, Fin 2]) : Real[Fin 2] !{} =\n"
-    "    return for j : Fin 2. m[j]\n"
+MATRIX = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=torch.float64)
+CUBE = torch.arange(12.0, dtype=torch.float64).reshape(3, 2, 2)
+SELECTIONS_READ: dict[str, tuple[str, str, float]] = {
+    "row-by-a-column-index": ("sum(m[j])", "sum(m[int(j)])", 3.0 + 7.0),
+    "beside-an-integer": ("m[j, 1]", "m[int(j), 1]", 2.0 + 4.0),
+    "after-an-integer": ("m[1, j]", "m[1, j]", 3.0 + 4.0),
+    "two-selections": (
+        "m[j, 1] + m[2, j]",
+        "m[int(j), 1] + m[2, j]",
+        (2.0 + 5.0) + (4.0 + 6.0),
+    ),
+    "beside-two-integers": ("c[j, 1, 0]", "c[int(j), 1, 0]", 2.0 + 6.0),
+    "own-axis": ("sum(for i : Fin 3. m[i, j])", "sum(for i : Fin 3. m[i, j])", 21.0),
+}
+"""Selections by ``j : Fin 2``, their migrations, and their sums over ``j``.
+
+At v0.97.0 an index selected the first free positional axis, whatever its type.
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "value"), SELECTIONS_READ.values(), ids=SELECTIONS_READ
 )
-
-
-def _released_axes(path: Path, text: str, reads: CheckedFile) -> str:
-    """Run the selection rewrite once over a file whose observations are given."""
-    unit = _unit(path, text)
-    unit.reads[str(path)] = reads
-    source = text.encode("utf-8")
-    view = SchemaView(parse_validated_source("HEAD", source), source)
-    edits = released_axes(view, FileContext(unit=unit, path=str(path), notes=[]))
-    return apply_edits(source, edits).decode("utf-8")
-
-
-def _observed(observation: SelectionObservation) -> CheckedFile:
-    return CheckedFile(
-        observations=(LocatedObservation(line=2, column=26, observation=observation),)
-    )
-
-
-def test_a_binder_whose_axis_changes_is_written_as_an_int_index(tmp_path: Path) -> None:
-    rewritten = _released_axes(
-        tmp_path / "s.qvr", SOURCE, _observed(_selection((1,), (2,)))
-    )
-    assert rewritten == SOURCE.replace("m[j]", "m[int(j)]")
-
-
-def test_a_binder_selecting_the_released_axis_keeps_its_spelling(
-    tmp_path: Path,
+def test_a_binder_selection_keeps_its_released_value(
+    before: str, after: str, value: float
 ) -> None:
-    assert (
-        _released_axes(tmp_path / "s.qvr", SOURCE, _observed(_selection((0,), (2,))))
-        == SOURCE
+    """The released values were recorded with the released environment."""
+    source = (
+        "define f(m : Real[Fin 3, Fin 2], c : Real[Fin 3, Fin 2, Fin 2]) : Real !{}"
+        f" =\n    let k = for j : Fin 2. {before}\n    return sum(k)\n"
     )
+    migrated = hop.migrate(source.encode())
+    assert migrated.decode() == source.replace(before, after)
+    assert hop.migrate(migrated) == migrated
+    found = loads(at_head(migrated)).run("f", MATRIX, CUBE).value
+    assert found == pytest.approx(value, abs=1e-12)
 
 
-def test_a_binder_index_no_program_elaborated_is_written_as_an_int_index(
-    tmp_path: Path,
-) -> None:
-    rewritten = _released_axes(tmp_path / "s.qvr", SOURCE, CheckedFile(observations=()))
-    assert rewritten == SOURCE.replace("m[j]", "m[int(j)]")
+def test_a_binder_beside_an_index_of_a_named_axis_keeps_its_spelling() -> None:
+    """The first free positional axis is the second one of ``m``."""
+    source = (
+        "index Side = L | R\n\n"
+        "define f(m : Real[Side, Fin 2]) : Real !{} =\n"
+        "    let k = for j : Fin 2. sum(for s : Side. m[j, s])\n    return k[1]\n"
+    ).encode()
+    assert hop.migrate(source) == source
+    table = {
+        "dims": ["Side", "Fin 2"],
+        "coords": {"Side": ["L", "R"]},
+        "data": [[1.0, 2.0], [3.0, 4.0]],
+    }
+    assert loads(source.decode()).run("f", table).value == pytest.approx(2.0 + 4.0)
+
+
+def test_a_binder_index_no_program_elaborates_is_written_as_a_position() -> None:
+    """The body of a function nothing applies has no selection to observe."""
+    source = (
+        "define f(m : Real[Fin 3, Fin 2]) : Real !{} =\n"
+        "    let h = t -> sum(for j : Fin 2. sum(t[j]))\n    return 1.0\n"
+    )
+    assert hop.migrate(source.encode()).decode() == source.replace("t[j]", "t[int(j)]")
 
 
 _ROWS = b"""define rows(m : Real[Fin 3, Fin 2]) : Real[Fin 2, Fin 2] !{} =

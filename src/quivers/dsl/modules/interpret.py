@@ -91,6 +91,7 @@ from quivers.dsl.notation.scoping import (
     scope_module_notation,
 )
 from quivers.dsl.parser.core import walk_tree
+from quivers.dsl.parser.scopes import admits_kinds
 from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
 
@@ -380,7 +381,8 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
     ImportedCode | None
         The lines from the first after the root's to the last of the last
         imported module, with the head of every reference an imported
-        module writes that names nothing the module declares, binds, or
+        module writes that names nothing the module declares in the
+        reference's namespace (`quivers.dsl.parser.scopes.admits_kinds`), binds, or
         resolves to a module-level name: the builtins its code names; and
         the flat-name prefixes of the graph's source modules, the root's
         first, with the lines of each and the modules it can reach. ``None``
@@ -395,15 +397,12 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
         checked = graph.checked[identity]
         names = checked.names
         resolved = {resolution.start for resolution in checked.resolutions}
-        declared = {
-            declaration.name
-            for declaration in (*names.declarations, *names.nested_declarations)
-        }
-        declared.update(
-            parameter.name
-            for region in names.regions
-            for parameter in region.parameters
-        )
+        declared: dict[str, set[str]] = {}
+        for declaration in (*names.declarations, *names.nested_declarations):
+            declared.setdefault(declaration.name, set()).add(declaration.kind)
+        for region in names.regions:
+            for parameter in region.parameters:
+                declared.setdefault(parameter.name, set()).add("module")
         for occurrence in (*names.occurrences, *names.nested):
             if (
                 occurrence.role != "reference"
@@ -412,7 +411,7 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
             ):
                 continue
             head = occurrence.text.split(".", 1)[0]
-            if head not in declared:
+            if head not in declared or not admits_kinds(occurrence, declared[head]):
                 builtins.add(head)
     last = spans[-1]
     return ImportedCode(
@@ -678,6 +677,34 @@ def _reached(graph: ModuleGraph, *, through_meta: bool) -> frozenset[ModuleIdent
                 reached.add(target)
                 pending.append(target)
     return frozenset(reached)
+
+
+def refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
+    """Refuse a flat program that needs a hole no link fills.
+
+    Such a program is checked through its checking program, but has no
+    run-time program to compile or run.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    file_path : str
+        The root module's file.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` naming every unfilled hole.
+    """
+    if flat.unfilled:
+        raise module_error(
+            "hole-unfilled",
+            "the program needs holes no link fills: "
+            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
+            + "; fill each with `link <hole> = <module>`",
+            SourceLocation(file=file_path),
+        )
 
 
 def interpret(graph: ModuleGraph) -> FlatProgram:
@@ -1051,6 +1078,7 @@ def _interpret_module_language(
                 statements=tuple(checking),
                 imported=_imported_code(graph, spans),
                 checking=True,
+                specialized=tuple(system.checking_specialized),
                 spellings=spellings,
                 abstract=(*system.abstract, *system.bound_folds),
                 deduction_families=tuple(system.deduction_families),
@@ -1069,6 +1097,7 @@ def _interpret_module_language(
 
 
 __all__ = [
+    "refuse_unfilled",
     "CheckSite",
     "FlatProgram",
     "SourceMap",

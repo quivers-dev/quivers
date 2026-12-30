@@ -678,6 +678,23 @@ class IndexedChart:
             self.work["conditions"] += 1
         return side_condition_holds(self.presentation, rule, binding)
 
+    def constants(self) -> Iterator[tuple[Rule, Binding]]:
+        """The instances of the rules without premises.
+
+        Such a rule has at most one: no premise binds a variable, so its
+        binding holds only the values its conclusion computes.
+
+        Yields
+        ------
+        tuple of Rule and Binding
+            Each rule without premises whose condition holds, in order, with
+            the binding its conclusion is built at.
+        """
+        for rule in self.presentation.rules:
+            binding: Binding = {}
+            if not rule.premises and self.holds(rule, binding):
+                yield rule, binding
+
     def instances(
         self,
         rule: Rule,

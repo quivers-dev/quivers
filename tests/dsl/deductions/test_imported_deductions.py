@@ -47,7 +47,7 @@ export deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
 
 export define proves(p : Logic.Proof, a : Logic.Formula) : Bool !{{}} =
     let facts = Checks.weighted_cons(Checks.infer(p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return true
@@ -79,7 +79,7 @@ export deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
 
 export define proves(p : Logic.Proof, a : Logic.Formula) : Bool !{{}} =
     let facts = Checks.weighted_cons(Checks.infer(p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return true
@@ -107,7 +107,7 @@ export deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
 
 export define proves(a : Formula, b : Formula) : Bool !{{}} =
     let facts = Checks.weighted_cons(Checks.need(a), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.need(b), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.need(b), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return true
@@ -160,7 +160,7 @@ deduction Mine[W = std.semiring.Boolean] : Here -> Here
 define mine() : Bool !{} =
     let a = K.Conj(K.Atom("p"), K.Atom("q"))
     let facts = Mine.weighted_cons(Mine.need(a), true, Mine.weighted_nil)
-    let r <- Mine.Certificate.search(facts, Mine.need(K.Atom("p")), 100, 10000)
+    let r <- Mine.Certificate.search(facts, Mine.need(K.Atom("p")), 100, 10000, Mine.SearchOrder.Earliest)
     case r
         Mine.WitnessResult.Proved(_) =>
             return true

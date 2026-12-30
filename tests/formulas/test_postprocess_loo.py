@@ -13,6 +13,7 @@ error, and refits test exact refitting and k-fold cross-validation.
 import json
 import math
 import pathlib
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -44,7 +45,13 @@ from quivers.formulas import (
     model_weights,
 )
 from quivers.formulas._multivariate import bf, set_rescor
-from quivers.formulas._postprocess_loo import kfold_plan, unconstrained_draws
+from quivers.formulas import _postprocess_loo
+from quivers.formulas._postprocess_loo import (
+    CriterionScores,
+    criterion_scores,
+    kfold_plan,
+    unconstrained_draws,
+)
 from quivers.inference.mcmc.kernel import PotentialFn
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.modeling.artifact import load_fit, save_fit
@@ -465,6 +472,82 @@ def test_arviz_containers_carry_each_estimator_and_the_subsample() -> None:
     assert compared.values.numpy()[0, 0] == 0.0
 
 
+@pytest.mark.parametrize(("low", "high", "below"), [(-1.3, -1.3, 0), (-2.0, -0.5, 160)])
+def test_equal_largest_ratios_keep_the_raw_weights(
+    low: float, high: float, below: int
+) -> None:
+    # With `below` of 400 draws at the lower score, the largest fifth of the
+    # ratios exp(-score) are equal and there is no tail to smooth: the weights
+    # are the ratios over their sum, and the term is the log harmonic mean of
+    # the likelihoods. A constant score is its own term, with weights 1/400.
+    draws = 400
+    scores = torch.full((2, draws // 2, 1), high, dtype=torch.float64)
+    scores.view(-1)[:below] = low
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        weights = psis_weights(scores, r_eff=1.0)
+    ratios = below * math.exp(-low) + (draws - below) * math.exp(-high)
+    expected = torch.exp(-scores) / ratios
+    torch.testing.assert_close(
+        weights.log_weights.exp(), expected, rtol=1e-12, atol=0.0
+    )
+    assert bool(weights.pareto_k.isnan().all())
+    term = float(torch.logsumexp(weights.log_weights + scores, dim=(0, 1)))
+    assert term == pytest.approx(math.log(draws / ratios), abs=1e-12)
+
+
+def _subsampled(shift: float, units: list[int]) -> ELPDEstimate:
+    """A subsampled estimate of 12 units whose exact terms are read off."""
+    approximation = -1 + torch.sin(torch.arange(12, dtype=torch.float64)) / 4 + shift
+    exact = approximation[units] - 0.01 * torch.arange(1, len(units) + 1)
+    return subsample_estimate(
+        exact,
+        approximation,
+        units,
+        exact + 0.1,
+        torch.full((len(units),), 0.2, dtype=torch.float64),
+        num_samples=400,
+        responses=("y",),
+        hashed="h",
+        method="plpd",
+    )
+
+
+def test_subsampled_models_are_compared_by_their_scored_units() -> None:
+    first = _subsampled(0.0, [0, 3, 5, 8])
+    for units, shared in (([0, 3, 5], 3), ([0, 3, 6, 7], None), ([1, 2, 4], None)):
+        second = _subsampled(-0.2, units)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compared = compare_estimates({"a": first, "b": second})
+        assert compared.rows == ("a", "b")
+        difference, error = compared.values[1, :2].tolist()
+        if shared is None:
+            assert difference == pytest.approx(second.elpd - first.elpd, abs=1e-12)
+            assert error == pytest.approx(math.hypot(first.se_elpd, second.se_elpd))
+        else:
+            # The exact terms of the shared units differ exactly as the
+            # approximations do, so the difference is that of the totals.
+            assert difference == pytest.approx(-0.2 * 12, abs=1e-12)
+
+
+def test_subsampled_estimates_admit_only_weights_of_the_totals() -> None:
+    models = {"a": _subsampled(0.0, [0, 3, 5]), "b": _subsampled(-0.05, [0, 3, 5])}
+    weights = stacking_weights(
+        models, method="pseudobma", bayesian_bootstrap=False, seed=0
+    )
+    odds = math.exp(models["a"].elpd - models["b"].elpd)
+    assert weights["a"] == pytest.approx(odds / (1 + odds), abs=1e-12)
+    assert weights["b"] == pytest.approx(1 / (1 + odds), abs=1e-12)
+    models["c"] = loo_from_pointwise(ORACLE["loo"]["pointwise"])
+    models["c"] = models["c"].with_(response_hash="h")
+    for method, bootstrap in (("stacking", False), ("pseudobma", True)):
+        with pytest.raises(ValueError, match=r"\['a', 'b'\] score a subsample"):
+            stacking_weights(
+                models, method=method, bayesian_bootstrap=bootstrap, seed=0
+            )
+
+
 def test_psis_loo_recovers_exact_leave_one_out(conjugate: BayesianFit) -> None:
     estimate = conjugate.loo()
     exact = exact_loo()
@@ -629,6 +712,45 @@ def test_exact_refit_replaces_the_problematic_unit(conjugate: BayesianFit) -> No
     )
     se = density.std() / density.mean() / math.sqrt(400)
     assert abs(float(estimate.pointwise_elpd[11]) - exact[11]) < 5 * se
+
+
+def test_a_unit_impossible_at_a_draw_is_refitted_or_refused(
+    conjugate: BayesianFit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = criterion_scores
+
+    def with_an_impossible_draw(*args, **kwargs) -> CriterionScores:
+        """Give unit 4 zero likelihood at one draw."""
+        scores = recorded(*args, **kwargs)
+        values = scores.log_likelihood.clone()
+        values[0, 3, 4] = -math.inf
+        return scores.with_(
+            analysis=scores.analysis.with_(log_likelihood={scores.name: values})
+        )
+
+    monkeypatch.setattr(_postprocess_loo, "criterion_scores", with_an_impossible_draw)
+    with pytest.raises(ValueError, match=r"1 of 12 units have others: 4 \(-inf\)$"):
+        conjugate.loo()
+    estimate = conjugate.loo(
+        reloo=True,
+        k_threshold=0.9,
+        method_factory=lambda settings, seed: {
+            **{key: value for key, value in settings.items() if key != "num_steps"},
+            "method": "nuts",
+            "num_samples": 400,
+            "num_warmup": 300,
+            "num_chains": 2,
+            "seed": seed,
+        },
+    )
+    assert 4 in estimate.refitted
+    mean, var = posterior(np.delete(Y, 4))
+    rng = np.random.default_rng(0)
+    density = stats.norm.pdf(
+        Y[4], mean + math.sqrt(var) * rng.standard_normal(100_000), 1.0
+    )
+    se = density.std() / density.mean() / math.sqrt(400)
+    assert abs(float(estimate.pointwise_elpd[4]) - exact_loo()[4]) < 5 * se
 
 
 def test_kfold_matches_exact_fold_predictions(conjugate: BayesianFit) -> None:

@@ -16,7 +16,7 @@ def test_shared_mean_scores_selected_array_entries_and_all_parameter_gradients(
     source = f"""object Row : FinSet {rows}
 object Col : FinSet {cols}
 object One : FinSet 1
-program p(mu:Real) : Row -> Row
+program p(mu:Real) : Row -> Real 1
     let w : Row <- sample Normal(loc=mu,scale=1.0) [over=[Col,One]]
     return w
 export p

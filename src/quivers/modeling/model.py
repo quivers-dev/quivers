@@ -66,7 +66,7 @@ from quivers.qiec import (
     tensor_shape,
 )
 from quivers.qiec.axis_data import ModuleDeclarations, align_value, labeled
-from quivers.qiec.module import _execution_reachability
+from quivers.qiec.module import _execution_reachability, instance_names
 from quivers.qiec.program_runtime import program_entry
 from quivers.qiec.holes import refuse_holes
 
@@ -718,8 +718,8 @@ class Model:
         Parameters
         ----------
         path : str or Path
-            A ``.qvr`` or ``.qvr.md`` file; the modules it imports are found
-            below its directory.
+            A ``.qvr`` or ``.qvr.md`` file. A package module resolves imports
+            in its build and a loose file resolves them below its directory.
         entry : str or None
             Program to select.
         families : FamilyCatalog or None
@@ -796,6 +796,7 @@ class Model:
             self.checked_module,
             action="fitting",
             write=name_writer(self.syntax.spellings),
+            names=instance_names(self.checked_module),
         )
         if cache is not None:
             return cast(

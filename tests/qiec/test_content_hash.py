@@ -7,11 +7,16 @@ names would fail the first.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 import re
+import sys
+import typing
 
+import didactic.api as dx
 import pytest
 
 from quivers.incremental.identity import check_source
+from quivers.qiec import content_hash
 from quivers.qiec.content_hash import (
     DeclarationKind,
     ContentHashError,
@@ -20,6 +25,10 @@ from quivers.qiec.content_hash import (
     canonical_json,
     module_hashes,
 )
+from quivers.qiec.effects import EffectRow
+from quivers.qiec.module import NamedComputation
+from quivers.qiec.terms import Local, Var
+from quivers.qiec.types import EffectRef, FunctionType, IndexVariable
 
 PROGRAM = """\
 object Resp : FinSet 12
@@ -830,3 +839,190 @@ def test_kinds_identified_by_name_stay_nominal(
         renamed.declaration(kind, "renamed").hash
         != result.declaration(kind, first).hash
     )
+
+
+CYCLE = """\
+effect Ask
+    ask : Plan -> Int
+
+effect Tell
+    tell : Note -> Int
+
+instance asks : Ask
+instance tells : Tell
+
+family Plan : Type
+    constructor Later : (Int -> Note !{asks, tells}) * Note -> Plan
+    constructor Now : Plan -> Plan
+
+family Note : Type
+    constructor Blank : Note
+    constructor Pinned : Plan -> Note
+"""
+
+
+NESTED_CYCLE = """\
+effect Ask
+    ask : Plan -> Int
+
+effect Cell[S : Type]
+    get : S
+
+instance asks : Ask
+instance cell : Cell[Int -> Plan !{asks}]
+
+family Plan : Type
+    constructor Later : (Int -> Note !{cell}) * Note -> Plan
+    constructor Now : Plan -> Plan
+
+family Note : Type
+    constructor Blank : Note
+    constructor Pinned : Plan -> Note
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "names", "expected", "component"),
+    [
+        (
+            CYCLE,
+            ("Plan", "Note", "Ask", "Tell"),
+            # the function's result, its row, and the constructor's other field
+            ["Note", "Ask", "Tell", "Note"],
+            "3cc144b4b9a520a475e66e96000f8d8f81d148f3f9f3f3f6191bbdcb27eccc25",
+        ),
+        (
+            NESTED_CYCLE,
+            ("Plan", "Note", "Ask"),
+            # the row's instance is at a function type with a row of its own
+            ["Note", "Ask", "Note"],
+            "7cbdd7cff44330645737fd11548f1bf1731dfa60a3cce706c828c0d3a0987e0f",
+        ),
+    ],
+    ids=["row", "row-inside-a-row"],
+)
+def test_references_inside_a_set_keep_their_place_among_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    names: tuple[str, ...],
+    expected: list[str],
+    component: str,
+) -> None:
+    """The row of `Later` refers to effects of the component it is in."""
+    refined: list[dict[str, list[str]]] = []
+    original = content_hash.canonical_order
+
+    def recorded(
+        members: list[int],
+        colors: Mapping[int, str],
+        successors: Mapping[int, tuple[int, ...]],
+        serialize: Callable[[list[int]], str],
+    ) -> list[int]:
+        refined.append(
+            {names[i]: [names[j] for j in found] for i, found in successors.items()}
+        )
+        return original(members, colors, successors, serialize)
+
+    monkeypatch.setattr(content_hash, "canonical_order", recorded)
+    result = hashes(source)
+    assert result.declaration("family", "Plan").size == len(names)
+    (successors,) = refined
+    others = [name for name in successors["Plan"] if name != "Plan"]
+    assert others == expected
+    assert result.declaration("family", "Plan").component == component
+
+
+def test_a_declaration_is_encoded_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside a recursive component one pass gives a record its core form."""
+    encoded: list[content_hash.QiecDatum] = []
+    original = content_hash._Encoder.encode
+
+    def counted(
+        self: content_hash._Encoder, value: content_hash.QiecDatum
+    ) -> content_hash.CoreJson:
+        encoded.append(value)
+        return original(self, value)
+
+    monkeypatch.setattr(content_hash._Encoder, "encode", counted)
+    module = check_source(SHAPES.encode(), module_name="main", file_path="main.qvr")
+    encoded.clear()
+    assert all(item.size == 1 for item in module_hashes(module).declarations)
+    for record in (*module.computations, *module.families, *module.constructors):
+        assert sum(value is record for value in encoded) == 1
+
+
+def test_a_walk_enters_a_shared_record_once() -> None:
+    module = check_source(SHAPES.encode(), module_name="main", file_path="main.qvr")
+    shared = module.computations[0]
+    once = [id(value) for value in content_hash._walk((shared,))]
+    twice = [id(value) for value in content_hash._walk((shared, (shared, shared)))]
+    assert twice.count(id(shared)) == 1
+    # only the two tuples around it are new
+    assert len(twice) == len(once) + 1
+
+
+def _held_classes(owner: type[dx.Model], name: str) -> set[type]:
+    """The classes a field's annotation names, each alias opened once."""
+    held: set[type] = set()
+    opened: set[typing.TypeAliasType] = set()
+    pending: list[typing.TypeForm | str] = [owner.__field_specs__[name].annotation]
+    while pending:
+        annotation = pending.pop()
+        if isinstance(annotation, typing.TypeAliasType):
+            if annotation not in opened:
+                opened.add(annotation)
+                pending.append(annotation.__value__)
+        elif isinstance(annotation, typing.ForwardRef):
+            pending.append(annotation.__forward_arg__)
+        elif isinstance(annotation, str):
+            pending.append(eval(annotation, vars(sys.modules[owner.__module__])))
+        elif isinstance(annotation, type) and typing.get_origin(annotation) is None:
+            held.add(annotation)
+        elif typing.get_origin(annotation) is not typing.Literal:
+            pending.extend(typing.get_args(annotation))
+    return held
+
+
+def _reached_classes(owner: type[dx.Model], name: str) -> set[type]:
+    """Every class a value of a field can hold, at any depth."""
+    reached: set[type] = set()
+    pending = _held_classes(owner, name)
+    while pending:
+        class_ = pending.pop()
+        if class_ in reached:
+            continue
+        reached.add(class_)
+        if issubclass(class_, dx.Model):
+            pending.update(class_.__subclasses__())
+            for field in class_.__field_specs__:
+                pending |= _held_classes(class_, field)
+    return reached
+
+
+def test_no_set_field_can_hold_a_local() -> None:
+    """A set is encoded apart from the locals in scope where it stands."""
+    sets = [
+        (class_, name)
+        for class_, roles in content_hash._FIELD_ROLES.items()
+        for name, role in roles.items()
+        if role == "set"
+    ]
+    assert {(class_.__name__, name) for class_, name in sets} == {
+        ("EffectRow", "entries"),
+        ("RowVariable", "lacks"),
+    }
+    for class_, name in sets:
+        assert not {Var, Local} & _reached_classes(class_, name)
+    # the walk does reach what a row's instance is applied to, and finds a
+    # local where a field can hold one
+    assert {EffectRef, FunctionType, IndexVariable} <= _reached_classes(
+        EffectRow, "entries"
+    )
+    assert {Var, Local} <= _reached_classes(NamedComputation, "body")
+
+
+def test_an_effect_refuses_a_local_as_its_argument() -> None:
+    module = check_source(TALLY.encode(), module_name="main", file_path="main.qvr")
+    local = module.computations[0].parameters[0]
+    with pytest.raises(dx.ValidationError, match="expected StaticArgument, got Var"):
+        module.effects[0].ref.with_(arguments=(Var(local=local),))

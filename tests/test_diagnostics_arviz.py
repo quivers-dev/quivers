@@ -9,6 +9,8 @@ synthetic data.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import math
 from pathlib import Path
 import tomllib
 
@@ -19,11 +21,17 @@ import torch
 import xarray as xr
 
 from quivers.diagnostics import (
+    FoldPrediction,
+    FoldSplit,
+    PosteriorAnalysis,
     compare,
     loo,
     loo_pit,
     posterior_predictive_check,
+    psis_weights,
+    require_scores,
     to_datatree,
+    waic,
 )
 from quivers.dsl import loads
 from quivers.inference import MCMC, NUTSKernel
@@ -34,8 +42,8 @@ def test_arviz_dependency_floor_matches_datatree_api() -> None:
     metadata = tomllib.loads(
         (Path(__file__).parents[1] / "pyproject.toml").read_text()
     )["project"]["optional-dependencies"]
-    assert "arviz>=1.3" in metadata["diagnostics"]
-    assert "arviz>=1.3" in metadata["formulas"]
+    assert "arviz>=1.4" in metadata["diagnostics"]
+    assert "arviz>=1.4" in metadata["formulas"]
 
 
 def _make_result(samples: dict[str, torch.Tensor]) -> MCMCResult:
@@ -447,3 +455,99 @@ def test_mcmc_and_svi_adapters_share_labeled_snapshot_conversion():
     ).to_datatree(**labels)
     for group in ("posterior", "log_likelihood", "observed_data"):
         xr.testing.assert_equal(svi[group].dataset, snapshot[group].dataset)
+
+
+_REFUSED_VALUES = {"nan": math.nan, "+inf": math.inf, "-inf": -math.inf}
+_MISSING_ROWS = (
+    ". A row with a missing mi() response has no score, and brms reports NA "
+    "for it: score the responses without missing values through resp, or the "
+    "complete rows through log_likelihood(new_data=...)"
+)
+
+
+def _refusal(criterion: str, label: str) -> str:
+    """The message for unit 1 of three holding one refused value."""
+    return (
+        f"{criterion} requires finite log likelihoods at every posterior draw; "
+        f"1 of 3 units have others: 1 ({label})"
+    ) + (_MISSING_ROWS if label == "nan" else "")
+
+
+def _scores_with(value: float) -> torch.Tensor:
+    """Scores of three units over 2 chains of 50 draws, one replaced."""
+    generator = torch.Generator().manual_seed(3)
+    scores = -torch.rand(2, 50, 3, dtype=torch.float64, generator=generator)
+    scores[1, 7, 1] = value
+    return scores
+
+
+@pytest.mark.parametrize("label", list(_REFUSED_VALUES))
+def test_every_criterion_refuses_a_score_that_is_not_finite(label):
+    scores = _scores_with(_REFUSED_VALUES[label])
+    fit = _make_fit({"y": scores})
+    fit["posterior_predictive"] = xr.DataTree(
+        fit["log_likelihood"].dataset.fillna(0.0).copy()
+    )
+    clean = _make_fit({"y": _scores_with(-0.5)})
+    analysis = PosteriorAnalysis(
+        samples={"theta": torch.zeros(2, 50)},
+        log_likelihood={"y": scores},
+        observed_data={"y": torch.zeros(3)},
+        kind="mcmc",
+    )
+    calls: dict[str, tuple[str, Callable[[], object]]] = {
+        "psis_weights": ("PSIS", lambda: psis_weights(scores, r_eff=1.0)),
+        "waic": ("WAIC", lambda: waic(scores)),
+        "loo": ("PSIS-LOO", lambda: loo(fit)),
+        "compare": ("PSIS-LOO", lambda: compare({"a": clean, "b": fit})),
+        "loo_pit": ("LOO-PIT", lambda: loo_pit(fit, observed_name="y")),
+        "analysis.loo": ("PSIS-LOO", analysis.loo),
+        "analysis.waic": ("WAIC", analysis.waic),
+        "analysis.reloo": (
+            "PSIS-LOO",
+            lambda: analysis.reloo(_never_refit, k_threshold=math.inf),
+        ),
+    }
+    if label != "-inf":
+        calls["analysis.reloo, refitting"] = (
+            "PSIS-LOO",
+            lambda: analysis.reloo(_never_refit),
+        )
+    found = {}
+    for name, (criterion, call) in calls.items():
+        with pytest.raises(ValueError) as refused:
+            call()
+        found[name] = (str(refused.value), _refusal(criterion, label))
+    assert {name: got for name, (got, _) in found.items()} == {
+        name: expected for name, (_, expected) in found.items()
+    }
+
+
+def _never_refit(split: FoldSplit) -> FoldPrediction:
+    """Fail the test if a refused analysis reaches a refit."""
+    raise AssertionError(f"refit of {split}")
+
+
+def test_a_refusal_names_ten_units_by_index_and_counts_the_rest():
+    scores = torch.zeros(1, 30, 3, 5, dtype=torch.float64)
+    scores[0, 2, :, 1:] = -math.inf
+    scores[0, 4, 0, 1] = math.inf
+    with pytest.raises(ValueError) as refused:
+        require_scores(scores, criterion="PSIS")
+    units = [(row, column) for row in range(3) for column in range(1, 5)]
+    named = ", ".join(
+        f"{unit} ({'+inf, -inf' if unit == (0, 1) else '-inf'})" for unit in units[:10]
+    )
+    assert str(refused.value) == (
+        "PSIS requires finite log likelihoods at every posterior draw; "
+        f"12 of 15 units have others: {named}, and 2 more"
+    )
+
+
+def test_scores_are_checked_whatever_the_order_of_the_recorded_dimensions():
+    fit = _make_fit({"y": _scores_with(-math.inf)})
+    group = fit["log_likelihood"].dataset
+    unit = next(d for d in group["y"].dims if d not in ("chain", "draw"))
+    fit["log_likelihood"] = xr.DataTree(group.transpose(unit, "draw", "chain"))
+    with pytest.raises(ValueError, match=r"1 of 3 units have others: 1 \(-inf\)$"):
+        loo(fit)

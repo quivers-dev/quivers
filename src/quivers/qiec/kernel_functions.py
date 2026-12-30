@@ -21,7 +21,7 @@ on new values of them.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Protocol, cast
 
 import didactic.api as dx
@@ -30,6 +30,7 @@ import torch
 from quivers._lazy import lazy_module
 from quivers._traced import GraphCache, tensor_layout
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.continuous.literal_precision import literal_precision, run_literal_dtype
 from quivers.qiec._models import QiecModel
 from quivers.qiec._scalar_field import ScalarFieldProgram
 
@@ -650,6 +651,72 @@ class PythonFunction(QiecModel):
         return self.body(argument, parameters)
 
 
+def _floating(value: object) -> Iterator[torch.dtype]:
+    """The floating dtypes a kernel reads an operand in.
+
+    Parameters
+    ----------
+    value : object
+        The operand.
+
+    Yields
+    ------
+    torch.dtype
+        The dtype of each floating tensor in it, and double precision for a
+        host number, which `flatten` reads as one. A function has none.
+    """
+    if isinstance(value, torch.Tensor):
+        if value.is_floating_point():
+            yield value.dtype
+    elif isinstance(value, float | int):
+        yield torch.float64
+    elif isinstance(value, tuple | list):
+        for item in value:
+            yield from _floating(item)
+    elif is_record(cast(StructureValue, value)):
+        yield from _floating(cast(RecordValue, value).values)
+
+
+def _at_precision(
+    body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue],
+    precision: torch.dtype,
+) -> Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue]:
+    """A function whose literals take one working precision at every call.
+
+    Parameters
+    ----------
+    body : Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue]
+        The function of the captured tensors and the argument.
+    precision : torch.dtype
+        The precision.
+
+    Returns
+    -------
+    Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue]
+        The function at that precision.
+    """
+
+    def at(held: tuple[torch.Tensor, ...], argument: StructureValue) -> StructureValue:
+        """Apply the function.
+
+        Parameters
+        ----------
+        held : tuple[torch.Tensor, ...]
+            The captured tensors' values.
+        argument : StructureValue
+            The argument.
+
+        Returns
+        -------
+        StructureValue
+            The result.
+        """
+        with literal_precision(precision):
+            return body(held, argument)
+
+    return at
+
+
 class CapturingFunction(QiecModel):
     """A function of one argument that names the tensors it captures.
 
@@ -671,11 +738,21 @@ class CapturingFunction(QiecModel):
         The optional arithmetic program of a checked scalar vector field.
     body_is_compiled
         Whether the runtime compiled the body to Torch operations.
+    at
+        The body at a working precision, and whether every floating tensor
+        it reads has that dtype, where the runtime compiled one.
     """
 
     body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue] = (
         dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     )
+    at: (
+        Callable[
+            [torch.dtype, bool],
+            Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue],
+        ]
+        | None
+    ) = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     affine_parameters: tuple[int, int] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
@@ -702,40 +779,64 @@ class CapturingFunction(QiecModel):
         """
         return self.body(self.held, argument)
 
-    def kernel_function(self) -> KernelFunction:
+    def kernel_function(self, operands: Sequence[object] = ()) -> KernelFunction:
         """The function as a kernel calls it, its captured tensors explicit.
+
+        A kernel may apply it outside the run, when a traced graph replays
+        the call, so the run's working precision is fixed here.
+
+        Parameters
+        ----------
+        operands : Sequence[object]
+            The operands of the kernel, from which it makes the arguments.
 
         Returns
         -------
         KernelFunction
             The function of the argument and the captured tensors.
         """
+        body = self.body
+        precision = run_literal_dtype()
+        if precision is not None:
+            body = (
+                _at_precision(body, precision)
+                if self.at is None
+                else self.at(
+                    precision,
+                    all(
+                        dtype == precision
+                        for value in (*operands, self.held)
+                        for dtype in _floating(value)
+                    ),
+                )
+            )
+
+        def applied(
+            argument: StructureValue, parameters: tuple[torch.Tensor, ...]
+        ) -> StructureValue:
+            """Apply the function at given values of its captured tensors.
+
+            Parameters
+            ----------
+            argument : StructureValue
+                The argument.
+            parameters : tuple[torch.Tensor, ...]
+                The captured tensors' values to read.
+
+            Returns
+            -------
+            StructureValue
+                The result.
+            """
+            return body(parameters, argument)
+
         return PythonFunction(
-            body=self._applied,
+            body=applied,
             held=self.held,
             affine_parameters=self.affine_parameters,
             scalar_program=self.scalar_program,
             body_is_compiled=self.body_is_compiled,
         )
-
-    def _applied(
-        self, argument: StructureValue, parameters: tuple[torch.Tensor, ...]
-    ) -> StructureValue:
-        """Apply the function at given values of its captured tensors.
-
-        Parameters
-        ----------
-        argument : StructureValue
-            The argument.
-        parameters : tuple[torch.Tensor, ...]
-            The captured tensors' values to read.
-
-        Returns
-        -------
-        StructureValue
-            The result.
-        """
-        return self.body(parameters, argument)
 
 
 __all__ = [

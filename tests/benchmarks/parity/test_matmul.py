@@ -31,7 +31,7 @@ SOURCE = f"""
 object Row : FinSet {ROWS}
 object Column : FinSet {COLUMNS}
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Real 1
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let mean = matmul(design, beta)
     observe y : Row <- Normal(loc=mean, scale=0.5)

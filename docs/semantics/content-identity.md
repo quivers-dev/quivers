@@ -253,11 +253,15 @@ returned names, which key the values of the stored result), the data by paramete
 fixed sites by ordinal, the inference method and every option of the fit, the seeds, and the
 engine identity ([`engine_identity`][quivers.incremental.engine.engine_identity]: the quivers
 version, the kernel ABI, the hash format, the grammar revision, the content of every file of the
-installed package, the numerical backends the engine can load, the Python version, and the
-platform). The package's files are its modules and package data: every file under its directory
+installed package, the version and build of every distribution it requires, directly or through
+another, the numerical backends the engine can load, the Python version, and the platform). The package's files are its modules and package data: every file under its directory
 except hidden entries, where filesystems keep their own metadata (the AppleDouble `._*` files of a
 non-Apple volume), and bytecode caches. Each is read by content, so a file touched without change
-keeps every stored fit and a one-byte edit misses them. The backends are torch, NumPy, and
+keeps every stored fit and a one-byte edit misses them. The distributions
+([`dependency_identities`][quivers.incremental.engine.dependency_identities]) are found from the
+metadata each one declares. Those of every optional extra of Quivers are included, and one that is not
+installed is recorded as absent. The build of one is the digest of the record its installer wrote, or of
+its files when it was installed from a directory. The backends are torch, NumPy, and
 ArcWeight, named by its version and the content of its installed files, or as absent, read
 through the same function the relation engine chooses its backend with. Renaming a computation, a family, a handler, a local, a domain
 parameter, or the program itself, reordering declarations, and

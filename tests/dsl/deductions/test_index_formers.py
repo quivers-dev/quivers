@@ -9,7 +9,9 @@ from quivers.dsl.ast_nodes import DeductionDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import _emit_object_expr, module_to_source
 from quivers.dsl.modules import MappingLoader, interpret_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from tests.dsl.deductions._schemata import SCHEMATA
+from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 _CHART = """index Dir = Fwd | Bwd
 
@@ -135,3 +137,96 @@ def test_a_diamond_inherits_a_former_once():
     )
     diamond = diamond.removesuffix("    extends Chart\n") + "    extends Left, Right\n"
     assert _patterns(diamond) == _patterns(_CHART)
+
+
+_CATEGORIES = """export syntax Categories
+    sorts
+        Category : object
+        Mode : object
+        Name : data
+    constructors
+        Plain : Mode
+        Atom : Name -> Category
+        Forward : Mode, Category, Category -> Category
+"""
+
+_HARMONIC = """import std.semiring
+import cats as Cat
+
+index Dir = Forward
+
+object Point : FinSet 1
+
+deduction D[W = std.semiring.Boolean] : Point -> Point
+    constructor span : Nat, Nat, Cat.Categories.Category -> Item
+    formers Dir
+        Forward(X, Y) => Cat.Forward(Cat.Plain, X, Y)
+    rule harmonic[n : Nat, e : Dir] : span(I, K, Cat.Forward(M, X, Y)), span(K, J, Y |e Z ... n) |- span(I, J, X |e Z ... n)
+    rules harmonic[n <= 2, e in Dir]
+
+define over(result : Cat.Categories.Category, argument : Cat.Categories.Category) : Cat.Categories.Category !{} =
+    return Cat.Forward(Cat.Plain, result, argument)
+
+define derived() : D.WeightedItems !{} =
+    let a = Cat.Atom("a")
+    let b = Cat.Atom("b")
+    let c = Cat.Atom("c")
+    let d = Cat.Atom("d")
+    let first <- over(a, b)
+    let inner <- over(b, c)
+    let second <- over(inner, d)
+    D.closure(D.weighted_cons(D.span(0, 1, first), true, D.weighted_cons(D.span(1, 2, second), true, D.weighted_cons(D.span(2, 3, d), true, D.weighted_cons(D.span(3, 4, c), true, D.weighted_nil)))))
+
+define count(rows : D.WeightedItems) : Int !{} =
+    case rows
+        D.weighted_nil =>
+            return 0
+        D.weighted_cons(_, _, rest) =>
+            let n <- count(rest)
+            return n + 1
+
+define holds(rows : D.WeightedItems, wanted : D.Item) : Bool !{} =
+    case rows
+        D.weighted_nil =>
+            return false
+        D.weighted_cons(item, _, rest) =>
+            let later <- holds(rest, wanted)
+            return item == wanted || later
+
+define composed() : Bool !{} =
+    let rows <- derived()
+    let inner <- over(Cat.Atom("a"), Cat.Atom("c"))
+    let wanted <- over(inner, Cat.Atom("d"))
+    holds(rows, D.span(0, 2, wanted))
+
+define total() : Int !{} =
+    let rows <- derived()
+    count(rows)
+
+test "a schema over a denoted slash runs" =
+    expect composed()
+    expect total() == 9
+"""
+
+
+def test_a_chart_applies_and_composes_through_the_denoted_terms():
+    """Over ``a/b, (b/c)/d, d, c`` the rules add five items to the four given:
+    ``(a/c)/d`` by composition of degree two, ``b/c`` and ``b`` by
+    application, ``a/c`` by either order, and ``a``."""
+    outcomes = _outcomes(_HARMONIC, {"cats": _CATEGORIES})
+    assert outcomes == {"a schema over a denoted slash runs": "passed"}
+
+
+def test_a_former_of_the_wrong_sort_names_its_clause_and_the_rule():
+    source = _HARMONIC.replace(
+        "=> Cat.Forward(Cat.Plain, X, Y)", "=> Cat.Plain"
+    ).replace("harmonic[n <= 2,", "harmonic[n <= 1,")
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _outcomes(source, {"cats": _CATEGORIES})
+    lines = source.splitlines()
+    clause = next(i for i, line in enumerate(lines, 1) if "=> Cat.Plain" in line)
+    rule = next(i for i, line in enumerate(lines, 1) if "rule harmonic[" in line)
+    message = str(raised.value)
+    assert raised.value.line == clause
+    assert "Plain' is a constructor of" in message and "Categories.Mode" in message
+    assert f"(read in rule 'harmonic_1_Forward' on line {rule})" in message

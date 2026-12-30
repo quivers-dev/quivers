@@ -445,11 +445,11 @@ def test_selected_program_can_omit_another_programs_interval():
 object Start : FinSet 1
 object Result : FinSet 1
 
-program interval : Start -> Result
+program interval : Start -> Bool * Bool
     let out <- alias(true, false)
     return out
 
-program ordinary : Start -> Result
+program ordinary : Start -> Real 1
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

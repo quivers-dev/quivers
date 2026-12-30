@@ -93,7 +93,7 @@ import coins.prior as P
 object Flip : FinSet 10
 
 #! A coin of unknown bias, flipped once for each element of `Flip`.
-export program bias : Flip -> Flip
+export program bias : Flip -> Real 1
     let a <- P.prior_heads()
     let b <- P.prior_tails()
     let p <- sample Beta(concentration1=a, concentration0=b)

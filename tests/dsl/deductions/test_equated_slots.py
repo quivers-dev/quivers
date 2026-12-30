@@ -59,7 +59,7 @@ deduction Church[W = std.semiring.Boolean] : Domain -> Domain
 
 define searched(term : Lambda.Term, type : Lambda.Type) : Church.WitnessResult !{} =
     let facts = Church.weighted_cons(Church.check(term), true, Church.weighted_nil)
-    Church.Certificate.search(facts, Church.typed(term, type), 50, 10000)
+    Church.Certificate.search(facts, Church.typed(term, type), 50, 10000, Church.SearchOrder.Earliest)
 
 define proved(term : Lambda.Term, type : Lambda.Type) : Bool !{} =
     let facts = Church.weighted_cons(Church.check(term), true, Church.weighted_nil)
@@ -268,7 +268,7 @@ define reached(start : Labelled.Label, goal : Labelled.Label) : Bool !{} =
 
 define proved(start : Spans.Item, goal : Labelled.Label) : Bool !{} =
     let facts = Spans.weighted_cons(start, true, Spans.weighted_cons(Spans.wanted(goal), true, Spans.weighted_nil))
-    let result <- Spans.Certificate.search(facts, Spans.done, 50, 10000)
+    let result <- Spans.Certificate.search(facts, Spans.done, 50, 10000, Spans.SearchOrder.Earliest)
     case result
         Spans.WitnessResult.Proved(certificate) =>
             let checked <- Spans.Certificate.check(facts, Spans.done, certificate)
@@ -437,7 +437,7 @@ define given(item : Spans.Item) : Int !{} =
 
 define measured() : Int !{} =
     let facts = Spans.weighted_cons(Spans.half(Word("a")), true, Spans.weighted_cons(Spans.wanted(Word("a")), true, Spans.weighted_nil))
-    let result <- Spans.Certificate.search(facts, Spans.done, 50, 10000)
+    let result <- Spans.Certificate.search(facts, Spans.done, 50, 10000, Spans.SearchOrder.Earliest)
     case result
         Spans.WitnessResult.Proved(certificate) =>
             size(certificate)
@@ -478,7 +478,7 @@ deduction Pairs[W = std.semiring.Boolean] : Domain -> Domain [start=goal]
 
 define proved(left : Labelled.Label, right : Labelled.Label) : Bool !{} =
     let facts = Pairs.weighted_cons(Pairs.half(left), true, Pairs.weighted_cons(Pairs.half(right), true, Pairs.weighted_nil))
-    let result <- Pairs.Certificate.search(facts, Pairs.goal, 50, 10000)
+    let result <- Pairs.Certificate.search(facts, Pairs.goal, 50, 10000, Pairs.SearchOrder.Earliest)
     case result
         Pairs.WitnessResult.Proved(certificate) =>
             let checked <- Pairs.Certificate.check(facts, Pairs.goal, certificate)

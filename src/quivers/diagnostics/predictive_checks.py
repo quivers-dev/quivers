@@ -16,6 +16,8 @@ import numpy as np
 import xarray as xr
 
 from quivers.diagnostics._ppc_data import STATISTICS
+from quivers.diagnostics.arviz_io import _recorded_scores
+from quivers.diagnostics.posterior import require_scores
 
 
 def posterior_predictive_check(
@@ -133,7 +135,13 @@ def loo_pit(
     xr.Dataset
         The LOO-PIT value at each observed data point, under the
         variable ``observed_name``.
+
+    Raises
+    ------
+    ValueError
+        If a recorded score of the site is not finite.
     """
+    require_scores(_recorded_scores(idata, observed_name), criterion="LOO-PIT")
     return az.loo_pit(idata, var_names=observed_name)
 
 

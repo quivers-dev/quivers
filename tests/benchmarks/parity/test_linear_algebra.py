@@ -31,7 +31,7 @@ object Channel : FinSet {CHANNELS}
 object Row : FinSet {ROWS}
 object One : FinSet 1
 
-program density(covariance : Real[Fin Channel, Fin Channel], center : Real[Fin Channel]) : One -> One
+program density(covariance : Real[Fin Channel, Fin Channel], center : Real[Fin Channel]) : One -> Real 1
     let lower = cholesky(covariance)
     let mu <- sample MultivariateNormal(loc=center, scale_tril=lower)
     observe y : Row <- MultivariateNormal(loc=mu, scale_tril=lower) [over=Channel]

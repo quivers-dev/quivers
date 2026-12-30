@@ -39,7 +39,11 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.module import Module
-from quivers.dsl.ast_nodes.objects import DiscreteConstructor, TypeName
+from quivers.dsl.ast_nodes.objects import (
+    ContinuousConstructor,
+    DiscreteConstructor,
+    TypeName,
+)
 from quivers.dsl.ast_nodes.program_steps import (
     DrawArgName,
     DrawArgNamed,
@@ -67,6 +71,7 @@ _ALL_TARGETS = (
 _PYTHON_TARGETS = ("pyro", "numpyro", "pymc", "edward2")
 
 _RESP = TypeName(name="Resp")
+_REAL = ContinuousConstructor(constructor="Real", args=("1",))
 
 
 def _scalar(x: float) -> DrawArgScalar:
@@ -116,7 +121,7 @@ def _module(let_value: LetExprNode, *, extra_samples: tuple[str, ...] = ()) -> M
             ProgramDecl(
                 name="model",
                 domain=_RESP,
-                codomain=_RESP,
+                codomain=_REAL,
                 draws=draws,
                 return_vars=("y",),
             ),

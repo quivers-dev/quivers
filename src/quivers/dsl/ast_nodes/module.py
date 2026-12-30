@@ -2,13 +2,13 @@
 
 import didactic.api as dx
 
-from quivers._values import ValueModel
+from quivers._values import SettledModel, ValueModel
 from quivers.dsl.ast_nodes.declarations import DeductionDecl, Statement
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 
 
-class LineSpan(dx.Model):
+class LineSpan(SettledModel):
     """A run of consecutive source lines, both ends included.
 
     Parameters
@@ -38,7 +38,7 @@ class LineSpan(dx.Model):
         return self.first <= line <= self.last
 
 
-class ImportedModule(dx.Model):
+class ImportedModule(SettledModel):
     """One source module of a flat program.
 
     Parameters
@@ -57,7 +57,7 @@ class ImportedModule(dx.Model):
     imports: tuple[str, ...] = ()
 
 
-class ImportedCode(dx.Model):
+class ImportedCode(SettledModel):
     """Where a flat program's imported modules are, and what builtins they name.
 
     Parameters
@@ -96,7 +96,7 @@ class ImportedCode(dx.Model):
 # record of the refused line (`quivers.dsl.modules.elaborate.written_item`).
 
 
-class WrittenName(dx.Model):
+class WrittenName(SettledModel):
     """One name of a flat program and how a scope writes it.
 
     Attributes
@@ -113,7 +113,7 @@ class WrittenName(dx.Model):
     written: str
 
 
-class ScopeSpelling(dx.Model):
+class ScopeSpelling(SettledModel):
     """How one region's scope writes the items and modules it reaches.
 
     Attributes
@@ -181,7 +181,7 @@ class ScopeSpelling(dx.Model):
         return None
 
 
-class Spellings(dx.Model):
+class Spellings(SettledModel):
     """The scope spellings of every region of a flat program.
 
     Attributes
@@ -251,7 +251,7 @@ class Spellings(dx.Model):
         )
 
 
-class DeductionBound(dx.Model):
+class DeductionBound(SettledModel):
     """What generic code knows of the deduction of a module parameter.
 
     Parameters
@@ -308,7 +308,7 @@ class Module(ValueModel):
         terminate, is checked relative to it, and each instance discharges
         the property on the member it supplies.
     specialized
-        The computations of a run program that specialize generic code (a
+        The concrete computations in either program that specialize generic code (a
         functor's body, a computation with module parameters) at an
         instance, by name. The checking program judged their case analyses
         once, against the parameters' signatures, where a deduction bound
@@ -351,18 +351,15 @@ class Module(ValueModel):
         ValueError
             If a module that is not a checking program states an abstract
             computation (a module that runs defines every computation it
-            calls), or a checking program names a specialized computation.
+            calls), or a computation is both abstract and specialized.
         """
         if self.abstract and not self.checking:
             raise ValueError(
                 "only a checking program states abstract computations, and "
                 f"this module is run: it must define {self.abstract[0]!r}"
             )
-        if self.specialized and self.checking:
-            raise ValueError(
-                "a checking program judges generic code itself, so it has no "
-                f"specialized computations, and it names {self.specialized[0]!r}"
-            )
+        if self.specialized and not set(self.abstract).isdisjoint(self.specialized):
+            raise ValueError("a specialized computation cannot be abstract")
 
 
 __all__ = ["DeductionBound", "ImportedCode", "LineSpan", "Module"]

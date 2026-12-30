@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
+from functools import cached_property
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
@@ -70,6 +71,7 @@ from quivers.dsl.ast_nodes import (
     LetExprCall,
     LetExprNode,
     LetExprVar,
+    ObjectEffectApply,
     QiecCallComputation,
     QiecComputationDecl,
     QiecComputationSpec,
@@ -203,7 +205,7 @@ from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
-from quivers.dsl.parser.scopes import FileNames, Region
+from quivers.dsl.parser.scopes import CONSTRUCTOR_KINDS, FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
 from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec.names import (
@@ -212,6 +214,7 @@ from quivers.qiec.names import (
     member_name,
     module_qualified,
     split_member,
+    split_module,
 )
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import as_stored, render_static
@@ -940,6 +943,41 @@ class RegionRef(dx.Model):
 
     file: ModuleIdentity
     vid: str = ""
+
+
+class RegionNames:
+    """A region's names, read from its file's names once.
+
+    Parameters
+    ----------
+    file : FileNames
+        The names of the region's file.
+    names : FileNames
+        The names of the region.
+    statements : tuple[str, ...]
+        The region's statement nodes, in order.
+    """
+
+    def __init__(
+        self, file: FileNames, names: FileNames, statements: tuple[str, ...]
+    ) -> None:
+        self.file = file
+        self.names = names
+        self._statements = statements
+
+    @cached_property
+    def declaring(self) -> Mapping[str, str]:
+        """The statement node that declares each name.
+
+        A name declared as a constructor and as something else has the
+        statement of the other declaration; of several, the first.
+        """
+        found: dict[str, str] = {}
+        constructors: dict[str, str] = {}
+        for declared in self.names.declarations:
+            table = constructors if declared.kind in CONSTRUCTOR_KINDS else found
+            table.setdefault(declared.name, self._statements[declared.statement])
+        return {**constructors, **found}
 
 
 class Realization(dx.TaggedUnion, discriminator="kind"):
@@ -1974,6 +2012,7 @@ class ModuleSystem:
         # The signatures written from theories and views into signatures,
         # each by the file its regions are of.
         self._stated: dict[ModuleIdentity, tuple[LoadedModule, StatedSource]] = {}
+        self._region_names: dict[RegionRef, RegionNames] = {}
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
@@ -2013,6 +2052,7 @@ class ModuleSystem:
         # The computations of the run program that specialize generic code,
         # by flat name; `emit` fills it.
         self.specialized: list[str] = []
+        self.checking_specialized: list[str] = []
         self.witnesses: list[Witness] = []
         # The region instances the programs emitted, whose scopes'
         # spellings `spellings` records; `emit` fills it.
@@ -2088,7 +2128,27 @@ class ModuleSystem:
         FileNames
             Its occurrences and declarations.
         """
-        return self._loaded(region.file).names.region(region.vid)
+        return self._names_of(region).names
+
+    def _names_of(self, region: RegionRef) -> RegionNames:
+        """The names of a region, kept for as long as its file's are the same.
+
+        Parameters
+        ----------
+        region : RegionRef
+            The region.
+
+        Returns
+        -------
+        RegionNames
+            Its names and the statement that declares each.
+        """
+        file = self._loaded(region.file).names
+        found = self._region_names.get(region)
+        if found is None or found.file is not file:
+            found = RegionNames(file, file.region(region.vid), self.statements(region))
+            self._region_names[region] = found
+        return found
 
     def info(self, region: RegionRef) -> Region | None:
         """The record of a region, ``None`` for a file.
@@ -3371,14 +3431,8 @@ class ModuleSystem:
             The declaring statement (inside ``export`` and ``implicit``),
             or ``None``.
         """
-        statements = self.statements(region)
-        for declared in self.names(region).declarations:
-            if declared.name == name and declared.kind != "constructor":
-                return _unwrap(self.tree(region), statements[declared.statement])
-        for declared in self.names(region).declarations:
-            if declared.name == name:
-                return _unwrap(self.tree(region), statements[declared.statement])
-        return None
+        statement = self._names_of(region).declaring.get(name)
+        return None if statement is None else _unwrap(self.tree(region), statement)
 
     # -- signatures ---------------------------------------------------------
 
@@ -3582,7 +3636,7 @@ class ModuleSystem:
             signature states by its signature alone (`module M : S`).
         """
         statement = tree.kind(vid)
-        if kind == "constructor":
+        if kind in CONSTRUCTOR_KINDS:
             return "member"
         if statement in _SPECIFICATION_FORMS:
             if statement == "family_spec":
@@ -4679,15 +4733,33 @@ class ModuleSystem:
                         declaration = self.declaration(symbol, "checking")
                         if declaration is not None:
                             sorts[binder.sort.name] = declaration
-        data = self._slot_data(
-            item
+        called = _called_names(
+            part
             for part in (*parts, deduction)
             if isinstance(part, DeductionSignatureDecl | DeductionDecl)
-            for item in part.item_constructors
+        )
+        computations = self._rule_computations(called)
+        data = self._slot_data(
+            (
+                item
+                for part in (*parts, deduction)
+                if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+                for item in part.item_constructors
+            ),
+            computations,
+            called,
         )
         try:
             module = compose_deductions(
-                Module(statements=(*sorts.values(), *data, *parts, deduction))
+                Module(
+                    statements=(
+                        *sorts.values(),
+                        *data,
+                        *computations,
+                        *parts,
+                        deduction,
+                    )
+                )
             )
         except CompositionError as error:
             raise module_error(
@@ -4767,10 +4839,42 @@ class ModuleSystem:
         if statement is not None:
             found[identity] = statement
 
+    def _rule_computations(
+        self, called: Iterable[str]
+    ) -> tuple[QiecComputationDecl, ...]:
+        """The declarations of the computations that rules call.
+
+        A rule's conclusion and its guard may call computations, which
+        composing the rule tells from the deduction's symbols by their
+        declarations.
+
+        Parameters
+        ----------
+        called : Iterable[str]
+            The names the rules apply (`_called_names`).
+
+        Returns
+        -------
+        tuple[QiecComputationDecl, ...]
+            Each computation a rule applies, once.
+        """
+        found: dict[str, QiecComputationDecl] = {}
+        for name in called:
+            symbol = self._named.get(name)
+            if symbol is None:
+                continue
+            declaration = self.declaration(symbol, "checking")
+            if isinstance(declaration, QiecComputationDecl):
+                found[declaration.name] = declaration
+        return tuple(found.values())
+
     def _slot_data(
-        self, constructors: Iterable[DeductionItemConstructor]
+        self,
+        constructors: Iterable[DeductionItemConstructor],
+        computations: Iterable[QiecComputationDecl],
+        called: Iterable[str],
     ) -> tuple[QiecFamilyDecl | SyntaxDecl, ...]:
-        """The declarations of the data that item constructors' slots hold.
+        """The declarations of the data a deduction's slots and calls hold.
 
         A slot's type is a declared family or an object sort of a term
         syntax, and the families its constructors' fields reach are data of
@@ -4781,11 +4885,16 @@ class ModuleSystem:
         ----------
         constructors : Iterable[DeductionItemConstructor]
             The item constructors, with flat names.
+        computations : Iterable[QiecComputationDecl]
+            The computations the rules call, whose arguments a rule may build.
+        called : Iterable[str]
+            The names the rules apply, among them members of families.
 
         Returns
         -------
         tuple[QiecFamilyDecl | SyntaxDecl, ...]
-            The families and syntaxes their data slots reach, each once.
+            The families and syntaxes that the data slots and the parameters
+            reach, each once.
         """
         pending = [
             name
@@ -4794,6 +4903,13 @@ class ModuleSystem:
             if isinstance(slot, DataSlot)
             for name in _qiec_type_names(slot.type)
         ]
+        pending.extend(
+            name
+            for computation in computations
+            for parameter in computation.parameters
+            for name in _qiec_type_names(parameter.type_expr)
+        )
+        pending.extend(name.rpartition(".")[0] for name in called if "." in name)
         found: dict[str, QiecFamilyDecl | SyntaxDecl] = {}
         seen: set[str] = set()
         while pending:
@@ -6607,7 +6723,7 @@ class ModuleSystem:
                 kinds = symbol.kinds
                 role: LawNameRole | None = (
                     "constructor"
-                    if "constructor" in kinds
+                    if not CONSTRUCTOR_KINDS.isdisjoint(kinds)
                     else "computation"
                     if "computation" in kinds
                     else None
@@ -9187,13 +9303,13 @@ class ModuleSystem:
     def _record_specialized(
         self, statement: Statement, context: Context, mode: Mode
     ) -> None:
-        """Record a run program's computation that specializes generic code.
+        """Record a concrete instance whose generic case analysis is checked.
 
         Generic code (a functor's body, a computation with module
         parameters) is checked once, in the checking program, at its
         parameters' signatures; a case analysis there is judged against
         the bound, which may admit constructors no instance has yet. Its
-        instances in the run program are not judged again for coverage or
+        concrete instances in either program are not judged again for coverage or
         redundancy (`quivers.dsl.ast_nodes.Module.specialized`); its
         ``where`` definitions are lowered with it.
 
@@ -9206,12 +9322,17 @@ class ModuleSystem:
         mode : Mode
             The program being built.
         """
-        if (
-            mode == "runtime"
-            and isinstance(statement, QiecComputationDecl)
-            and self.is_generic(self.generic(context.region))
+        if not isinstance(statement, QiecComputationDecl) or not self.is_generic(
+            self.generic(context.region)
         ):
+            return
+        if mode == "runtime":
             self.specialized.append(statement.name)
+        elif not self.is_generic(context.identity):
+            # An ordinary definition can call the template in the checking
+            # program too. Its concrete copy has the same case analysis as
+            # the generic declaration checked alongside it.
+            self.checking_specialized.append(statement.name)
 
     def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
         """Who resolves notation references in a region: it, then its file."""
@@ -11915,6 +12036,51 @@ def _surface_environment(statement: Statement | TestDecl) -> dict[str, QiecTypeE
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
+
+
+def _called_names(
+    parts: Iterable[DeductionSignatureDecl | DeductionDecl],
+) -> tuple[str, ...]:
+    """The names the conclusions and conditions of rules apply.
+
+    Parameters
+    ----------
+    parts : Iterable[DeductionSignatureDecl | DeductionDecl]
+        A deduction and what it extends, with flat names.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each head of a conclusion and each callee of a condition, as written
+        and as a name of the module that writes it, and what every bare name
+        an ``open`` reads there refers to, once.
+    """
+    names: dict[str, None] = {}
+    for part in parts:
+        names.update(dict.fromkeys(item.reference for item in part.opened))
+        module = split_module(part.name)[0]
+        applied: dict[str, None] = {}
+        for rule in part.rules:
+            stack: list[dx.Model] = [rule.conclusion]
+            if rule.guard is not None:
+                stack.append(rule.guard)
+            while stack:
+                current = stack.pop()
+                if isinstance(current, ObjectEffectApply):
+                    applied[current.effect] = None
+                elif isinstance(current, LetExprCall):
+                    applied[current.func] = None
+                stack.extend(ast_children(current))
+        names.update(applied)
+        if module is not None:
+            names.update(
+                dict.fromkeys(
+                    module_qualified(module, name)
+                    for name in applied
+                    if split_module(name)[0] is None
+                )
+            )
+    return tuple(names)
 
 
 def _qiec_type_names(node: dx.Model) -> frozenset[str]:

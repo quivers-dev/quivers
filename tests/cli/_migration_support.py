@@ -7,8 +7,15 @@ import pytest
 
 from quivers.cli.migrations import MigrationError
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
+from quivers.cli.migrations import v0_98_0_to_v0_99_0
 from quivers.cli.migrations._common import parse_validated_source
-from quivers.cli.migrations._features import Feature, migrate_with, tree_signature
+from quivers.cli.migrations._features import (
+    Feature,
+    migrate_unit_with,
+    migrate_with,
+    tree_signature,
+)
+from quivers.cli.migrations._unit import MigrationUnit
 
 
 def _bytes(source: str | bytes) -> bytes:
@@ -81,6 +88,30 @@ def migrate_feature(name: str, source: str | bytes) -> bytes:
 
 def _migrate(source: bytes, name: str | None) -> bytes:
     return migrate_release(source) if name is None else migrate_feature(name, source)
+
+
+def from_v0_98(path: str, source: bytes) -> bytes:
+    """Migrate a file from v0.98.0 to the surface the compiler reads.
+
+    Parameters
+    ----------
+    path : str
+        The file's name in its unit.
+    source : bytes
+        A complete file in the v0.98.0 surface.
+
+    Returns
+    -------
+    bytes
+        The migrated file.
+    """
+    result = migrate_unit_with(
+        v0_98_0_to_v0_99_0.FEATURES,
+        MigrationUnit.of(((path, source),)),
+        source_revision=v0_98_0_to_v0_99_0.SOURCE_REVISION,
+        target_revision=v0_98_0_to_v0_99_0.TARGET_REVISION,
+    )
+    return result.files[0].source
 
 
 def parse_at(revision: str, source: str | bytes) -> panproto.Schema:
@@ -178,6 +209,7 @@ __all__ = [
     "assert_migrates",
     "assert_refused",
     "feature",
+    "from_v0_98",
     "migrate_feature",
     "migrate_release",
     "parse_at",

@@ -25,7 +25,7 @@ from quivers.transpile import available_targets, transpile
 
 
 _EXPECTED_DEPENDENCIES = {
-    "didactic": "0.18.3",
+    "didactic": "0.18.4",
     "panproto": "0.79.0",
     "panproto-grammars-all": "0.79.0",
 }
@@ -211,7 +211,7 @@ define entry() : Bool !{} =
         path = Path(scratch) / "model.qvr"
         path.write_text(
             "object Obs : FinSet 4\n\n"
-            "program prog : Obs -> Obs\n"
+            "program prog : Obs -> Real 1\n"
             "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    observe y : Obs <- Normal(loc=a, scale=0.5)\n"
             "    return a\n"
@@ -276,7 +276,7 @@ define entry() : Bool !{} =
             raise SystemExit("installed-wheel runtime accepted a negative Nat input")
 
     count_source = """object Row : FinSet _
-program counts(trials: Int[Fin Row], p: Real, y: Int[Fin Row]) : Row -> Row
+program counts(trials: Int[Fin Row], p: Real, y: Int[Fin Row]) : Row -> Int
     observe y : Row <- ZeroInflatedBinomial(zero_prob=0.25, total_count=trials, probs=p)
     return y
 export counts

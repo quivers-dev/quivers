@@ -23,7 +23,7 @@ from quivers.dsl import load, loads
 from quivers.dsl.ast_nodes import MarginalizeStep, ProgramDecl
 from quivers.dsl.ast_nodes.objects import ObjectExpr, ObjectProduct, TypeName
 from quivers.dsl.markov_chains import markov_cell
-from quivers.dsl.modules import interpret_source
+from quivers.dsl.modules import ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.modeling import Model
 from quivers.testing.runner import run_module
@@ -278,3 +278,36 @@ def test_a_chain_over_an_opaque_state_is_refused_in_the_generic_body() -> None:
         "O.State cannot index a tensor axis: its signature does not state that its "
         "values are finitely many"
     ) in caught.value.message
+
+
+OPAQUE = """\
+import std.weights as weights
+
+instance score : Score
+object Entry : Real 1
+signature Order
+    family State : Type
+module Chain(O : Order)
+    export program cell(entry, previous) : Entry * O.State -> O.State
+        marginalize state : O.State <- MultivariateNormal(loc=previous, scale_tril=eye)
+            let level = state[0]
+            observe residual <- Normal(loc=level, scale=1.0)
+        return state
+    define chain = scan(cell, init=start)
+    export program law(start : O.State) : Entry -> O.State
+        let path <- apply chain [start]
+        return start
+module Two : Order
+    export family State : Type = Real[Fin 2]
+module C2 = Chain(Two)
+"""
+
+
+def test_a_chain_over_an_opaque_state_is_told_to_declare_its_axis() -> None:
+    """A type without declared coordinates has no entry to read; the refusal
+    says what the signature has to state, as `LAGGED` does."""
+    with pytest.raises(ModuleError) as raised:
+        loads(OPAQUE)
+    assert raised.value.code == "module-abstraction"
+    assert "its axis as `family Axis : FinSet`" in str(raised.value)
+    assert "`Real[Axis]`" in str(raised.value)

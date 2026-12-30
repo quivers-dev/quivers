@@ -73,9 +73,13 @@ from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as _hop_97_98
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as _hop_98_99
 from quivers.cli.migrations._common import MigrationError, parse_validated_source
 from quivers.cli.migrations._features import Feature
+from quivers.cli.migrations._finished import checking_results, handled_codes
 from quivers.cli.migrations._unit import (
+    CheckKey,
+    CheckedFile,
     FileMigrationError,
     MigrationNote,
     MigrationUnit,
@@ -156,6 +160,7 @@ CHAIN: tuple[str, ...] = (
     _hop_96_97.SOURCE_REVISION,
     _hop_96_97.TARGET_REVISION,
     _hop_97_98.TARGET_REVISION,
+    _hop_98_99.TARGET_REVISION,
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -338,8 +343,9 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ),
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): _hop_96_97.migrate,
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate,
-    (_hop_97_98.TARGET_REVISION, "HEAD"): _identity.migrator(
-        _hop_97_98.TARGET_REVISION, "HEAD", resolve_commit=commit_id
+    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.migrate,
+    ("v0.99.0", "HEAD"): _identity.migrator(
+        "v0.99.0", "HEAD", resolve_commit=commit_id
     ),
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
@@ -433,46 +439,40 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): (
         _hop_97_98.SOURCE_RULE_COVERAGE
     ),
-    (_hop_97_98.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (
+        _hop_98_99.SOURCE_REVISION,
+        _hop_98_99.TARGET_REVISION,
+    ): _hop_98_99.SOURCE_RULE_COVERAGE,
+    ("v0.99.0", "HEAD"): _identity.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
 the schema diff between the two revisions."""
 
 
-_RELEASE_SEMANTICS = "; ".join(
-    f"{name}: {reason}" for name, reason in _hop_release.SEMANTIC_REASONS.items()
-)
+FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
+    (hop.SOURCE_REVISION, hop.TARGET_REVISION): hop.FEATURES
+    for hop in (_hop_release, _hop_85_86, _hop_97_98, _hop_98_99)
+}
+"""Every hop built from features of which one may change meaning, by adjacent
+pair of `CHAIN`, with its features in composition order. The hash gate checks
+each such hop through its syntactic features and each feature alone, so a
+feature that may change meaning neither hides an older hop nor escapes the
+gate."""
 
 SEMANTIC_HOPS: dict[tuple[str, str], str] = {
-    **(
-        {
-            (
-                _hop_release.SOURCE_REVISION,
-                _hop_release.TARGET_REVISION,
-            ): _RELEASE_SEMANTICS
-        }
-        if _RELEASE_SEMANTICS
-        else {}
-    ),
-    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): "; ".join(
-        f"{name}: {reason}" for name, reason in _hop_97_98.SEMANTIC_REASONS.items()
-    ),
+    pair: "; ".join(
+        f"{feature.name}: {feature.semantic}"
+        for feature in features
+        if feature.semantic
+    )
+    for pair, features in FEATURE_HOPS.items()
+    if any(feature.semantic for feature in features)
 }
 """The adjacent pairs of `CHAIN` whose hop may change the checked meaning of
-the source, with the reason. A hop absent from this table must preserve the
-content hash of every declaration it rewrites."""
-
-FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
-    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
-        _hop_release.FEATURES
-    ),
-    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.FEATURES,
-}
-"""The hops built from features, by adjacent pair of `CHAIN`, with their
-features in composition order. The hash gate checks each such hop through its
-syntactic features and each feature alone, so a feature that may change
-meaning neither hides an older hop nor escapes the gate."""
+the source, with the reason each of its features gives (`Feature.semantic`). A
+hop absent from this table must preserve the content hash of every declaration
+it rewrites. A feature that refuses source and rewrites none gives no reason."""
 
 
 def _declared_identity_pairs() -> frozenset[tuple[str, str]]:
@@ -510,6 +510,7 @@ still equal the released grammar."""
 
 UNIT_MIGRATORS: dict[tuple[str, str], UnitMigrator] = {
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate_unit,
+    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.migrate_unit,
 }
 """The hops that read what a unit's source means, by pair. A hop listed
 here migrates a whole unit at once; every other hop of `MIGRATORS`
@@ -746,7 +747,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
         ``to_ref``'s. A hop of `UNIT_MIGRATORS` reads the unit as the
         earlier hops left it; every other hop rewrites each file alone.
         A file that does not parse at ``from_ref`` but parses at
-        ``to_ref`` is already migrated: it is left as written, read with
+        ``to_ref`` is not rewritten: it is left as written, read with
         the unit as context, and noted. The notes of every hop are kept,
         in hop order, after those notes. The migrator raises
         `FileMigrationError` for a file that parses at neither revision,
@@ -786,7 +787,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                 line=1,
                 column=1,
                 message=(
-                    f"already migrated: the source parses at {to_ref} and not at "
+                    f"not rewritten: the source parses at {to_ref} and not at "
                     f"{from_ref}, so it is left as written"
                 ),
             )
@@ -797,6 +798,8 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
             *((item.path, item.source) for item in unit.context),
             *((item.path, item.source) for item in settled),
         )
+        finished: MigrationUnit | None = None
+        kept: dict[CheckKey, CheckedFile] = {}
         if files:
             for step in steps:
                 result = step(
@@ -805,17 +808,58 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                         roots=unit.roots,
                         context=context,
                         build=unit.build,
+                        kept=kept,
                     )
                 )
+                if result.finished is not None or result.files != files:
+                    finished = result.finished
                 files = result.files
                 notes.extend(result.notes)
         migrated = {item.path: item for item in (*files, *settled)}
         return UnitMigration(
             files=tuple(migrated[item.path] for item in unit.files),
             notes=tuple(notes),
+            finished=finished,
+            left=tuple(item.path for item in settled),
         )
 
     return _composite
+
+
+def compose_checked_migration(from_ref: str, to_ref: str) -> UnitMigrator:
+    """Compose the hops to the current language and check what they write.
+
+    Parameters
+    ----------
+    from_ref : str
+        The source release, a member of `CHAIN`.
+    to_ref : str
+        The target release, as `compose_unit_migration` takes it.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        The migrator `compose_unit_migration` gives. When the target is the
+        current language, whose compiler is the one running, it also checks
+        every finished file (`quivers.cli.migrations._finished`); no check
+        of the text of an earlier release is made.
+
+    Raises
+    ------
+    MigrationError
+        As `compose_unit_migration` raises it.
+    """
+    migrate = compose_unit_migration(from_ref, to_ref)
+    if _resolve_ref(to_ref) != CHAIN[-1]:
+        return migrate
+    return checking_results(
+        migrate,
+        handled_codes(
+            feature
+            for pair in _chain_slice(from_ref, to_ref)
+            for feature in FEATURE_HOPS.get(pair, ())
+        ),
+    )
 
 
 def _at_target(item: UnitFile, from_ref: str, to_ref: str) -> bool:

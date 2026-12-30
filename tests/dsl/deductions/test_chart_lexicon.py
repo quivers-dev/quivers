@@ -1,6 +1,7 @@
-"""Check that lexical chart elaboration shares the continuation of a match."""
+"""A charted lexicon of many entries is one table of its handler."""
 
 from quivers.dsl import loads
+from quivers.qiec.foreign import DeductionChart
 from quivers.qiec.program_runtime import run_deduction
 
 
@@ -17,9 +18,11 @@ deduction G[Weight = std.semiring.Boolean] : Token -> Token [start=accepted]
     source += "".join(f'        "word{i}" : S = word\n' for i in range(64))
     module = loads(source).qiec
     assert module is not None
-    assert any(
-        computation.name.endswith("chart_lexicon")
-        for computation in module.computations
+    (chart,) = (
+        handler.foreign
+        for handler in module.handlers
+        if isinstance(handler.foreign, DeductionChart)
     )
+    assert chart.lexicon is not None and len(chart.lexicon) == 64
     assert bool(run_deduction(module, "G", tokens=["word63"]).weight)
     assert not bool(run_deduction(module, "G", tokens=["absent"]).weight)

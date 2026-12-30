@@ -45,7 +45,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define outcome(context : D.Item, goal : Formula) : Int !{} =
     let facts = D.weighted_cons(D.need(context, goal), true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, D.done(context, goal), 100, 1000)
+    let result <- D.Certificate.search(facts, D.done(context, goal), 100, 1000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(facts, D.done(context, goal), proof)

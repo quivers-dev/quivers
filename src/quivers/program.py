@@ -236,8 +236,8 @@ class Program(nn.Module):
             provides tensors of the specialized shapes and kinds. All Real
             tensors must use one floating dtype on one device. The function
             returns a tensor or closed RuntimeRecord with native autograd.
-            Record computations can also take RuntimeRecord arguments and
-            Python integer and Boolean metadata. Use finite
+            Record arguments accept RuntimeRecord values or nested mappings
+            with the declared fields, including Python integer and Boolean metadata. Use finite
             inputs and finite intermediate scores. Fused operations may
             round differently from the reference machine.
 

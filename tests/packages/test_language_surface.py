@@ -4,17 +4,25 @@ its fetched files stay as published, and the lock and the build use a migrated c
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 
 import pytest
+from packaging.utils import canonicalize_name
 
 pytest.importorskip("lairs.atproto")
 
 from quivers.cli import main  # noqa: E402
 from quivers.cli import migrate as migrate_cli  # noqa: E402
 from quivers.cli.migrations import CHAIN  # noqa: E402
+from quivers.core.relations.engine.arcweight_backend import (  # noqa: E402
+    arcweight_module,
+)
 from quivers.dsl.source_files import recorded_source_reads  # noqa: E402
+from quivers.incremental import engine  # noqa: E402
 from quivers.packages import surface  # noqa: E402
 from quivers.packages._runtime import runtime_version  # noqa: E402
 from quivers.packages.atindex import COLLECTION  # noqa: E402
@@ -33,7 +41,7 @@ from quivers.packages.release import (  # noqa: E402
     previous_version,
     publish_record,
 )
-from quivers.packages.resolve import ResolutionError  # noqa: E402
+from quivers.packages.resolve import Resolution, ResolutionError  # noqa: E402
 from quivers.packages.surface import (  # noqa: E402
     SurfaceError,
     require_released_surface,
@@ -106,6 +114,14 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 @pytest.fixture
 def network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakeNetwork]:
     yield from fake_network(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def _own_identities() -> Iterator[None]:
+    """Forget the dependency identities a test computes from its own environment."""
+    engine.dependency_identities.cache_clear()
+    yield
+    engine.dependency_identities.cache_clear()
 
 
 def _manifest(
@@ -226,7 +242,8 @@ def test_migrating_a_dependent_leaves_its_fetched_dependency_migrated_once(
     (read,) = copy.glob("tree/pairs/lib.qvr")
     assert "origin : W" in read.read_text(encoding="utf-8")
     reader = migrate_cli._RunItem(files=(workspace.root / "app" / "run.qvr",))
-    assert migrate_cli._dependency_item(read, reader) is None
+    span = migrate_cli._Span(source=RELEASE, target="HEAD")
+    assert migrate_cli._dependency_item(read, reader, span) is None
 
 
 def test_a_reader_reads_the_copy_and_never_the_fetched_files(tmp_path: Path) -> None:
@@ -268,6 +285,29 @@ def test_a_copy_is_migrated_once_for_every_project(
     assert _copies(tmp_path) == [copy]
 
 
+def test_a_stale_process_shares_no_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process whose code may differ from the engine in the key makes a copy
+    under a name of its own, whether or not the shared copy exists."""
+    workspace = _git_app(tmp_path, _manifest("pairs", quivers=">=0.97"))
+    with monkeypatch.context() as patch:
+        patch.setattr(surface, "store_usable", lambda access: False)
+        workspace.lock()
+    (own,) = _copies(tmp_path)
+    assert own.name.endswith(surface._OWN)
+    surface._reads.clear()
+    workspace.lock()
+    (shared,) = set(_copies(tmp_path)) - {own}
+    assert own.name == f"{shared.name}-{surface._OWN}"
+
+    shutil.rmtree(own)
+    surface._reads.clear()
+    monkeypatch.setattr(surface, "store_usable", lambda access: False)
+    workspace.lock()
+    assert _copies(tmp_path) == [shared, own]
+
+
 def test_a_copy_is_keyed_by_what_it_is_made_from(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -287,6 +327,123 @@ def test_a_copy_is_keyed_by_what_it_is_made_from(
     assert surface._copy_key(package, RELEASE, (package,)) != key
     monkeypatch.setattr(surface, "running_surface", lambda: "v9.0.0")
     assert surface._copy_key(package, RELEASE, ()) != key
+
+
+@pytest.mark.usefixtures("_own_identities")
+def test_environments_that_differ_in_an_extras_package_share_a_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation caught: a key that covers every installed distribution."""
+    workspace = _git_app(tmp_path, _manifest("pairs", quivers=">=0.97"))
+    workspace.lock()
+    (copy,) = _copies(tmp_path)
+    whole = engine.engine_identity()
+    present = engine.required_distributions
+    base = set(present(optional=False))
+
+    def another(*, optional: bool = True) -> dict[str, metadata.Distribution | None]:
+        found = present(optional=optional)
+        return {name: found[name] if name in base else None for name in found}
+
+    monkeypatch.setattr(engine, "required_distributions", another)
+    engine.dependency_identities.cache_clear()
+    surface._reads.clear()
+    assert engine.engine_identity() != whole
+    workspace.lock()
+    assert _copies(tmp_path) == [copy]
+
+    def without_a_required_one(
+        *, optional: bool = True
+    ) -> dict[str, metadata.Distribution | None]:
+        return {**present(optional=optional), "panproto": None}
+
+    monkeypatch.setattr(engine, "required_distributions", without_a_required_one)
+    engine.dependency_identities.cache_clear()
+    surface._reads.clear()
+    workspace.lock()
+    assert len(_copies(tmp_path)) == 2
+
+
+def test_a_migration_that_asks_for_arcweight_makes_no_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key says nothing of ArcWeight, so no copy may depend on it."""
+    workspace = _git_app(tmp_path, _manifest("pairs", quivers=">=0.97"))
+    migrate = migrate_cli.migrate_package
+
+    def asking(
+        sources: dict[Path, bytes], build: Resolution, written: str
+    ) -> dict[Path, bytes]:
+        arcweight_module()
+        return migrate(sources, build, written)
+
+    monkeypatch.setattr(migrate_cli, "migrate_package", asking)
+    with pytest.raises(RuntimeError, match="asked whether arcweight is installed"):
+        workspace.lock()
+    assert not _copies(tmp_path)
+    arcweight_module()
+
+
+_BARE = """
+import sys
+
+absent = set(sys.argv[3].split())
+
+
+class Absent:
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] in absent:
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+
+assert not absent & {name.partition(".")[0] for name in sys.modules}
+sys.meta_path.insert(0, Absent())
+
+from pathlib import Path
+from quivers.packages import GitCache, Workspace
+
+Workspace(Path(sys.argv[1]), cache=GitCache(Path(sys.argv[2]))).lock()
+"""
+"""Locks a project where the named modules are not installed."""
+
+
+def _contents(copy: Path) -> dict[str, bytes]:
+    return {
+        file.relative_to(copy).as_posix(): file.read_bytes()
+        for file in copy.rglob("*")
+        if file.is_file()
+    }
+
+
+def test_an_installation_without_extras_makes_the_same_copy(tmp_path: Path) -> None:
+    """What the key leaves out changes neither a copy's name nor its bytes."""
+    workspace = _git_app(tmp_path, _manifest("pairs", quivers=">=0.97"))
+    workspace.lock()
+    (copy,) = _copies(tmp_path)
+    contents = _contents(copy)
+    shutil.rmtree(copy)
+
+    optional = set(engine.required_distributions())
+    optional -= set(engine.required_distributions(optional=False))
+    absent = {
+        module
+        for module, owners in metadata.packages_distributions().items()
+        if {str(canonicalize_name(owner)) for owner in owners} <= optional
+    }
+    assert "lairs" in absent
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _BARE,
+            str(workspace.root),
+            str(tmp_path / "own-cache"),
+            " ".join(absent),
+        ],
+        check=True,
+    )
+    assert _copies(tmp_path) == [copy]
+    assert _contents(copy) == contents
 
 
 def test_dependencies_are_migrated_before_their_dependents(tmp_path: Path) -> None:

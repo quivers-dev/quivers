@@ -60,7 +60,7 @@ def test_declared_family_density(parity: ParityRecorder) -> None:
 object Row : FinSet {ROWS}
 object One : FinSet 1
 
-program density(m : Real[Fin Row]) : One -> One
+program density(m : Real[Fin Row]) : One -> Real 1
     let s <- sample HalfNormal(scale=1.0)
     observe w : Row <- Shifted(loc=m, scale=s)
     return w
@@ -114,7 +114,7 @@ distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1]
 
 object One : FinSet 1
 
-program density(m : Real[Fin {length}], a : Real[Fin 2], b : Real[Fin 1]) : One -> One
+program density(m : Real[Fin {length}], a : Real[Fin 2], b : Real[Fin 1]) : One -> Real 1
     observe w <- Arma(loc=m, ar=a, ma=b, scale=0.9)
     return w
 

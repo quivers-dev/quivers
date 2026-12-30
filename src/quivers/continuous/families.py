@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from typing import cast
 
 import torch
 import torch.nn.functional as F
@@ -65,7 +64,15 @@ from quivers.continuous._multinomial import (
     DirichletMultinomial,
     _count_parameters,
 )
-from quivers.continuous._closed_probability import _ValidatedCategorical
+from quivers.continuous._closed_probability import (
+    ClosedOneHotCategorical,
+    _ValidatedCategorical,
+)
+from quivers.continuous._relaxed_laws import (
+    ContinuousBernoulli,
+    RelaxedBernoulli,
+    RelaxedOneHotCategorical,
+)
 from quivers.continuous._discrete_weibull import DiscreteWeibull
 from quivers.continuous._low_rank_normal import LowRankMultivariateNormal
 from quivers.continuous._von_mises import VonMises
@@ -1612,129 +1619,12 @@ ConditionalKumaraswamy = _make_family(
 """Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF."""
 
 
-class _LogSpaceContinuousBernoulli(D.ContinuousBernoulli):
-    """A continuous Bernoulli distribution scored from its logits in log space.
-
-    `torch.distributions.ContinuousBernoulli` computes its normalizer
-    from the probability ``sigmoid(l)``, which rounds to one once the
-    logit passes about 17 in single precision, so the log density there
-    is off by a large fraction of a nat. In the logit the normalizer is
-    ``C(l) = l / tanh(l / 2)``, and the log density at ``x`` is
-
-        x log sigmoid(l) + (1 - x) log sigmoid(-l) + log C(l),
-
-    with ``log C(l) = log |l| - log tanh(|l| / 2)`` away from zero and
-    ``log 2 + log1p(l^2 / 12 - l^4 / 720)`` near it: every term is finite
-    and accurate at every finite logit. A distribution built from its
-    probability scores as `torch.distributions.ContinuousBernoulli` does.
-
-    Parameters
-    ----------
-    probs : torch.Tensor | None
-        The parameter on the probability scale.
-    logits : torch.Tensor | None
-        The log-odds of the success endpoint; exactly one of `probs` and
-        `logits` is given.
-    validate_args : bool | None
-        Whether to validate the parameters and the scored values.
-    """
-
-    _SERIES_BOUND = 0.1
-
-    def __init__(
-        self,
-        probs: torch.Tensor | None = None,
-        logits: torch.Tensor | None = None,
-        validate_args: bool | None = None,
-    ) -> None:
-        super().__init__(probs=probs, logits=logits, validate_args=validate_args)
-        self._source_logits: torch.Tensor | None = (
-            cast(torch.Tensor, self.logits) if logits is not None else None
-        )
-
-    def expand(
-        self,
-        batch_shape: torch.Size | Sequence[int],
-        _instance: D.ContinuousBernoulli | None = None,
-    ) -> D.ContinuousBernoulli:
-        """The distribution broadcast to a larger batch shape.
-
-        Parameters
-        ----------
-        batch_shape : torch.Size | Sequence[int]
-            The batch shape to broadcast to.
-        _instance : D.ContinuousBernoulli | None
-            An instance to fill, as `torch.distributions` passes it.
-
-        Returns
-        -------
-        D.ContinuousBernoulli
-            The expanded distribution, scored as this one is.
-        """
-        shape = torch.Size(batch_shape)
-        new = self._get_checked_instance(_LogSpaceContinuousBernoulli, _instance)
-        expanded = super().expand(shape, _instance=new)
-        source = self._source_logits
-        new._source_logits = None if source is None else source.expand(shape)
-        return expanded
-
-    def _logit_log_norm(self, logits: torch.Tensor) -> torch.Tensor:
-        """The log normalizer ``log C(l)``, computed from the logits.
-
-        Parameters
-        ----------
-        logits : torch.Tensor
-            The logits.
-
-        Returns
-        -------
-        torch.Tensor
-            The log normalizer at each logit.
-        """
-        magnitude = logits.abs()
-        near = magnitude < self._SERIES_BOUND
-        # Each branch is evaluated at a value inside its own range, so
-        # neither forms a non-finite value (or gradient) that the other
-        # branch's mask would have to hide.
-        far_logit = torch.where(near, torch.ones_like(magnitude), magnitude)
-        near_logit = torch.where(near, magnitude, torch.zeros_like(magnitude))
-        far = torch.log(far_logit) - torch.log(torch.tanh(far_logit / 2.0))
-        square = near_logit * near_logit
-        series = math.log(2.0) + torch.log1p(square / 12.0 - square * square / 720.0)
-        return torch.where(near, series, far)
-
-    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
-        """The log density at a point of the unit interval.
-
-        Parameters
-        ----------
-        value : torch.Tensor
-            The points.
-
-        Returns
-        -------
-        torch.Tensor
-            The log densities.
-        """
-        source = self._source_logits
-        if source is None:
-            return super().log_prob(value)
-        if self._validate_args:
-            self._validate_sample(value)
-        value, logits = torch.broadcast_tensors(value, source)
-        return (
-            value * F.logsigmoid(logits)
-            + (1.0 - value) * F.logsigmoid(-logits)
-            + self._logit_log_norm(logits)
-        )
-
-
 ConditionalContinuousBernoulli = _make_family(
     "ConditionalContinuousBernoulli",
-    _LogSpaceContinuousBernoulli,
+    ContinuousBernoulli,
     [("logits", "id")],
     "Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli.",
-    log_density=distribution_log_density(_LogSpaceContinuousBernoulli, ("logits",)),
+    log_density=distribution_log_density(ContinuousBernoulli, ("logits",)),
     nan_propagating=frozenset({"logits"}),
 )
 """Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli."""
@@ -2391,14 +2281,14 @@ class ConditionalRelaxedBernoulli(ContinuousMorphism):
         self._d = d
         self._temperature = temperature
 
-    def _get_dist(self, x: torch.Tensor) -> D.RelaxedBernoulli:
+    def _get_dist(self, x: torch.Tensor) -> RelaxedBernoulli:
         logits = self.param_source(x)
         temp = torch.tensor(
             self._temperature,
             device=logits.device,
             dtype=logits.dtype,
         )
-        return D.RelaxedBernoulli(temperature=temp, logits=logits)
+        return RelaxedBernoulli(temperature=temp, logits=logits)
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         dist = self._get_dist(x)
@@ -2454,14 +2344,14 @@ class ConditionalRelaxedOneHotCategorical(ContinuousMorphism):
         self._d = d
         self._temperature = temperature
 
-    def _get_dist(self, x: torch.Tensor) -> D.RelaxedOneHotCategorical:
+    def _get_dist(self, x: torch.Tensor) -> RelaxedOneHotCategorical:
         logits = self.param_source(x)
         temp = torch.tensor(
             self._temperature,
             device=logits.device,
             dtype=logits.dtype,
         )
-        return D.RelaxedOneHotCategorical(temperature=temp, logits=logits)
+        return RelaxedOneHotCategorical(temperature=temp, logits=logits)
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         dist = self._get_dist(x)
@@ -3723,7 +3613,7 @@ class ConditionalOneHotCategorical(ContinuousMorphism):
 
     def _get_dist(self, x: torch.Tensor) -> D.OneHotCategorical:
         logits = self.param_source(x)
-        return D.OneHotCategorical(logits=logits)
+        return ClosedOneHotCategorical(logits=logits)
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         dist = self._get_dist(x)
@@ -4858,9 +4748,9 @@ _register_family(
 _register_family(
     FamilySpec(
         name="RelaxedBernoulli",
-        dist_class=D.RelaxedBernoulli,
+        dist_class=RelaxedBernoulli,
         log_density=distribution_log_density(
-            D.RelaxedBernoulli, ("temperature", "logits")
+            RelaxedBernoulli, ("temperature", "logits")
         ),
         nan_propagating=frozenset({"temperature"}),
         params=(
@@ -4877,7 +4767,7 @@ _register_family(
 _register_family(
     FamilySpec(
         name="RelaxedOneHotCategorical",
-        dist_class=D.RelaxedOneHotCategorical,
+        dist_class=RelaxedOneHotCategorical,
         params=(
             ParamSpec(name="temperature", transform="softplus"),
             ParamSpec(name="logits", transform="id", kind="vector"),
@@ -4962,6 +4852,10 @@ _register_family(
         dist_class=_ValidatedCategorical,
         params=(ParamSpec(name="probs", transform="id", kind="vector"),),
         support=stated_support("Categorical"),
+        # The mass of category k is computed as x[k] - max(x) - log(sum(exp(x - max(x)))).
+        # A NaN or a positive infinity anywhere in x, or no finite entry, makes a
+        # term NaN or infinite whichever category is scored.
+        finite_proves=frozenset({"logits"}),
         discrete=True,
         output_kind="categorical",
         docstring="Conditional Categorical(probs(x)) over {0, ..., k-1}.",
@@ -5016,9 +4910,10 @@ _register_family(
 _register_family(
     FamilySpec(
         name="OneHotCategorical",
-        dist_class=D.OneHotCategorical,
+        dist_class=ClosedOneHotCategorical,
         params=(ParamSpec(name="logits", transform="id", kind="vector"),),
         support=stated_support("OneHotCategorical"),
+        finite_proves=frozenset({"logits"}),
         discrete=False,  # vector output, not integer-scalar
         output_kind="vector",
         docstring="Conditional OneHotCategorical(logits(x)) — one-hot vector output.",

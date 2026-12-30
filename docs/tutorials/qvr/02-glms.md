@@ -18,7 +18,7 @@ Linear regression ([chapter 1](01-first-model.md)) is the case with identity lin
 
     ```qvr
     object Item : FinSet 200
-    program logistic : Item -> Item [effects=[Sample, Score]]
+    program logistic : Item -> Bool [effects=[Sample, Score]]
         let beta_0 <- sample Normal(loc=0.0, scale=5.0)
         let beta_1 <- sample Normal(loc=0.0, scale=2.0)
         let logit = beta_0 + beta_1 * x_design
@@ -78,7 +78,7 @@ from quivers.inference import AutoNormalGuide, ELBO, SVI
 LOGISTIC_SRC = """
 object Item : FinSet 200
 
-program logistic : Item -> Item
+program logistic : Item -> Bool
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let logit = beta_0 + beta_1 * x_design
@@ -154,7 +154,7 @@ The guide has not moved far from its initialization, so the predicted probabilit
 
 ```qvr
 object Item : FinSet 150
-program poisson_reg : Item -> Item [effects=[Sample, Score]]
+program poisson_reg : Item -> Int [effects=[Sample, Score]]
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)
     let log_rate = beta_0 + beta_1 * x_design

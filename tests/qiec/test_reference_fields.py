@@ -147,3 +147,22 @@ def _index(term: _ground_binding.Ground) -> IndexConstructor | IndexLiteral:
         for part in term[1:]
     )
     return IndexConstructor(name=term[0], arguments=arguments, sort=SORT)
+
+
+@pytest.mark.parametrize("index", range(-2, 5))
+def test_a_scope_bounds_a_variable_and_a_reference_on_both_sides(index: int) -> None:
+    """Every occurrence in a space is at least zero and below its own scope.
+
+    A binder of the space widens the scope inside it, and a binder of another
+    space does not. Variables of other spaces and plain numbers are not read.
+    """
+    within = _ground_binding.within_scope
+    inside, widened = 0 <= index < 2, 0 <= index < 3
+    assert within(("tvar", index), SORT, 0, 2) is inside
+    assert within(("All", ("tvar", index)), SORT, 0, 2) is widened
+    assert within(("Use", ("tvar", index)), SORT, 0, 2) is inside
+    assert within(("Hyp", index), SORT, 2, 2) is inside
+    assert within(("Use", ("Hyp", index)), SORT, 2, 2) is widened
+    assert within(("All", ("Hyp", index)), SORT, 2, 2) is inside
+    for other in (("fvar", index), ("Lit", index), ("Hyp", index)):
+        assert within(other, SORT, 0, 2)

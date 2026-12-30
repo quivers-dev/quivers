@@ -17,6 +17,7 @@ from quivers.cli import main
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import MigrationError
 from quivers.dsl import loads
+from tests.cli._migration_support import from_v0_98
 
 
 class ExtendedForm(TypedDict):
@@ -56,7 +57,7 @@ def test_the_target_accepts_a_form_the_release_refused(form: ExtendedForm) -> No
     assert RECORDED["package"] == "quivers 0.97.0"
     assert form["row"] in [feature.name for feature in hop.FEATURES]
     assert "error[" in form["refusal"]
-    loads(form["target"])
+    loads(from_v0_98("main.qvr", form["target"].encode()).decode())
 
 
 @pytest.mark.parametrize("form", KEPT, ids=lambda form: form["row"])
@@ -68,7 +69,7 @@ def test_the_released_form_keeps_its_bytes_and_its_results(
     assert source in [probe.source for probe in feature.probes]
     assert hop.migrate(source) == source
     path = tmp_path / "form.qvr"
-    path.write_bytes(source)
+    path.write_bytes(from_v0_98(str(path), source))
     assert main(["check", str(path)]) == 0
     if form["tests"]:
         capsys.readouterr()

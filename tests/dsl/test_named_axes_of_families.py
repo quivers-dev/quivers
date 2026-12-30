@@ -70,7 +70,7 @@ distribution Triple[n : Nat, m : Nat, k : Nat](a : Real[Fin n], b : Real[Fin (m 
     define log_density(y : Real) : Real !{} =
         return y * (sum(for i : Fin n. 1.0) + 10.0 * sum(for j : Fin m. 1.0) + 100.0 * sum(for l : Fin k. 1.0))
 
-program seen(a : Real[AXIS], b : Real[Fin 5], c : Real[Fin 15], y : Real) : Trial -> Trial
+program seen(a : Real[AXIS], b : Real[Fin 5], c : Real[Fin 15], y : Real) : Trial -> Real 1
     observe y <- Triple(a=a, b=b, c=c)
     return y
 

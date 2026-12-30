@@ -20,8 +20,11 @@ from quivers.qiec import (
     dumps,
     run_named,
 )
+from quivers.qiec.elimination import nodes
 from quivers.qiec.families import FAMILIES, FamilyParameter
 from quivers.qiec.serialization import FINGERPRINT_FORMAT, QIEC_WIRE_FORMAT
+from quivers.qiec.terms import DistributionValue, Ordinal, SiteValue
+from quivers.qiec.types import render_static
 
 
 _PREDECESSOR_CASES = json.loads(
@@ -72,10 +75,15 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
     generated handler, which its declaring module gives; for an index of a
     draw argument, held as the expression a `let` holds; and for an
     observed mixture, a measure whose mass the step divides out.
-    The v0.98.0 check also accounts for the finite classes and explicit
-    integer positions of the HMM and LDA, and the structural path of the
-    observation in the Gaussian mixture. The v2 digests still identify
-    the original outputs of the pinned predecessor checker.
+    The codomain of the Gaussian formula is the space of its response, which
+    its declaration's structure alone records. The cell of the HMM divides
+    the rows it reads from its caller by their sums, as its release did.
+    It also accounted for the finite classes of the HMM and LDA with the
+    explicit integers that index their rows, and for the observation site in
+    the structural path of the Gaussian mixture's law, all of which
+    `test_migrated_laws_have_the_classes_their_sources_declare` states. The
+    v2 digests still identify the original outputs of the pinned predecessor
+    checker.
     """
     case = _PREDECESSOR_CASES[name]
     migrated = compose_migration("v0.71.0", "HEAD")(case["source"].encode())
@@ -85,6 +93,79 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
     wire["$schema"] = FINGERPRINT_FORMAT
     encoded = json.dumps(wire, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == case["migrated_v3_sha256"]
+
+
+@pytest.mark.parametrize(
+    ("name", "drawn", "read"),
+    [
+        (
+            "hmm",
+            {
+                "z": "Fin 2",
+                "initial_row": "Real[Fin 2]",
+                "transition_rows": "Real[Fin 2, Fin 2]",
+                "emission_rows": "Real[Fin 2, Fin 4]",
+            },
+            {"Fin 2"},
+        ),
+        (
+            "lda",
+            {
+                "z": "(Fin 3)[Fin 1000]",
+                "theta": "Real[Fin 20, Fin 3]",
+                "phi": "Real[Fin 3, Fin 50]",
+            },
+            {"Fin 3"},
+        ),
+        (
+            "mixture_model",
+            {"probs": "Real[Fin 3]", "mu": "Real[Fin 3]", "sigma": "Real[Fin 3]"},
+            set(),
+        ),
+    ],
+)
+def test_migrated_laws_have_the_classes_their_sources_declare(name, drawn, read):
+    """Read each site's type off the sizes that the source's objects have.
+
+    A class is an element of its finite object, and only an ordinal turns it
+    into the integer that selects a row.
+    """
+    source = _PREDECESSOR_CASES[name]["source"].encode()
+    migrated = compose_migration("v0.71.0", "HEAD")(source)
+    module = lower_qvr_to_qiec(parse(migrated), module_name=name)
+    found = list(nodes(module.computations))
+    assert {
+        item.label: render_static(item.result_type)
+        for item in found
+        if isinstance(item, SiteValue)
+    } == {site: f"Site[{type_}]" for site, type_ in drawn.items()}
+    assert {
+        render_static(item.axis) for item in found if isinstance(item, Ordinal)
+    } == read
+    observed = {
+        parameter.name: render_static(parameter.type)
+        for entry in module.entries
+        for parameter in entry.parameters
+        if parameter.role == "observation" or parameter.name == "symbol"
+    }
+    assert (
+        observed
+        == {
+            "hmm": {"symbol": "(Fin 4)[Fin symbol_extent]"},
+            "lda": {"w": "(Fin 50)[Fin 1000]"},
+            "mixture_model": {"r": "Real[Fin 200]"},
+        }[name]
+    )
+    paths = [
+        item.origin.structural_path
+        for item in found
+        if isinstance(item, DistributionValue) and item.name == "MixtureNormal"
+    ]
+    assert paths == (
+        [("programs", "gmm", "sites", "r", "nested", "MixtureNormal")]
+        if name == "mixture_model"
+        else []
+    )
 
 
 def test_migrate_nested_law_values_preserves_crlf_comments_and_ordinary_calls():

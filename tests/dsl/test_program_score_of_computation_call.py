@@ -32,7 +32,7 @@ import std.weights as Weights
 object Trial : FinSet 1
 
 {density}
-program rated(location : Real, y : Int) : Trial -> Trial
+program rated(location : Real, y : Int) : Trial -> Int
 {steps}
     return y
 
@@ -126,7 +126,8 @@ def test_an_effectful_call_in_an_expression_is_refused_at_the_call() -> None:
     with pytest.raises(
         QiecDiagnosticError,
         match=(
-            r"^<source>:10:19: \[qiec-program\] `density` performs effects \(.*\); "
+            r"^<source>:10:19: \[qiec-program\] `density` performs effects "
+            r"\(!\{random : Random\}\); "
             r"bind its result with `<-` in a statement of its own$"
         ),
     ):

@@ -167,14 +167,13 @@ def scalar_field_program(
             case ast.UnaryOp(op=ast.USub(), operand=value):
                 coordinate = operand(value)
                 return emit(_NEGATE, coordinate, coordinate)
-            case ast.Call(
-                func=ast.Attribute(value=ast.Name(id="torch"), attr="add"),
-                args=[left, right],
-                keywords=[ast.keyword(arg="alpha", value=alpha)],
-            ):
+            case ast.Call(func=ast.Name(id="_as_entry" | "_real"), args=[value]):
+                # The native recurrence computes at one entry, in binary64.
+                return operand(value)
+            case ast.Call(func=ast.Name(id="_add_scaled"), args=[left, scale, right]):
                 multiplier = (
-                    ast.literal_eval(alpha)
-                    if isinstance(alpha, ast.Constant | ast.UnaryOp)
+                    ast.literal_eval(scale)
+                    if isinstance(scale, ast.Constant | ast.UnaryOp)
                     else None
                 )
                 if type(multiplier) not in (int, float) or multiplier not in (-1, 0, 1):

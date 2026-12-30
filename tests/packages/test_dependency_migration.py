@@ -101,7 +101,7 @@ FIT = """import worlds.boolean as D
 
 object Obs : FinSet 4
 
-program fit : Obs -> Obs
+program fit : Obs -> Real 1
     let a <- program D.model(0.5)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

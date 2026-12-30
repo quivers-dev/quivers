@@ -10,18 +10,23 @@ import re
 from typing import Literal, cast
 
 import didactic.api as dx
+from didactic.types._typing import FieldValue
 
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.core.objects import FinSet, StringSet
 from quivers.core.relations import Arc, Boundary, RelationTopology
 from quivers.dsl.ast_nodes import (
     Module,
+    QiecRelationBinder,
+    QiecRelationDomain,
+    QiecRelationTerm,
     QiecRelationComposeDecl,
     QiecRelationDecl,
     QiecRelationTransformDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ObjectDecl, TypeEnumSet, TypeFromExpr
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, TypeName
+from quivers.dsl._relation_calls import SchemaCalls
 from quivers.dsl._relation_expansion import (
     ExpandedRelation,
     RelationExpansionError,
@@ -90,6 +95,131 @@ def relation_declarations(
             QiecRelationDecl | QiecRelationComposeDecl | QiecRelationTransformDecl,
         )
     }
+
+
+def specialize_relations(syntax: Module, file_path: str = "<source>") -> Module:
+    """Instantiate static relation families before any topology is elaborated.
+
+    Families themselves do not introduce states or weight slots. The
+    substituted body is an ordinary declaration, so both abstract-module
+    checking and concrete expansion see the same tapes, binders and arcs.
+
+    Parameters
+    ----------
+    syntax : Module
+        The flattened program.
+    file_path : str
+        The file to name in a diagnostic.
+
+    Returns
+    -------
+    Module
+        The program with each application replaced by its instance.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        For an unknown family, nonliteral application, or unresolved bound.
+    """
+    if not any(
+        isinstance(x, QiecRelationDecl) and (x.template or x.parameters)
+        for x in syntax.statements
+    ):
+        return syntax
+
+    def error(decl: QiecRelationDecl, message: str) -> QiecDiagnosticError:
+        return QiecDiagnosticError(
+            message,
+            code="qiec-relation-declaration",
+            file=file_path,
+            line=decl.line,
+            column=decl.col,
+        )
+
+    families: dict[str, QiecRelationDecl] = {}
+    seen: set[str] = set()
+    results = []
+    for decl in syntax.statements:
+        if not isinstance(decl, QiecRelationDecl):
+            results.append(decl)
+            continue
+        if decl.name in seen:
+            raise error(decl, f"duplicate authored relation {decl.name!r}")
+        seen.add(decl.name)
+        if decl.parameters:
+            families[decl.name] = decl
+        elif decl.template is None:
+            results.append(decl)
+        else:
+            family = families.get(decl.template)
+            if family is None:
+                raise error(decl, f"unknown relation family {decl.template!r}")
+            if len(decl.actuals) != len(family.parameters):
+                raise error(
+                    decl,
+                    f"relation {family.name!r} takes {len(family.parameters)} static argument(s)",
+                )
+            sizes: dict[str, int] = {}
+            for param, actual in zip(family.parameters, decl.actuals, strict=True):
+                if not isinstance(actual, int):
+                    raise error(
+                        decl,
+                        f"relation {family.name!r} requires a literal Nat for {param!r}, got {actual!r}",
+                    )
+                sizes[param] = actual
+            try:
+                body = _substitute_relation(family.body, sizes)
+            except ValueError as exc:
+                raise error(decl, str(exc)) from exc
+            results.append(
+                family.with_(
+                    name=decl.name,
+                    parameters=(),
+                    body=body,
+                    line=decl.line,
+                    col=decl.col,
+                    docs=decl.docs,
+                )
+            )
+    return syntax.with_(statements=tuple(results))
+
+
+def _substitute_relation(node: FieldValue, sizes: dict[str, int]) -> FieldValue:
+    """Replace only static occurrences, leaving labels and field names alone."""
+    if isinstance(node, QiecRelationBinder) and node.name in sizes:
+        raise ValueError(f"relation binder {node.name!r} shadows its static parameter")
+    if isinstance(node, QiecRelationDomain):
+
+        def bound(key: str | None, default: int) -> int:
+            if key is None:
+                return default
+            if key not in sizes:
+                raise ValueError(f"unknown static relation bound {key!r}")
+            return sizes[key]
+
+        return node.with_(
+            lower=None,
+            upper=None,
+            low=bound(node.lower, node.low),
+            high=bound(node.upper, node.high),
+            width=bound(node.width, 0) if isinstance(node.width, str) else node.width,
+        )
+    if (
+        isinstance(node, QiecRelationTerm)
+        and node.form == "name"
+        and node.name in sizes
+    ):
+        return QiecRelationTerm(form="integer", value=sizes[node.name] + node.value)
+    if isinstance(node, tuple):
+        return tuple(_substitute_relation(x, sizes) for x in node)
+    if isinstance(node, dx.Model):
+        return node.with_(
+            **{
+                field: _substitute_relation(getattr(node, field), sizes)
+                for field in type(node).__field_specs__
+            }
+        )
+    return node
 
 
 def _alphabet(
@@ -163,6 +293,7 @@ def _expansion(
     symbols: dict[str, tuple[str, ...]],
     file_path: str,
     read_tables: bool,
+    calls: SchemaCalls,
 ) -> ExpandedRelation:
     count = sum(tape.direction == "input" for tape in declaration.tapes)
     order = tuple(tape.direction for tape in declaration.tapes)
@@ -177,7 +308,8 @@ def _expansion(
         if not read_tables:
             return table_layout(declaration)
         return expand_table(declaration, alphabets, file_path)
-    return expand_relation(declaration, symbols, alphabets)
+    calls.validate(declaration)
+    return expand_relation(declaration, symbols, alphabets, calls)
 
 
 def _specification(
@@ -512,6 +644,7 @@ def authored_relation_specs(
         For a duplicate, unknown, or cyclic relation, and, without
         ``refused``, the earliest declaration's refusal.
     """
+    syntax = specialize_relations(syntax, file_path)
     if expansions is None:
         expansions = {}
     objects = {
@@ -538,6 +671,7 @@ def authored_relation_specs(
     found: dict[str, QiecDiagnosticError] = {}
     symbols = symbol_alphabets(syntax)
     layouts: dict[str, tuple[str, WeightField]] = {}
+    calls = SchemaCalls(syntax, file_path)
     for declaration in _with_lifted(syntax.statements):
         if isinstance(
             declaration,
@@ -562,7 +696,7 @@ def authored_relation_specs(
         if isinstance(declaration, QiecRelationDecl):
             try:
                 expanded = _expansion(
-                    declaration, objects, symbols, file_path, read_tables
+                    declaration, objects, symbols, file_path, read_tables, calls
                 )
                 built = _specification(declaration, expanded, objects, module_name)
             except RelationExpansionError as error:
@@ -780,6 +914,7 @@ def text_relations(
         Each qualifying relation with its specification, the symbol names
         of each tape, and its weights layout, in source order.
     """
+    syntax = specialize_relations(syntax, file_path)
     declarations = relation_declarations(syntax.statements, lifted=False)
     if not declarations:
         return {}

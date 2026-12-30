@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import didactic.api as dx
 
 from quivers.dsl import ast_nodes as surface
-from quivers.dsl._schema_prefix import _schema_prefix_option
 from quivers.dsl.compiler.structural import _signature_from_declaration
 from quivers.dsl.structural_elaboration import _root_sort
 from quivers.qiec import scoped_proof_fold, scoped_proof_types
@@ -363,21 +362,46 @@ def selected_scoped_interpretations(
     *,
     reached: set[ComputationId] | None = None,
 ) -> tuple[ScopedInterpretationBinding, ...]:
-    """Extract and check the scoped contracts reached from one program."""
-    declarations = [
-        declaration
-        for declaration in source.statements
-        if isinstance(declaration, surface.QiecInterpretationDecl)
-        and declaration.options
-        and not any(_schema_prefix_option(option) for option in declaration.options)
-    ]
-    if not declarations:
-        return ()
+    """Extract and check the scoped contracts reached from one program.
+
+    An interpretation has a scoped contract when what it interprets is a
+    structural signature. One that interprets a deduction folds over that
+    deduction's items, whatever options it writes, and has none.
+
+    Parameters
+    ----------
+    source : surface.Module
+        The source holding the interpretations and what they interpret.
+    module : QiecModule
+        Its checked module.
+    selected : ComputationId
+        The program's computation.
+    reached : set[ComputationId] or None
+        The computations the program reaches, when the caller has them.
+
+    Returns
+    -------
+    tuple[ScopedInterpretationBinding, ...]
+        One checked contract per interpretation reached.
+
+    Raises
+    ------
+    RuleError
+        If a judgment of the signature has no checked fold.
+    """
     scopes = {
         declaration.name: declaration
         for declaration in source.statements
         if isinstance(declaration, surface.SyntaxDecl)
     }
+    declarations = [
+        declaration
+        for declaration in source.statements
+        if isinstance(declaration, surface.QiecInterpretationDecl)
+        and declaration.deduction in scopes
+    ]
+    if not declarations:
+        return ()
     if reached is None:
         reached, _ = _execution_reachability(module, selected)
     compiled = {computation.name: computation for computation in module.computations}

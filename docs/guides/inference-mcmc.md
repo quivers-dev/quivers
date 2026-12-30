@@ -167,7 +167,7 @@ from quivers.inference import HMCKernel, MCMC
 
 model = loads("""
 object Obs : FinSet 3
-program model : Obs -> Obs
+program model : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let offset : Obs <- sample Normal(loc=0.0, scale=0.3)
@@ -212,6 +212,28 @@ caller's mapping or tensors do not change its initialization. Named values are
 part of [checkpoint compatibility](#checkpoints-budgets-and-sampler-statistics):
 resume with the same mapping values as the original run.
 
+### The NUTS transition
+
+`NUTSKernel` doubles a trajectory, forward or backward at random, until one of three
+things happens: it turns back, a step diverges, or it reaches `max_tree_depth`.
+
+A trajectory turns back when moving either end further would bring the two ends
+closer together. With ends $z^-$ and $z^+$ and momenta $p^-$ and $p^+$, that is
+$(z^+ - z^-) \cdot p^- < 0$ or $(z^+ - z^-) \cdot p^+ < 0$, the criterion of
+Hoffman and Gelman [@hoffman2014nuts]. A linear change of coordinates $z \mapsto Az$ takes
+momenta to $A^{-\top} p$, so neither product changes, and with a metric to match, the
+trajectories are the same whatever the units of the parameters. Stan uses another
+criterion with this property [@betancourt2017conceptual], which pairs the sum of the
+momenta along the trajectory with the velocity $M^{-1} p$ at each end, and Pyro uses it
+as well. Stan also applies it across the two halves of every merged trajectory, and
+`NUTSKernel` checks only the two ends.
+
+The next state is drawn from the trajectory by the weights $e^{-H}$ of its points. Within
+a new subtree, each half is chosen in proportion to its weight. The whole subtree is
+then taken with probability $\min(1, w_\text{new} / w_\text{old})$. This second rule
+favors states far from the start and still leaves the posterior invariant
+[@betancourt2017conceptual]. Stan and Pyro draw by the same two rules.
+
 ### Windowed warmup
 
 With the default `adaptation="single"`, both kernels run dual averaging under
@@ -255,7 +277,7 @@ from quivers.inference.mcmc import MCMC, AdaptationSchedule, NUTSKernel
 
 model = loads(
     "object Obs : FinSet 20\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=10.0)\n"
     "    let tau <- sample HalfNormal(scale=0.1)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
@@ -356,7 +378,7 @@ from quivers.inference.mcmc import (
 
 model = loads(
     "object Obs : FinSet 6\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let loc <- sample Normal(loc=0.0, scale=3.0)\n"
     "    let side <- sample Categorical(probs=[0.5, 0.5])\n"
     "    let m = loc * sign[side]\n"
@@ -439,7 +461,7 @@ from quivers.inference.mcmc import MCMC, MCMCCheckpoint, NUTSKernel
 
 model = loads(
     "object Obs : FinSet 20\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
     "    let tau <- sample HalfNormal(scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
@@ -549,7 +571,7 @@ from quivers.inference.mcmc import HMCKernel
 
 model = loads(
     "object Obs : FinSet 10\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
     "    return mu\n"

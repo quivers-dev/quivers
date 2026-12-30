@@ -3862,6 +3862,12 @@ def loo_model_weights(
     -------
     dict[str, float]
         Weights summing to one.
+
+    Raises
+    ------
+    ValueError
+        If the models score different responses, or an estimate is subsampled
+        and the weights are not pseudo-BMA without the bootstrap.
     """
     return stacking_weights(
         {name: _estimate(model, "loo", compute=True) for name, model in models.items()},

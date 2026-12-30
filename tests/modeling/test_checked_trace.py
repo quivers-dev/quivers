@@ -70,7 +70,7 @@ def test_checked_product_recovers_positions_and_the_complete_state() -> None:
         torch.tensor([[0.0, 0.0, -5.2], [0.0, 0.0, -0.3]]),
     )
     for bad in (0.5, float("nan"), float("inf")):
-        with pytest.raises(ValueError, match="integer positions for 'tick'"):
+        with pytest.raises(ExecutionFailure, match="'tick' .* is not an integer"):
             bound.program.log_joint(torch.tensor([[bad, 1.0, 2.0]]), {"b": b[:1]})
     with pytest.raises(ExecutionFailure, match="outside Fin 2"):
         bound.program.log_joint(torch.tensor([[2.0, 1.0, 2.0]]), {"b": b[:1]})
@@ -79,7 +79,7 @@ def test_checked_product_recovers_positions_and_the_complete_state() -> None:
     with pytest.raises(ExecutionFailure, match="outside Fin 2"):
         bound.program.log_joint(invalid, {"b": b})
     invalid[1, 0] = 0.5
-    with pytest.raises(ValueError, match="integer positions for 'tick'"):
+    with pytest.raises(ExecutionFailure, match="'tick' .* is not an integer"):
         bound.program.log_joint(invalid, {"b": b})
     with pytest.raises(ValueError, match="domain factors"):
         bound.program.log_joint(x[:, :2], {"b": b})

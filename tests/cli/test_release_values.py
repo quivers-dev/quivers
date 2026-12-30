@@ -8,26 +8,35 @@ earlier release's environment is the command
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
+import tomllib
+from itertools import chain
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import torch
 
+from quivers.cli import main as qvr
 from quivers._values import HeldValue
 from quivers.dsl import loads
+from quivers.modeling.model import Model
+from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.tensor_kernels import SingularSystem
 from quivers.qiec.types import UNIT
 from tests.cli.release_values import compare_releases, read_programs
 from tests.cli.release_values.compare_releases import (
     EXPORTED,
+    MEMBER,
     NO_COUNTERPART,
     NOT_RUN,
     OUTSIDE,
+    PIECE_REFUSED,
     REFUSED_BEFORE,
     REFUSED_BY_ROW,
     REFUSED_UNNAMED,
@@ -37,8 +46,9 @@ from tests.cli.release_values.compare_releases import (
     Change,
     Domain,
     Finding,
+    Listed,
     Release,
-    Uncompared,
+    Rounded,
     Unfetched,
     accepted,
     compare,
@@ -52,21 +62,25 @@ from tests.cli.release_values.compare_releases import (
     extract_test_programs,
     failed,
     fetch_packages,
+    held_texts,
     import_units,
     locked_packages,
     main,
     migrate,
+    miscounted,
     previous_release,
     reading_times,
     report,
+    run_difference,
     shard,
     source_files,
-    too_few,
     unseen_controls,
     with_accepted,
     with_packages,
+    within_callers,
     working_release,
 )
+from tests.cli.release_values.compiled_densities import GENERATED, reached_sites
 from tests.cli.release_values.law_domains import (
     PREDICATES,
     UNASKED,
@@ -74,10 +88,12 @@ from tests.cli.release_values.law_domains import (
     outside_domain,
     satisfies,
 )
+from tests.cli.release_values import migrate_programs
 from tests.cli.release_values.migrate_programs import migrate_unit
 from tests.cli.release_values.previous_release import latest_release, release_tags
 from tests.cli.release_values.program_inputs import (
     STYLES,
+    SUPPORTED,
     InputError,
     InputStyle,
     program_inputs,
@@ -94,6 +110,14 @@ from tests.cli.release_values.records import (
     decode,
     difference,
     encode,
+)
+from tests.cli.release_values.rounding import machine_name
+from tests.cli.release_values.seconds import (
+    Measured,
+    Side,
+    divide,
+    measured,
+    with_records,
 )
 
 PREVIOUS, WORKING = previous_release(sys.executable), working_release()
@@ -383,6 +407,11 @@ def test_an_argument_outside_its_law_is_named(
 
 _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
     "boolean": (1.0, 0.5),
+    "corr_cholesky": (
+        torch.tensor([[1.0, 0.0], [0.6, 0.8]]),
+        torch.tensor([[1.0, 0.0], [0.5, 1.0]]),
+    ),
+    "one_hot": (torch.tensor([0.0, 1.0]), torch.tensor([0.5, 0.5])),
     "category_logits": (
         torch.tensor([0.25, -torch.inf]),
         torch.tensor([[0.25, -torch.inf], [-torch.inf, -torch.inf]]),
@@ -394,6 +423,7 @@ _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
     "real": (-1.0, float("inf")),
     "extended_real": (float("inf"), float("nan")),
     "simplex": (torch.tensor([0.25, 0.75]), torch.tensor([1.25, -0.25])),
+    "simplex_open": (torch.tensor([0.25, 0.75]), torch.tensor([0.0, 1.0])),
     "unit_interval": (1.0, 1.5),
     "unit_interval_half_open": (0.0, 1.0),
     "unit_interval_open": (0.5, 0.0),
@@ -425,7 +455,9 @@ _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
 def test_every_constraint_a_family_states_is_asked() -> None:
     """A constraint that is new is no longer satisfied by anything."""
     stated = {name for laws in _LAWS.values() for name in laws.values()}
-    assert stated <= PREDICATES.keys() | UNASKED
+    unasked = {"bijection", "complex", "dependent", "numeric", "sampleable"}
+    assert UNASKED == unasked
+    assert stated <= PREDICATES.keys() | unasked
     assert _INSIDE_AND_OUTSIDE.keys() == PREDICATES.keys()
     for name, values in _INSIDE_AND_OUTSIDE.items():
         laws = {"Law": {"x": name}}
@@ -462,10 +494,10 @@ def test_every_constraint_has_inputs_inside_it() -> None:
             f"program p(m : {element}[Fin 3, Fin 3]) : Start -> Out\n"
             "    let x <- sample Normal(loc=0.0, scale=1.0)\n    return x\n"
         )
-        for style in program_plans(entry):
-            value = torch.tensor(program_inputs(entry, style)["m"])
-            if element == "Real":
-                value = value.double()
+        supports = [STYLES[0].with_(reals=filling) for filling in SUPPORTED.values()]
+        for style in (*program_plans(entry), *supports):
+            dtype = torch.float64 if element == "Real" else None
+            value = torch.tensor(program_inputs(entry, style)["m"], dtype=dtype)
             matrix = {"complex_lower_cholesky", "complex_symmetric"}
             matrix.add("hermitian_positive_definite")
             for name in PREDICATES:
@@ -499,10 +531,11 @@ def test_one_factor_is_tried_alongside_two_covariances() -> None:
 object K : FinSet 3
 object R : FinSet 2
 object C : FinSet 3
-program p : One -> One
+object Value : Real 1
+program p : One -> Value
     let S : K <- sample InverseWishart(df=6.0, scale_tril=L)
     let M <- sample MatrixNormal(loc=M0, row_covariance=U, col_covariance=V) [over=[R, C]]
-    return S
+    return S[0, 0]
 export p
 """).qiec
     assert module is not None
@@ -548,7 +581,7 @@ def test_inputs_inside_the_law_are_preferred(
 def test_invalid_draws_are_replayed_alongside_valid_controls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The old machine scored out-of-range Bernoulli probabilities."""
+    """The inputs of a program that draws one are outside its law by chance."""
 
     def run(
         self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
@@ -575,11 +608,16 @@ def test_invalid_draws_are_replayed_alongside_valid_controls(
             for record in before.runs
         )
     )
-    assert "rejected 3 Bernoulli draws" in compare_program(before, after)[1]
+    assert (
+        "rejected 3 inputs outside a law: Bernoulli probs"
+        in compare_program(before, after)[1]
+    )
     wrong = after.with_(runs=(*after.runs[:-1], after.runs[-1].with_(value="0.6")))
     assert "value is 0.5 and 0.6" in compare_program(before, wrong)[1]
     partial = after.with_(runs=(before.runs[0], *after.runs[1:]))
-    assert "some invalid draws were accepted" in compare_program(before, partial)[1]
+    assert (
+        "some inputs outside a law were accepted" in compare_program(before, partial)[1]
+    )
 
 
 _LABELED = """object Out : Real 1
@@ -714,9 +752,7 @@ _CHANGE = Change(
     reason="the axes were read in the wrong order",
     row="selection_order",
 )
-_MISSING = Uncompared(
-    file="a.qvr", program="p", cause="no parse", reason="it needs a sentence"
-)
+_MISSING = Listed(cause="no parse", reason="it needs a sentence", programs=("a.qvr p",))
 _DOMAIN = Domain(
     constraint="simplex", reason="it divided by the sum", row="simplex_literals"
 )
@@ -749,7 +785,7 @@ def test_a_recorded_change_covers_its_own_difference(
 
 @pytest.mark.parametrize(
     ("cause", "passes"),
-    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, False)]
+    [(PIECE_REFUSED, True), (REFUSED_BEFORE, False), (REFUSED_BY_ROW, False)]
     + [(name, False) for name in (REFUSED_UNNAMED, NOT_RUN, NO_COUNTERPART, "")],
 )
 def test_a_program_with_no_comparison_fails_unless_it_is_listed(
@@ -798,20 +834,37 @@ def test_an_input_only_the_previous_release_accepts_is_counted() -> None:
     assert failed([unnamed]) == [unnamed] and "names a row" in unnamed.detail
 
 
-def test_the_number_compared_does_not_fall_below_its_pin() -> None:
+def test_the_number_compared_is_the_pinned_one() -> None:
+    """A program that is lost in one file is not made up for in another."""
     found = [
-        Finding(path="a.qvr", program=str(place), outcome=outcome)
-        for place, outcome in enumerate(("agrees", "changed", "differs", "no program"))
+        Finding(path=f"{file}.qvr", program=program, outcome=outcome)
+        for file, program, outcome in (
+            ("a", "p", "agrees"),
+            ("a", "q", "changed"),
+            ("b", "p", "differs"),
+            ("c", "p", "no program"),
+        )
     ]
-    given = Accepted(compared={"1/2": 9, "2/2": 3})
-    assert too_few(found, given, "2/2") == ""
-    assert "compares 2 programs, and 3 are" in too_few(found[1:], given, "2/2")
-    assert "compares 3 programs, and 9 are" in too_few(found, given, "1/2")
-    assert "compares 3 programs, and no" in too_few(found, given, "1/3")
+    files = ("a.qvr", "b.qvr", "c.qvr")
+    given = Accepted(compared={"a.qvr": 2, "b.qvr": 1, "elsewhere.qvr": 4})
+    assert miscounted(found, given, files) == []
+    assert miscounted(found[1:], given, files) == [
+        "a.qvr: 1 programs are compared, and 2 are pinned"
+    ]
+    another = found[2].with_(program="r")
+    assert miscounted([*found[1:], another], given, files) == [
+        "a.qvr: 1 programs are compared, and 2 are pinned",
+        "b.qvr: 2 programs are compared, and 1 are pinned",
+    ]
+    assert miscounted(found[:3], given, files) == ["c.qvr: nothing is found of it"]
+    assert miscounted(found, Accepted(compared={"a.qvr": 2}), files) == [
+        "b.qvr: 1 programs are compared, and 0 are pinned"
+    ]
 
 
 def test_what_a_part_lacks_is_written_as_entries(tmp_path: Path) -> None:
     """They are pasted into the release's file, which wants a reason for each."""
+    refused = "the runtime refuses it: KeyError: 'x'"
     found = [
         Finding(path="a.qvr", program="p", outcome="agrees"),
         Finding(
@@ -821,29 +874,239 @@ def test_what_a_part_lacks_is_written_as_entries(tmp_path: Path) -> None:
             detail='no "x" parses',
             cause=NOT_RUN,
         ),
-        Finding(path="c.qvr", program="", outcome="not compared", cause=REFUSED_BEFORE),
+        Finding(
+            path="c.qvr",
+            program="",
+            outcome="not compared",
+            detail="the previous release refuses the file: no",
+            cause=REFUSED_BEFORE,
+        ),
+        Finding(path="d.qvr", program="r", outcome="agrees", uncompiled=refused),
+        Finding(
+            path="d.qvr",
+            program="r",
+            outcome=MEMBER,
+            detail="its checked form is another at the working release",
+        ),
     ]
-    text = entries_to_write(found, Accepted(), "2/8")
-    file = tmp_path / "v0.97.0.toml"
+    text = entries_to_write(found, Accepted())
+    file = tmp_path / "v0.98.0.toml"
     file.write_text(text)
     with pytest.raises(ValueError, match="an entry has an empty field"):
-        accepted("v0.97.0", tmp_path)
+        accepted("v0.98.0", tmp_path)
     file.write_text(text.replace('reason = ""', 'reason = "it needs a sentence"'))
-    given = accepted("v0.97.0", tmp_path)
-    assert given.compared == {"2/8": 1}
+    given = accepted("v0.98.0", tmp_path)
+    assert given.compared == {"a.qvr": 1, "d.qvr": 1}
+    assert failed(found) == found[1:]
     assert not failed(with_accepted(found, given))
-    assert not too_few(found, given, "2/8")
-    assert entries_to_write(with_accepted(found, given), given, "2/8") == ""
+    assert not miscounted(found, given, ("a.qvr", "d.qvr"))
+    assert entries_to_write(with_accepted(found, given), given) == ""
+
+
+_DENSE = Finding(path="a.qvr", program="p", outcome="agrees", runtime="compiled")
+_GAP = Listed(
+    cause="takes no weights", reason="no kernel is there", programs=("a.qvr p",)
+)
+
+
+def test_a_program_without_a_tensor_program_fails_unless_it_is_listed() -> None:
+    """An entry holds of its own cause, and fails once the density is there."""
+    gap = _DENSE.with_(uncompiled="the runtime refuses it: it takes no weights here")
+    assert failed([_DENSE]) == [] and failed([gap]) == [gap]
+    given = Accepted(uncompiled=(_GAP,))
+    (listed,) = with_accepted([gap], given)
+    assert failed([listed]) == [] and listed.outcome == "agrees"
+    for other in (_DENSE, gap.with_(uncompiled="the runtime refuses it: KeyError")):
+        (marked,) = with_accepted([other], given)
+        assert failed([marked]) == [marked] and marked.outcome == "differs"
+    worse = gap.with_(outcome="differs", detail="the value is 1 and 2")
+    (marked,) = with_accepted([worse], given)
+    assert failed([marked]) == [marked]
+    gone = _DENSE.with_(program="q")
+    assert [item.program for item in failed(with_accepted([gone], given))] == ["p"]
+
+
+def test_a_generated_program_is_covered_by_the_program_that_calls_it() -> None:
+    made = Finding(
+        path="a.qvr",
+        program="p.step",
+        outcome="agrees",
+        uncompiled=GENERATED,
+        within=("p",),
+    )
+    assert failed(within_callers([_DENSE, made])) == []
+    lacking = _DENSE.with_(uncompiled="the runtime refuses it")
+    for caller in (
+        _DENSE.with_(outcome="differs"),
+        _DENSE.with_(path="b.qvr"),
+        _DENSE.with_(program="q"),
+        _DENSE.with_(runtime="checked"),
+        lacking,
+    ):
+        assert made in failed(within_callers([caller, made]))
+    assert within_callers([_DENSE, lacking]) == [_DENSE, lacking]
+
+
+def test_a_changed_member_fails_unless_it_is_listed() -> None:
+    """A computation that is gone, new or another is each a finding."""
+    before = FileRecord(
+        path="a.qvr", generated={"same": "1", "gone": "2", "other": "3"}
+    )
+    after = before.with_(generated={"same": "1", "new": "2", "other": "4"})
+    found = list(compare_file(before, after, None))
+    members = [item for item in found if item.outcome == MEMBER]
+    assert {item.program: item.detail.split()[4] for item in members} == {
+        "gone": "gone",
+        "new": "new",
+        "other": "another",
+    }
+    assert failed(found) == members
+    entry = Listed(
+        cause="is new", reason="a step", programs=("a.qvr new", "a.qvr other")
+    )
+    marked = with_accepted(found, Accepted(member=(entry,)))
+    assert [item.program for item in failed(marked)] == ["gone", "other"]
+    same = list(compare_file(before, before, None))
+    assert failed(same) == []
+    stale = failed(with_accepted(same, Accepted(member=(entry,))))
+    assert {item.program for item in stale} == {"new", "other"}
+
+
+def test_two_releases_agree_by_the_measure_that_two_runtimes_do() -> None:
+    """The releases may run on two processors, whose last places differ."""
+    run = RunRecord(
+        style="stated",
+        seed=0,
+        value="0.0",
+        log_joint="1.0",
+        compiled="1.0",
+        runtime="compiled",
+    )
+    for field in ("log_joint", "compiled"):
+        moved = run.with_(**{field: "1.0000000001"})
+        measured = moved.with_(rounding=2e-10)
+        assert "density is 1.0 and" in run_difference(run, moved)
+        assert run_difference(run, measured) == ""
+        assert run_difference(run.with_(rounding=2e-10), moved) == ""
+        assert run_difference(run, moved.with_(rounding=0.9e-10))
+        assert run_difference(run, moved.with_(rounding=2e-9))
+    assert run_difference(run, run.with_(value="1e-10", rounding=2e-10))
+
+
+def test_agreement_by_rounding_alone_is_listed_with_its_distances() -> None:
+    """A runtime that loses a digit moves the distance that is recorded."""
+    close = _DENSE.with_(apart=2e-10, spread=9e-10)
+    assert failed([close]) == [close]
+    assert "a.qvr p: 2.0e-10 apart" in report([close])
+    entry = Rounded(
+        program="a.qvr p",
+        apart=2e-10,
+        spread=9e-10,
+        machine=machine_name(),
+        reason="two places coincide",
+    )
+    given = Accepted(rounded=(entry,))
+    assert failed(with_accepted([close], given)) == []
+    for other in (
+        _DENSE,
+        close.with_(apart=5e-10),
+        close.with_(spread=2e-9),
+        close.with_(spread=4e-10),
+    ):
+        (marked,) = with_accepted([other], given)
+        assert failed([marked]) == [marked] and "listed as" in marked.detail
+        assert marked.detail.count(entry.machine) == 2
+    text = entries_to_write([close], Accepted(compared={"a.qvr": 1}))
+    written = tomllib.loads(text)["rounded"]
+    assert written == [{**entry.model_dump(), "reason": ""}]
+
+
+_REACHED = {
+    "a static size that no input has": """object Trial : FinSet 1
+object Value : Real 1
+program law[n : Nat](scale : Real) : Trial -> Value
+    let x : n <- sample Normal(loc=0.0, scale=scale)
+    return sum(x)
+""",
+    "a static size": """object Trial : FinSet 1
+object Value : Real 1
+program law[n : Nat](x : Real[Fin n], y : Real[Fin n]) : n -> Value
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    observe y : n <- Normal(loc=b * x, scale=0.5)
+    return b
+""",
+    "a draw inside a call": """object Trial : FinSet 1
+object Value : Real 1
+program inner(m : Real) : Trial -> Value
+    let y <- sample Normal(loc=m, scale=1.0)
+    return y
+program outer : Trial -> Value
+    let a <- program inner(0.5)
+    let b <- program inner(a)
+    return a + b
+export outer
+""",
+    "a learned kernel": """object In : Real 2
+object Out : Real 1
+morphism kernel : In -> Out ~ Normal
+program p : In -> Out
+    let y <- sample kernel
+    return y
+export p
+""",
+    "an observed one-hot vector": """object Trial : FinSet 1
+object Value : Real 1
+program p(y : Int[Fin 3]) : Trial -> Value
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    observe y <- OneHotCategorical(probs=[0.25, 0.25, 0.5])
+    return x
+export p
+""",
+    "an observed point of the simplex": """object Trial : FinSet 1
+object Value : Real 1
+program p(y : Real[Fin 3]) : Trial -> Value
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    observe y <- Dirichlet(concentration=[1.0, 2.0, 1.5])
+    return x
+export p
+""",
+}
+"""A program for each way an input or a draw is handed to the tensor program."""
+
+
+@pytest.mark.parametrize("held", _REACHED)
+def test_the_tensor_program_is_reached(held: str, tmp_path: Path) -> None:
+    """Each of these has a density in both runtimes, so neither is skipped."""
+    path = tmp_path / "p.qvr"
+    path.write_text(_REACHED[held])
+    module = loads(_REACHED[held]).qiec
+    assert module is not None
+    entry = module.entries[-1]
+    reader = ProgramReader(module, _LAWS, path, [entry.name])
+    record = reader.fresh(entry, 60)
+    assert record.runs, record.reason
+    for run in record.runs:
+        assert not run.failure and not run.outside, run.failure
+        assert run.runtime == "compiled", run.uncompiled
+        assert not difference(run.log_joint, run.compiled, tolerance=1e-12)
+
+
+def test_a_tensor_program_that_is_lost_is_a_difference() -> None:
+    old = RunRecord(style="one", seed=1, compiled="-1.0", runtime="compiled")
+    lost = old.with_(runtime="checked")
+    assert "no compiled log joint" in compare_releases.compiled_difference(old, lost)
+    assert not compare_releases.compiled_difference(lost, old)
 
 
 def test_an_accepted_entry_names_a_row_and_a_reason(tmp_path: Path) -> None:
     assert accepted("v0.97.0", tmp_path) == Accepted()
 
-    def written(
-        kind: str, entry: Change | Domain | Uncompared, **given: str
-    ) -> Accepted:
-        fields = {name: str(getattr(entry, name)) for name in entry.model_dump()}
-        lines = [f"{name} = {text!r}\n" for name, text in {**fields, **given}.items()]
+    def written(kind: str, entry: Change | Domain | Listed, **given: str) -> Accepted:
+        fields = {name: getattr(entry, name) for name in entry.model_dump()}
+        lines = [
+            f"{name} = {list(text) if isinstance(text, tuple) else text!r}\n"
+            for name, text in {**fields, **given}.items()
+        ]
         (tmp_path / "v0.97.0.toml").write_text(f"[[{kind}]]\n" + "".join(lines))
         return accepted(
             "v0.97.0",
@@ -854,7 +1117,8 @@ def test_an_accepted_entry_names_a_row_and_a_reason(tmp_path: Path) -> None:
     assert written("change", _CHANGE).change == (_CHANGE,)
     assert written("domain", _DOMAIN).domain == (_DOMAIN,)
     assert written("uncompared", _MISSING).uncompared == (_MISSING,)
-    assert written("uncompared", _MISSING, program="").uncompared[0].program == ""
+    assert written("uncompiled", _MISSING).uncompiled == (_MISSING,)
+    assert written("member", _MISSING).member == (_MISSING,)
     for kind, entry in (("change", _CHANGE), ("domain", _DOMAIN)):
         with pytest.raises(ValueError, match="no migration row is named 'none'"):
             written(kind, entry, row="none")
@@ -951,6 +1215,38 @@ def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
     }
 
 
+_BUILT = """HEAD = "object A : FinSet 2\\n"
+TAIL = "program p : A -> A"
+LATER = "one"
+LATER = "two"
+WHOLE = HEAD + TAIL
+SUMMED = HEAD + "program q : A -> A"
+PART = f"program r : {HEAD} -> A"
+MADE = "program s : N -> A".replace("N", "A")
+UNKNOWN = LATER + "program t : A -> A"
+SAID = "program t : A -> A"
+"""
+
+
+def test_a_text_is_whole_or_a_piece_of_a_longer_one() -> None:
+    """A sum that the file fixes is read whole, and the rest is in pieces."""
+    texts = {
+        text: piece
+        for text, (_, piece) in held_texts(_BUILT).items()
+        if "program" in text
+    }
+    head = "object A : FinSet 2\n"
+    assert texts == {
+        "program p : A -> A": False,
+        head + "program p : A -> A": False,
+        head + "program q : A -> A": False,
+        "program q : A -> A": True,
+        "program r : ": True,
+        "program s : N -> A": True,
+        "program t : A -> A": False,
+    }
+
+
 def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
     """A module that does not resolve leaves the rest of its batch migrated."""
     (tmp_path / "good.qvr").write_text("object A : FinSet 2\n")
@@ -963,6 +1259,31 @@ def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
     assert not refused.reason.startswith(str(tmp_path))
 
 
+def test_a_migrated_file_the_working_release_refuses_is_named(tmp_path: Path) -> None:
+    """Its diagnostic is kept, and the files beside it are migrated once."""
+    (tmp_path / "good.qvr").write_text("object A : FinSet 2\n")
+    (tmp_path / "bad.qvr").write_text(
+        "object Trial : FinSet 1\n"
+        "object Value : Real 1\n"
+        "program law(x : String) : Trial -> Value\n"
+        "    let b <- sample Normal(loc=x, scale=1.0)\n"
+        "    return b\n"
+    )
+    calls: list[tuple[str, ...]] = []
+
+    def once(arguments: list[str]) -> int:
+        calls.append(tuple(arguments))
+        return qvr(arguments)
+
+    with mock.patch.object(migrate_programs, "qvr", once):
+        found = migrate_unit(tmp_path, ("good.qvr", "bad.qvr"), "v0.98.0", 60)
+    assert [(item.path, item.unfinished) for item in found] == [("bad.qvr", False)]
+    assert "bad.qvr:4:" in found[0].reason
+    assert "'loc' of 'Normal' has type String" in found[0].reason
+    assert str(tmp_path) not in found[0].reason
+    assert len(calls) == 1
+
+
 def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:
     (tmp_path / "off.qvr").write_text(
         "object Trial : FinSet 1\n\n"
@@ -972,6 +1293,47 @@ def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:
     )
     (refused,) = migrate_unit(tmp_path, ("off.qvr",), "v0.97.0", 60)
     assert refused.row == "simplex_literals", refused.reason
+
+
+def test_the_slow_files_go_to_parts_of_their_own() -> None:
+    """The longer of a part's two sides is what a job has to finish."""
+    seconds = Measured(
+        before=Side(rest=1.0, files={"a": 90.0, "b": 80.0}),
+        after=Side(rest=1.0, files={"c": 70.0}),
+    )
+    units = [(name,) for name in "abcdefgh"]
+    parts = divide(units, 3, seconds)
+    assert sorted(chain(*parts)) == units
+    assert [part[0] for part in parts] == [("a",), ("b",), ("c",)]
+    loads = [
+        max(map(sum, zip(*(seconds.of(unit) for unit in part), strict=True)))
+        for part in parts
+    ]
+    assert max(loads) == 90.0
+    assert parts == divide(units, 3, seconds)
+
+
+def test_no_part_of_the_comparison_nears_its_time_limit() -> None:
+    """A part has 26 minutes, and a runner may take a third longer than another."""
+    workflow = (REPOSITORY / ".github" / "workflows" / "ci.yml").read_text()
+    found = re.search(r"RELEASE_PARTS: (\d+)", workflow)
+    assert found is not None
+    kept = measured()
+    assert kept.before.files
+    assert kept.before.rest > 0
+    named = sorted({*kept.before.files, *kept.after.files})
+    # A release has about 3000 files, most of them texts of the tests.
+    units = [(name,) for name in named] + [(f"other {n}",) for n in range(3000)]
+    for part in divide(units, int(found[1]), kept):
+        before, after = map(sum, zip(*(kept.of(unit) for unit in part), strict=True))
+        assert max(before, after) <= 26 * 60 * 3 / 4, part[:3]
+
+
+def test_a_run_replaces_the_seconds_of_the_files_it_read() -> None:
+    kept = Side(rest=0.5, files={"gone": 5.0, "slow": 9.0, "other": 7.0})
+    new = with_records(kept, {"slow": 1.0, "gone": 30.04, "short": 0.5})
+    assert new == Side(rest=0.75, files={"gone": 30.0, "other": 7.0})
+    assert with_records(kept, {}) == kept
 
 
 def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
@@ -994,7 +1356,8 @@ def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
         ("pack/src/a.qvr", "pack/src/b.qvr"),
     ]
     parts = [shard(units, f"{index}/2") for index in (1, 2)]
-    assert parts == [[units[0], units[2]], [units[1]]]
+    assert sorted(chain(*parts)) == units
+    assert all(parts)
     assert shard(units, "1/1") == units
     for part in ("0/2", "3/2", "2", "a/b"):
         with pytest.raises(ValueError, match="is no part"):
@@ -1390,11 +1753,12 @@ def test_index_maps_into_one_slice_can_use_the_zero_filling() -> None:
     entry = _entry("""object Item : FinSet 1
 object Resp : FinSet 4
 object Class : FinSet 2
-program p : Resp -> Resp
+object Value : Real 1
+program p : Resp -> Value
     let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item]
         observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
-    return probs
+    return sum(probs)
 """)
     assert program_inputs(entry, STYLES[0].with_(integers="zeros"))["idx"] == [0] * 4
 
@@ -1424,6 +1788,65 @@ program p : Row -> Out
     ] == [1, 0, 1, 0]
 
 
+def test_a_program_of_a_sentence_alone_is_tried_on_four_words_at_most() -> None:
+    header = "object N : FinSet 2\nobject Out : Real 1\n"
+    only = _entry(
+        header + "program p[n : Nat](w : String[Fin n]) : N -> Out\n    return 0.0\n"
+    )
+    beside = _entry(
+        header + "program p[n : Nat](w : String[Fin n], x : Real) : N -> Out\n"
+        "    return x\n"
+    )
+    assert {plan.extent for plan in program_plans(only)} == {1, 2, 3, 4}
+    assert {plan.extent for plan in program_plans(beside)} == {1, 2, 3, 4, 5, 6}
+
+
+def test_sentences_that_were_not_tried_are_counted() -> None:
+    left_out = "no sentence of more than 4 words was tried"
+    ran = RunRecord(style="interval, counts, 3", seed=0)
+    before = FileRecord(
+        path="a.qvr",
+        programs=(
+            ProgramRecord(name="short", runs=(ran,)),
+            ProgramRecord(name="long", runs=(ran,), limited=left_out),
+        ),
+    )
+    said = report(list(compare_file(before, before, None)))
+    assert f"inputs left out: a.qvr long: {left_out}" in said
+    assert "a.qvr short" not in said
+    assert "longer ones were not: 1" in said
+
+
+_FACTORED = """\
+object Obs : FinSet 1
+object Axis : FinSet 2
+object Out : Real 1
+program p(left : Real[Fin Axis, Fin Axis]) : Obs -> Out
+    let q <- sample Normal(loc=1.0, scale=1.0)
+    let l = cholesky((0.0 - q) * left)
+    observe y : Obs <- Normal(loc=l[0, 0], scale=1.0)
+    return q
+export p
+"""
+
+
+def test_a_draw_made_to_find_the_sites_decides_no_density(tmp_path: Path) -> None:
+    """The matrix is positive definite for a negative `q`, as the run's is."""
+    file = tmp_path / "factored.qvr"
+    file.write_text(_FACTORED)
+    eye = torch.eye(2, dtype=torch.float64)
+    bound = Model.from_file(file, entry="p").bind({"left": eye, "y": torch.zeros(1)})
+    torch.manual_seed(0)
+    with pytest.raises(SingularSystem):
+        bound.trace({})
+    for seed in range(3):
+        torch.manual_seed(seed)
+        run = torch.tensor(-2.0, dtype=torch.float64)
+        assert reached_sites(bound, {"q": [run]})["q"].item() == -2.0
+    with pytest.raises(SingularSystem):
+        reached_sites(bound, {"q": [torch.tensor(2.0, dtype=torch.float64)]})
+
+
 def test_partition_boundaries_start_at_zero_and_keep_event_times_in_range() -> None:
     entry = _entry("""object Out : Real 1
 program survival[n:Nat,s:Nat,k:Nat](
@@ -1448,133 +1871,3 @@ program survival[n:Nat,s:Nat,k:Nat](
         [1 / 3, 1 / 2, 1 / 6],
         [1 / 2, 1 / 6, 1 / 3],
     ]
-
-
-def test_latent_alias_compares_both_scores_before_and_after_the_width_fix(
-    tmp_path: Path,
-) -> None:
-    from tests.cli.release_values import alias_scores
-    from tests.cli.release_values.records import DrawRecord
-
-    source = """object Input:Real 2
-object Output:Real 1
-morphism net:Input->Output [weights=latent,prior_scale=0.5] ~ Normal
-define alias = net
-program model(x:Real[Fin 2]):Input->Output
-    let b <- sample alias(x)
-    return b
-export model
-"""
-    path = tmp_path / "model.qvr"
-    path.write_text(source)
-    module = loads(source).qiec
-    assert module is not None
-    reader = ProgramReader(module, _LAWS, path, ["model"])
-
-    # v0.97.0, the first recorded run at the interval filling.
-    def tensor(value: float | list[float] | list[list[float]]) -> str:
-        return encode(torch.tensor(value, dtype=torch.float64), {})
-
-    draws = tuple(
-        DrawRecord(family="Normal", value=value)
-        for value in (
-            tensor(
-                [
-                    [0.4708577023403322, -0.6982890523505749],
-                    [-0.33985722403921054, 0.1852517837303299],
-                ]
-            ),
-            tensor([-0.5081744470940355, -0.036060011392535674]),
-            tensor([0.5541964872748568, -0.20609921527098818]),
-        )
-    )
-    old = RunRecord(
-        seed=0,
-        style="interval, counts, 3",
-        inputs={"input": "[0.375, 0.625]", "x": "[0.375, 0.625]"},
-        draws=draws,
-        value=draws[-1].value,
-        runtime="compiled",
-        log_joint=tensor(-5.791398477003052),
-        compiled=tensor(-6.469922515449061),
-    )
-    program = ProgramRecord(name="model", runs=(old,))
-    assert alias_scores.replay_inputs("other.qvr", program) == program
-    recorded = alias_scores.replay_inputs(alias_scores.FIXTURE, program)
-    result = reader.repeated(recorded, 60)
-    assert result.runs, result.reason
-    run = result.runs[0]
-    assert not run.failure
-    before = FileRecord(path=alias_scores.FIXTURE, programs=(program,))
-    after = before.with_(programs=(result,))
-    (finding,) = compare_file(before, after, None)
-    assert finding.detail.startswith("corrected latent alias width and density"), (
-        finding
-    )
-    assert not alias_scores.verified_alias(
-        old.with_(compiled=old.log_joint), run, 1e-12
-    )
-    assert not alias_scores.verified_alias(
-        old, run.with_(compiled=old.log_joint), 1e-12
-    )
-    assert not alias_scores.verified_alias(
-        old, run.with_(log_joint=old.log_joint), 1e-12
-    )
-    assert not alias_scores.verified_alias(old, run.with_(value=old.value), 1e-12)
-
-
-def test_observed_gp_scores_are_checked_independently_at_recorded_locations() -> None:
-    from tests.cli.release_values.gp_scores import verified_gp
-    from tests.cli.release_values.records import DrawRecord
-
-    def scalar(value: float) -> str:
-        return encode(torch.tensor(value, dtype=torch.float64), {})
-
-    # v0.97.0, test_gp_targets.py's observed process at the first interval input.
-    points = "[0.375, 0.625, 0.25, 0.8125]"
-    run = RunRecord(
-        style="interval, counts, 3",
-        seed=0,
-        inputs={"x": points, "y": points},
-        draws=(DrawRecord(family="LogNormal", value=scalar(1.601367100670203)),),
-        log_joint=scalar(3.9170667084597195),
-        compiled=scalar(3.917066708425711),
-        runtime="compiled",
-    )
-    assert verified_gp(run)
-    assert not verified_gp(run.with_(compiled=scalar(3.91706671)))
-    assert not verified_gp(run.with_(inputs={"x": points, "y": "[0.5,0.5,0.5,0.5]"}))
-
-
-def test_learned_gp_checks_both_transformed_parameters_and_the_recorded_draw() -> None:
-    from tests.cli.release_values.gp_scores import verified_gp
-    from tests.cli.release_values.records import DrawRecord
-
-    # test_density_precision.py, the first simplex filling repeats a point.
-    def tensor(value: float | list[float]) -> str:
-        return encode(torch.tensor(value, dtype=torch.float64), {})
-
-    run = RunRecord(
-        style="simplex, counts, 3",
-        seed=0,
-        inputs={
-            "vals": "[0.16666666666666666, 0.3333333333333333, 0.5]",
-            "x": "[[0.3333333333333333, 0.6666666666666666], [0.6666666666666666, 0.3333333333333333], [0.3333333333333333, 0.6666666666666666]]",
-            "g_param_length_scale": "0.375",
-            "g_param_amplitude": "0.375",
-        },
-        draws=(
-            DrawRecord(
-                family="GP",
-                value=tensor(
-                    [0.8457771315823501, 0.12142938246500279, 0.8448120618626042]
-                ),
-            ),
-        ),
-        log_joint=tensor(3.081507571226043),
-        compiled=tensor(3.0815075712557007),
-        runtime="compiled",
-    )
-    assert verified_gp(run)
-    for name in ("g_param_amplitude", "g_param_length_scale"):
-        assert not verified_gp(run.with_(inputs={**run.inputs, name: "0.5"}))

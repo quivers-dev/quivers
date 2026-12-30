@@ -4040,13 +4040,14 @@ class FormulaToQVRModule(dx.Lens[Formula, Module, FormulaData]):
             formula, (*kernel.data, *emission.data)
         ):
             parameters.setdefault(parameter.name, parameter)
+        assert self.observation is not None
         return emit_model(
             statements,
             program_steps,
             parameters.values(),
             (kernel.response,),
             axis="Resp",
-            support=None if self.observation is None else self.observation.support,
+            spaces=(self.observation.space,),
         )
 
 

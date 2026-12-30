@@ -34,7 +34,7 @@ from quivers.qiec.declared_families import DeclaredFamily, solve_binders, type_r
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend
 from quivers.qiec.distributions import RuntimeDistribution, seed_reference_rng
 from quivers.qiec.execution import run_named
-from quivers.qiec.evaluator import Evaluator, RuntimeAttachments
+from quivers.qiec.evaluator import Evaluator, RuntimeAttachments, RuntimeRecord
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import QiecModule
 from quivers.qiec.identifiers import ComputationId
@@ -63,6 +63,7 @@ else:
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
     "real": constraints.real,
     "positive": constraints.positive,
+    "extended_positive": constraints.positive,
     "unit_interval": constraints.unit_interval,
     "integer": constraints.integer_interval(-(2**62), 2**62),
     "nonnegative_integer": constraints.nonnegative_integer,
@@ -307,7 +308,7 @@ class DeclaredTorchDistribution(Distribution):
         The checked module declaring the family.
     family : DeclaredFamily
         The declaration.
-    arguments : Mapping[str, torch.Tensor]
+    arguments : Mapping[str, torch.Tensor or RuntimeRecord]
         The parameters by name, each with leading batch axes.
     event_shape : tuple[int, ...]
         The extents of one value.
@@ -324,7 +325,7 @@ class DeclaredTorchDistribution(Distribution):
         self,
         module: QiecModule,
         family: DeclaredFamily,
-        arguments: Mapping[str, torch.Tensor],
+        arguments: Mapping[str, torch.Tensor | RuntimeRecord],
         event_shape: tuple[int, ...],
         density: _ScalarDensity | None = None,
         static_arguments: tuple[IndexLiteral, ...] = (),
@@ -336,13 +337,18 @@ class DeclaredTorchDistribution(Distribution):
         ranks = tuple(type_rank(type_) for type_ in family.parameter_types)
         names = tuple(parameter.name for parameter in family.contract.parameters)
         batches = [
-            self.arguments[name].shape[: self.arguments[name].ndim - rank]
+            value.shape[: value.ndim - rank]
             for name, rank in zip(names, ranks, strict=True)
+            if isinstance(value := self.arguments[name], torch.Tensor)
         ]
         batch_shape = torch.broadcast_shapes(*batches) if batches else torch.Size()
         self._support = declared_support(family)
         floating = next(
-            (value for value in self.arguments.values() if value.is_floating_point()),
+            (
+                value
+                for value in self.arguments.values()
+                if isinstance(value, torch.Tensor) and value.is_floating_point()
+            ),
             None,
         )
         self._numbers = (
@@ -439,7 +445,9 @@ class DeclaredTorchDistribution(Distribution):
             numbers=self._numbers,
             family=self.family.name,
             arguments={
-                name: value.expand(
+                name: value
+                if isinstance(value, RuntimeRecord)
+                else value.expand(
                     torch.Size((*batch_shape, *value.shape[value.ndim - ranks[name] :]))
                 )
                 for name, value in self.arguments.items()
@@ -492,6 +500,8 @@ class DeclaredTorchDistribution(Distribution):
             self.arguments[parameter.name]
             for parameter in self.family.contract.parameters
         )
+        if any(isinstance(item, RuntimeRecord) for item in arguments):
+            return None
         operands = (*arguments, value)
         if not value.numel() or any(
             type(tensor) is not torch.Tensor
@@ -667,7 +677,11 @@ class DeclaredTorchDistribution(Distribution):
                 "intervals need a joint rectangle probability"
             )
         reference = next(
-            (value for value in self.arguments.values() if value.is_floating_point()),
+            (
+                value
+                for value in self.arguments.values()
+                if isinstance(value, torch.Tensor) and value.is_floating_point()
+            ),
             torch.zeros((), dtype=torch.float64),
         )
         shape = torch.broadcast_shapes(
@@ -959,7 +973,7 @@ class DeclaredLawFactory:
 
     def at_event(
         self,
-        arguments: Mapping[str, torch.Tensor],
+        arguments: Mapping[str, torch.Tensor | RuntimeRecord],
         event_shape: tuple[int, ...],
         static_arguments: tuple[int, ...] = (),
     ) -> DeclaredTorchDistribution:
@@ -967,7 +981,7 @@ class DeclaredLawFactory:
 
         Parameters
         ----------
-        arguments : Mapping[str, torch.Tensor]
+        arguments : Mapping[str, torch.Tensor or RuntimeRecord]
             The parameters by name.
         event_shape : tuple[int, ...]
             The extents of one value, as the checked program gives them.
@@ -994,7 +1008,9 @@ class DeclaredLawFactory:
             (*self.family.parameter_types, self.family.value_type),
             (
                 *(
-                    tuple(arguments[name].shape[arguments[name].ndim - rank :])
+                    tuple(value.shape[value.ndim - rank :])
+                    if isinstance(value := arguments[name], torch.Tensor)
+                    else None
                     for name, rank in zip(names, ranks, strict=True)
                 ),
                 tuple(event_shape),

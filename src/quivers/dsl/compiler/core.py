@@ -28,8 +28,6 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
-    ImportDecl,
-    OpenDecl,
     Expr,
     ExprIdent,
     LossDecl,
@@ -54,7 +52,8 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
-from quivers.dsl.compiler._call_lowering import holds_positions
+from quivers.dsl.compiler._axis_layouts import LawArgument
+from quivers.dsl.compiler._call_lowering import FirstOrderForms, ProgramForms
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
     SEMIRING_THEORY,
@@ -103,6 +102,7 @@ from quivers.dsl._effect_law_declarations import (
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.ast_nodes.linking import ShareDecl
 from quivers.dsl.modules.elaborate import name_writer
+from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -147,7 +147,7 @@ from quivers.continuous.declared_bijections import declared_bijector_catalog_ent
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.elimination import first_order_module, nodes
+from quivers.qiec.elimination import nodes
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.terms import PlateAxis
 from quivers.qiec.programs import ProgramEntry
@@ -156,7 +156,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import STRING, IndexLiteral, IndexVariable, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
-from quivers.qiec.module import declaration_registry
+from quivers.qiec.module import declaration_registry, instance_names
 from quivers.qiec.program_runtime import passed_data_notes, program_computation
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
@@ -231,13 +231,13 @@ def _output_types(
     return tuple(zip(names, factors, strict=True))
 
 
-def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
+def _held_types(forms: ProgramForms, entry: ProgramEntry) -> dict[str, TypeExpr]:
     """The types a program's compiled steps hold its structured data at.
 
     Parameters
     ----------
-    module : QiecModule
-        The checked module.
+    forms : ProgramForms
+        The program's forms.
     entry : ProgramEntry
         The program's entry in it.
 
@@ -258,8 +258,7 @@ def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
     if not structured:
         return {}
     held = program_computation(
-        first_order_module(module, elements=holds_positions(module, entry.name)),
-        entry.name,
+        forms.translated(forms.holds_positions(entry.name)), entry.name
     )
     return {
         parameter.name: parameter.type
@@ -335,7 +334,11 @@ class Compiler(
     Parameters
     ----------
     module : Module
-        The parsed AST.
+        The parsed AST, or the module of a flat program. A parsed module that
+        declares modules, functors, signatures or type names is interpreted
+        first (`quivers.dsl.modules.parsed.interpret_parsed`); one that
+        imports another module is refused, since it does not say where that
+        module is found.
     lower_qiec : bool
         Whether to lower the checked QIEC projection. Tooling sets this to
         ``False`` only for its classic-compiler recovery pass after QIEC has
@@ -357,6 +360,7 @@ class Compiler(
         families: FamilyCatalog | None = None,
         members: Iterable[str] = (),
     ) -> None:
+        module = interpret_parsed(module)
         self._family_catalog = families
         self._source_family_catalog = families
         self._members = tuple(members)
@@ -369,7 +373,7 @@ class Compiler(
             raise CompileError(
                 error.explanation, error.step.line, error.step.col
             ) from error
-        self._qiec_module: QiecModule | None = None
+        self._forms: FirstOrderForms | None = None
         # Each program gap a lowering stopped at, by the message the
         # checked module records, located at its step.
         self._qiec_gaps: dict[str, ProgramGapError] = {}
@@ -393,19 +397,12 @@ class Compiler(
         self._structures = StructureLayer()
         self._theory_layer = TheoryLayer()
         self._semirings: dict[str, CheckedSemiring] = {}
-        for statement in module.statements:
-            if isinstance(statement, ImportDecl | OpenDecl):
-                raise CompileError(
-                    "this source imports other modules; interpret its module "
-                    "graph with quivers.dsl.modules (quivers.dsl.load and "
-                    "quivers.dsl.loads do) and compile the flat program",
-                    statement.line,
-                    statement.col,
-                )
         try:
-            module = compose_deductions(module)
+            module = compose_deductions(module, file_path=file_path)
         except CompositionError as error:
-            raise CompileError(str(error), error.line, error.col) from error
+            raise CompileError(
+                str(error), error.line, error.col, code="qiec-deduction"
+            ) from error
         try:
             lexical = expand_lexical(
                 module,
@@ -474,6 +471,10 @@ class Compiler(
         self._call_refusals: dict[str, CompileError] = {}
         self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
         self._lowered_value_extents: dict[str, dict[str, tuple[int, ...]]] = {}
+        # The written name of each step a call was lowered to, by program,
+        # and those of the programs being compiled, innermost last.
+        self._lowered_step_names: dict[str, dict[str, str]] = {}
+        self._step_names_stack: list[dict[str, str]] = []
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}
@@ -488,9 +489,11 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
-        # The object each axis of each input's declared type names,
-        # innermost program last, by input.
-        self._input_axes_stack: list[dict[str, tuple[str | None, ...]]] = []
+        # The axis of its draw each axis of a parameter is, innermost program
+        # last, by draw and by parameter, as the checked program lays them out.
+        self._alignment_stack: list[
+            dict[str, dict[tuple[str | int, ...], LawArgument]]
+        ] = []
         # The checked plate of each site of the program being compiled,
         # innermost last, by name.
         self._site_plate_stack: list[dict[str, PlateShape]] = []
@@ -598,6 +601,32 @@ class Compiler(
     def transformations(self) -> dict:
         """User-declared transformation constructors / singletons."""
         return dict(self._transformations)
+
+    @property
+    def _qiec_module(self) -> QiecModule | None:
+        """The checked module the compiler reads, which its forms are of.
+
+        Returns
+        -------
+        QiecModule | None
+            The module, or ``None`` before the source is lowered.
+        """
+        return None if self._forms is None else self._forms.module
+
+    @_qiec_module.setter
+    def _qiec_module(self, module: QiecModule | None) -> None:
+        """Read another checked module, whose first-order forms are its own.
+
+        Parameters
+        ----------
+        module : QiecModule | None
+            The module, or ``None`` to lower the source again when it is read.
+        """
+        self._forms = (
+            None
+            if module is None
+            else FirstOrderForms(module, tuple(item.name for item in module.entries))
+        )
 
     @property
     def qiec_module(self) -> QiecModule | None:
@@ -1365,6 +1394,7 @@ class Compiler(
                     checked,
                     action="compilation to PyTorch",
                     write=name_writer(self._module.spellings),
+                    names=instance_names(checked),
                 )
             except HoleError as error:
                 first = next(
@@ -1796,10 +1826,13 @@ class Compiler(
     ) -> None:
         from quivers.dsl._data_inference import external_index_bounds
 
+        forms = self._forms
+        assert forms is not None and forms.module is module, "the module compiled"
         target.input_contract = entry
         if isinstance(target, MonadicProgram):
             target.host_output_types = _output_types(module, entry)
-            target.host_held_types = _held_types(module, entry)
+            if not isinstance(target, CheckedProgram):
+                target.host_held_types = _held_types(forms.of(entry.name), entry)
         target.host_index_bounds = external_index_bounds(module, entry)
         target.host_data_types = {
             parameter.name: parameter.type

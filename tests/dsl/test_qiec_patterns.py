@@ -1186,6 +1186,8 @@ def test_the_bound_is_earned_by_sharing_the_default(width: int) -> None:
         for node, count in tree.references().items()
         if count > 1 and isinstance(tree.node(node), Switch)
     )
+    # Repeated lookups must index the same decoded tuple.
+    assert tree.node(tree.root) is tree.nodes[tree.root]
     assert lowered_size(tree, frozenset()) >= 2**width
     assert lowered_size(tree, shared) <= 4 * width + 2
     counts = leaf_counts(tree, shared)

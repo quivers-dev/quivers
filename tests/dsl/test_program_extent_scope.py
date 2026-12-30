@@ -21,7 +21,7 @@ OPEN_REGRESSION = """program regression(x : Real[Fin Row]) : Row -> Out
     observe y : Row <- Normal(loc=mu, scale=1.0)
     return b
 """
-CONCRETE_COUNTS = """program count_model : CountRows -> CountRows
+CONCRETE_COUNTS = """program count_model : CountRows -> Int
     observe count_y : CountRows <- COMPoisson(rate=2.0, dispersion=1.0)
     return count_y
 """
@@ -100,13 +100,20 @@ program constant{header}() : Out -> Out
     ] == names
 
 
-@pytest.mark.parametrize("position", ["domain", "codomain"])
-def test_extent_used_only_by_declared_boundary_is_retained(position):
-    domain, codomain = ("Row", "Out") if position == "domain" else ("Out", "Row")
+@pytest.mark.parametrize(
+    ("header", "returned"),
+    [
+        ("program constant : Row -> Out", "1.0"),
+        ("program constant(i) : Row -> Row", "i"),
+    ],
+    ids=["domain", "both"],
+)
+def test_extent_used_only_by_declared_boundary_is_retained(header, returned):
+    """A codomain has the extent of the element it returns, which is an input."""
     module = _module(
         OBJECTS
-        + f"""program constant : {domain} -> {codomain}
-    let one = 1.0
+        + f"""{header}
+    let one = {returned}
     return one
 """
     )

@@ -26,6 +26,7 @@ from quivers.qiec.kinds import (
     EFFECT,
     NAT,
     TYPE,
+    ArrowKind,
     ContextSort,
     EffectBinder,
     IndexBinder,
@@ -2174,7 +2175,27 @@ def as_stored(name: str) -> str:
     return name
 
 
-def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored) -> str:
+def _stored_row(row: EffectRow) -> str:
+    """An effect row with each instance written as its stable identifier.
+
+    Parameters
+    ----------
+    row : EffectRow
+        The row to render.
+
+    Returns
+    -------
+    str
+        The row's entries and tail in ``!{`` and ``}``.
+    """
+    return "!{" + render_row_entries(row) + "}"
+
+
+def render_static(
+    term: StaticArgument,
+    spell: Callable[[str], str] = as_stored,
+    arrow_row: Callable[[EffectRow], str] = _stored_row,
+) -> str:
     """Render a static term in the surface spelling.
 
     Parameters
@@ -2184,6 +2205,9 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     spell : Callable[[str], str]
         How a type, constructor, index sort, or variable name is written;
         the name as stored by default.
+    arrow_row : Callable[[EffectRow], str]
+        How a function type's effect row is written, its
+        instances by their stable identifiers by default.
 
     Returns
     -------
@@ -2199,20 +2223,20 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
         If the term is not a static term.
     """
     if isinstance(term, IndexVariable) and term.size_of is not None:
-        return f"|{render_axis(term.size_of, spell)}|"
+        return f"|{render_axis(term.size_of, spell, arrow_row)}|"
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
         return spell(term.name)
     if isinstance(term, AxisExtent | AbstractAxisExtent):
-        return render_axis(term.axis, spell)
+        return render_axis(term.axis, spell, arrow_row)
     if isinstance(term, IndexLiteral):
         return str(term.value)
     if isinstance(term, IndexProduct):
-        rendered = render_static(term.factors[0], spell)
+        rendered = render_static(term.factors[0], spell, arrow_row)
         for factor in term.factors[1:]:
-            rendered = f"nat_mul({rendered}, {render_static(factor, spell)})"
+            rendered = f"nat_mul({rendered}, {render_static(factor, spell, arrow_row)})"
         return rendered
     if isinstance(term, IndexSum):
-        parts = [render_static(variable, spell) for variable in term.terms]
+        parts = [render_static(variable, spell, arrow_row) for variable in term.terms]
         if term.constant:
             parts.append(str(term.constant))
         rendered = parts[0]
@@ -2222,25 +2246,33 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     if isinstance(term, IndexConstructor):
         if not term.arguments:
             return spell(term.name)
-        inner = ", ".join(render_static(argument, spell) for argument in term.arguments)
+        inner = ", ".join(
+            render_static(argument, spell, arrow_row) for argument in term.arguments
+        )
         return f"{spell(term.name)}({inner})"
     if isinstance(term, IndexInstantiation):
-        body = render_static(term.body, spell)
+        body = render_static(term.body, spell, arrow_row)
         if not term.values:
             return body
-        inner = ", ".join(render_static(value, spell) for value in term.values)
+        inner = ", ".join(
+            render_static(value, spell, arrow_row) for value in term.values
+        )
         return f"{body}[{inner}]"
     if isinstance(term, ShapeIndex):
         inner = ", ".join(
-            render_static(dimension, spell) for dimension in term.dimensions
+            render_static(dimension, spell, arrow_row) for dimension in term.dimensions
         )
         return f"[{inner}]"
     if isinstance(term, TypeApplication) and term.constructor == FIN_CONSTRUCTOR:
         (extent,) = term.arguments
-        return f"Fin {render_static(extent, spell)}"
+        return f"Fin {render_static(extent, spell, arrow_row)}"
     summands = sum_summands(term) if isinstance(term, TypeApplication) else None
     if summands is not None:
-        return "(" + " + ".join(_render_part(item, spell) for item in summands) + ")"
+        return (
+            "("
+            + " + ".join(_render_part(item, spell, arrow_row) for item in summands)
+            + ")"
+        )
     if (
         isinstance(term, TypeApplication)
         and term.constructor.id == _TENSOR_ID
@@ -2249,14 +2281,15 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
         and term.arguments[1].dimensions
     ):
         element = term.arguments[0]
-        rendered = render_static(element, spell)
+        rendered = render_static(element, spell, arrow_row)
         if isinstance(element, FunctionType | EqualityType) or (
             isinstance(element, TypeApplication)
             and element.constructor == FIN_CONSTRUCTOR
         ):
             rendered = f"({rendered})"
         axes = ", ".join(
-            _render_dimension(item, spell) for item in term.arguments[1].dimensions
+            _render_dimension(item, spell, arrow_row)
+            for item in term.arguments[1].dimensions
         )
         return f"{rendered}[{axes}]"
     if isinstance(term, TypeApplication | EffectRef):
@@ -2264,12 +2297,12 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
             term.constructor.name if isinstance(term, TypeApplication) else term.name
         )
         statics = [
-            render_static(argument, spell)
+            render_static(argument, spell, arrow_row)
             for argument in term.arguments
             if not isinstance(argument, ShapeIndex)
         ]
         shapes = [
-            render_static(argument, spell)
+            render_static(argument, spell, arrow_row)
             for argument in term.arguments
             if isinstance(argument, ShapeIndex)
         ]
@@ -2280,22 +2313,95 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
             rendered += f"({', '.join(shapes)})"
         return rendered
     if isinstance(term, FunctionType):
-        parameter = render_static(term.parameter, spell)
+        parameter = render_static(term.parameter, spell, arrow_row)
         if isinstance(term.parameter, FunctionType):
             parameter = f"({parameter})"
-        rendered = f"{parameter} -> {render_static(term.result, spell)}"
+        rendered = f"{parameter} -> {render_static(term.result, spell, arrow_row)}"
         if term.effects.entries or term.effects.tail is not None:
-            rendered += " !{" + render_row_entries(term.effects) + "}"
+            rendered += " " + arrow_row(term.effects)
         return rendered
     if isinstance(term, TypeRow):
-        return render_row_fields(term, ", ", spell)
+        return render_row_fields(term, ", ", spell, arrow_row)
     if isinstance(term, RecordType):
-        return "{" + render_row_fields(term.row, ", ", spell) + "}"
+        return "{" + render_row_fields(term.row, ", ", spell, arrow_row) + "}"
     if isinstance(term, VariantType):
-        return "<" + render_row_fields(term.row, ", ", spell) + ">"
+        return "<" + render_row_fields(term.row, ", ", spell, arrow_row) + ">"
     if isinstance(term, EqualityType):
-        return f"{render_static(term.left, spell)} ~ {render_static(term.right, spell)}"
+        return f"{render_static(term.left, spell, arrow_row)} ~ {render_static(term.right, spell, arrow_row)}"
     raise TypeError(f"not a static term: {term!r}")
+
+
+def render_sort(sort: IndexSort, spell: Callable[[str], str] = as_stored) -> str:
+    """Render an index sort in the surface spelling.
+
+    Parameters
+    ----------
+    sort : IndexSort
+        The sort.
+    spell : Callable[[str], str]
+        How the name of a declared sort or signature is written; the name
+        as stored by default.
+
+    Returns
+    -------
+    str
+        ``Nat``, ``Int``, ``String``, ``Shape`` with its rank in brackets
+        when it is fixed, ``Context[signature]``, or a declared sort's name.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an index sort.
+    """
+    if isinstance(sort, NatSort):
+        return "Nat"
+    if isinstance(sort, IntSort):
+        return "Int"
+    if isinstance(sort, TextSort):
+        return "String"
+    if isinstance(sort, ShapeSort):
+        return "Shape" if sort.rank is None else f"Shape[{sort.rank}]"
+    if isinstance(sort, ContextSort):
+        return f"Context[{spell(sort.signature)}]"
+    if isinstance(sort, UserIndexSort):
+        return spell(sort.name)
+    raise TypeError(f"not an index sort: {sort!r}")
+
+
+def render_telescope(
+    telescope: Telescope, spell: Callable[[str], str] = as_stored
+) -> str:
+    """Render a static telescope as a bracketed binder list.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders, in order.
+    spell : Callable[[str], str]
+        How the name of a declared sort is written; the name as stored by
+        default.
+
+    Returns
+    -------
+    str
+        ``[a : Type, n : Nat]``, or the empty string for no binders. An
+        arrow kind is written ``Type -> Type`` and an effect binder
+        ``e : Effect``.
+    """
+    rendered = []
+    for binder in telescope:
+        if isinstance(binder, IndexBinder):
+            sort = render_sort(binder.sort, spell)
+        elif isinstance(binder, TypeBinder):
+            sort = "Type"
+            kind = binder.kind
+            while isinstance(kind, ArrowKind):
+                sort = f"Type -> {sort}"
+                kind = kind.codomain
+        else:
+            sort = "Effect"
+        rendered.append(f"{binder.name} : {sort}")
+    return f"[{', '.join(rendered)}]" if rendered else ""
 
 
 _TENSOR_ID = TypeId.derive("builtin", "Tensor")
@@ -2326,7 +2432,11 @@ def axis_name(dimension: IndexTerm, spell: Callable[[str], str] = as_stored) -> 
     return f"Fin {render_static(dimension, spell)}"
 
 
-def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
+def render_axis(
+    axis: AxisType,
+    spell: Callable[[str], str] = as_stored,
+    arrow_row: Callable[[EffectRow], str] = _stored_row,
+) -> str:
     """Render what a named axis ranges over, as a tensor type spells it.
 
     Parameters
@@ -2335,6 +2445,9 @@ def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
         A finite type.
     spell : Callable[[str], str]
         How a name is written (see `render_static`).
+    arrow_row : Callable[[EffectRow], str]
+        How a function type's effect row is written, its
+        instances by their stable identifiers by default.
 
     Returns
     -------
@@ -2349,12 +2462,20 @@ def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
         and len(axis.arguments) >= 2
     ):
         return (
-            "(" + " * ".join(_render_part(item, spell) for item in axis.arguments) + ")"
+            "("
+            + " * ".join(
+                _render_part(item, spell, arrow_row) for item in axis.arguments
+            )
+            + ")"
         )
-    return render_static(axis, spell)
+    return render_static(axis, spell, arrow_row)
 
 
-def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
+def _render_part(
+    part: StaticArgument,
+    spell: Callable[[str], str],
+    arrow_row: Callable[[EffectRow], str],
+) -> str:
     """Render one part of a compound axis type.
 
     Parameters
@@ -2363,6 +2484,9 @@ def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
         A component of a product or a summand of a sum.
     spell : Callable[[str], str]
         How a name is written (see `render_static`).
+    arrow_row : Callable[[EffectRow], str]
+        How a function type's effect row is written (see
+        `render_static`).
 
     Returns
     -------
@@ -2370,11 +2494,15 @@ def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
         A compound part as an axis, anything else as a static term.
     """
     if isinstance(part, TypeApplication):
-        return render_axis(part, spell)
-    return render_static(part, spell)
+        return render_axis(part, spell, arrow_row)
+    return render_static(part, spell, arrow_row)
 
 
-def _render_dimension(dimension: IndexTerm, spell: Callable[[str], str]) -> str:
+def _render_dimension(
+    dimension: IndexTerm,
+    spell: Callable[[str], str],
+    arrow_row: Callable[[EffectRow], str],
+) -> str:
     """Render one tensor dimension as the axis it is written as.
 
     Parameters
@@ -2383,6 +2511,9 @@ def _render_dimension(dimension: IndexTerm, spell: Callable[[str], str]) -> str:
         A named axis's extent, or a positional extent.
     spell : Callable[[str], str]
         How a name is written (see `render_static`).
+    arrow_row : Callable[[EffectRow], str]
+        How a function type's effect row is written (see
+        `render_static`).
 
     Returns
     -------
@@ -2391,8 +2522,8 @@ def _render_dimension(dimension: IndexTerm, spell: Callable[[str], str]) -> str:
         one.
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        return render_axis(dimension.axis, spell)
-    return f"Fin {render_static(dimension, spell)}"
+        return render_axis(dimension.axis, spell, arrow_row)
+    return f"Fin {render_static(dimension, spell, arrow_row)}"
 
 
 def render_row_entries(row: EffectRow) -> str:
@@ -2415,7 +2546,10 @@ def render_row_entries(row: EffectRow) -> str:
 
 
 def render_row_fields(
-    row: TypeRow, separator: str, spell: Callable[[str], str] = as_stored
+    row: TypeRow,
+    separator: str,
+    spell: Callable[[str], str] = as_stored,
+    arrow_row: Callable[[EffectRow], str] = _stored_row,
 ) -> str:
     """Render a row's entries and tail without delimiters.
 
@@ -2427,6 +2561,9 @@ def render_row_fields(
         What separates two entries.
     spell : Callable[[str], str]
         How a name inside an entry's type is written (see `render_static`).
+    arrow_row : Callable[[EffectRow], str]
+        How a function type's effect row is written, its
+        instances by their stable identifiers by default.
 
     Returns
     -------
@@ -2437,7 +2574,7 @@ def render_row_fields(
     entries = separator.join(
         field.label
         if field.type == UNIT
-        else f"{field.label} : {render_static(field.type, spell)}"
+        else f"{field.label} : {render_static(field.type, spell, arrow_row)}"
         for field in row.fields
     )
     if row.tail is None:
@@ -2498,7 +2635,9 @@ __all__ = [
     "axis_name",
     "render_axis",
     "render_row_fields",
+    "render_sort",
     "render_static",
+    "render_telescope",
     "static_kind",
     "validate_static_argument",
 ]

@@ -876,7 +876,7 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
     -------
     bool
         True when each scoped variable's value has every free variable of
-        the scope's sort below its bound.
+        the scope's sort below its bound and no negative index of that sort.
 
     Raises
     ------
@@ -891,11 +891,12 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
             )
         bound = binding[scope.bound]
         assert isinstance(bound, int)
-        free = _ground_binding.free_variables(
-            binding[scope.variable], scope_sort(rule, scope)
-        )
-        limit = bound + scope_width(rule, scope)
-        if any(space == scope.space and index >= limit for space, index in free):
+        if not _ground_binding.within_scope(
+            binding[scope.variable],
+            scope_sort(rule, scope),
+            scope.space,
+            bound + scope_width(rule, scope),
+        ):
             return False
     return True
 
@@ -4822,7 +4823,7 @@ def term_derivation(
             holes = [
                 hole for hole, known in enumerate(reversed(scope)) if known == sort
             ]
-            if own != sort or index >= len(holes):
+            if own != sort or not 0 <= index < len(holes):
                 raise RuleError(
                     f"variable {index} of sort {own!r} is out of scope or stands "
                     f"where sort {sort!r} is required"
@@ -4891,7 +4892,7 @@ def _sort_of_root(signature: Signature, term: Term, context: tuple[str, ...]) ->
     """
     if term.op == BOUND_VAR:
         sort, index = variable_of(term)
-        if index >= context.count(sort):
+        if not 0 <= index < context.count(sort):
             raise RuleError(f"variable {index} of sort {sort!r} is out of scope")
         return sort
     return signature.codomain_of(term.op)

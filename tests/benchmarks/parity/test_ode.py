@@ -59,7 +59,7 @@ where
     define field(t : Real, x : Real[Fin {REGIONS}]) : Real[Fin {REGIONS}] !{{}} =
         return matmul(a, tanh(x)) - x + c * sin(t)
 
-program dcm(a : Real[Fin {REGIONS}, Fin {REGIONS}], c : Real[Fin {REGIONS}], ts : Real[Fin Time], x0 : Real[Fin {REGIONS}]) : One -> One
+program dcm(a : Real[Fin {REGIONS}, Fin {REGIONS}], c : Real[Fin {REGIONS}], ts : Real[Fin Time], x0 : Real[Fin {REGIONS}]) : One -> Real 1
     let path <- trajectory(a, c, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -176,7 +176,7 @@ where
         let extraction = (1.0 - exp(log(1.0 - {RHO}) / x[1])) / {RHO}
         return [u - {KAPPA} * x[0] - {GAMMA} * (x[1] - 1.0), x[0], (x[1] - outflow) / {TAU}, (x[1] * extraction - outflow * x[3] / x[2]) / {TAU}]
 
-program bold(onset : Real[Fin {AREAS}], ts : Real[Fin Scan]) : One -> One
+program bold(onset : Real[Fin {AREAS}], ts : Real[Fin Scan]) : One -> Real 1
     let states <- hemodynamics(onset, ts)
     let signal = map(states, x -> {VOLUME} * (7.0 * {RHO} * (1.0 - x[3, 0]) + 2.0 * (1.0 - x[3, 0] / x[2, 0]) + (2.0 * {RHO} - 0.2) * (1.0 - x[2, 0])))
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -317,7 +317,7 @@ where
     define field(t : Real, x : Real[Fin 2]) : Real[Fin 2] !{{}} =
         return [x[1], mu * (1.0 - x[0] * x[0]) * x[1] - x[0]]
 
-program vdp(mu : Real, ts : Real[Fin Time], x0 : Real[Fin 2]) : One -> One
+program vdp(mu : Real, ts : Real[Fin Time], x0 : Real[Fin 2]) : One -> Real 1
     let path <- oscillator(mu, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)
@@ -477,7 +477,7 @@ where
     define diffusion(t : Real, x : Real[Fin {PATHS}]) : Real[Fin {PATHS}] !{{}} =
         return 0.0 * x + sigma
 
-program ensemble(theta : Real, sigma : Real, x0 : Real[Fin Path], ts : Real[Fin {STEPS + 1}], z : Real[Fin {STEPS}, Fin {PATHS}]) : One -> One
+program ensemble(theta : Real, sigma : Real, x0 : Real[Fin Path], ts : Real[Fin {STEPS + 1}], z : Real[Fin {STEPS}, Fin {PATHS}]) : One -> Real 1
     let xs <- paths(theta, sigma, x0, ts, z)
     let final = xs[{STEPS}]
     let w <- sample Normal(loc=0.0, scale=1.0)

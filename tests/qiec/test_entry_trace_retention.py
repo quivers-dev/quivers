@@ -1,10 +1,10 @@
 """A run keeps its trace only for a caller that reads it.
 
-A run emits trace events in proportion to its machine steps: a program
-that parses a sentence with a counting chart emits hundreds of thousands
-for eight words, and a run that keeps them holds memory without bound. The
-QVR test runner reads only a run's value, so it declares that it reads no
-trace, and the run holds only its live state.
+A run emits trace events in proportion to the calls it makes: a program
+that recurses to a depth enters one call for each level, and a run that
+keeps their events holds memory without bound. The QVR test runner reads
+only a run's value, so it declares that it reads no trace, and the run
+holds only its live state.
 
 The bound is pinned exactly: the number of events a test's program run
 records is zero, an integer equality that no tolerance can widen. The same
@@ -32,33 +32,29 @@ from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.qiec.module import QiecModule
 from quivers.testing.runner import CheckedModule, check_module, run_test
 
-SOURCE = """import std.semiring
+HEIGHT = 300
+"""How many calls of itself the program's computation makes."""
 
-object Token : FinSet 1
+SOURCE = f"""object Token : FinSet 1
 object Score : Real 1
 
-deduction Bracketed[W = std.semiring.Counting] : Token -> Token [start=S]
-    atoms S, np, w
-    constructor cat : Nat, Nat -> Item
-    rule lift : span(I, J, np) |- cat(I, J)
-    rule join : cat(I, J), cat(J, K) |- cat(I, K)
-    rule finish : cat(I, J) |- span(I, J, S)
-    lexicon
-        "Kim" : np = w
+define climb(n : Int) : Real !{{}} =
+    if n == 0 then
+        return 0.0
+    else
+        let below <- climb(n - 1)
+        return below + 1.0
 
-program bracketings : Token -> Score
-    let chart = parse(Bracketed, sentence)
-    score count = chart.goal_weight()
+program climbed : Token -> Score
+    let count = climb({HEIGHT})
     return count
 
-define doubled(x : Int) : Int !{} =
+define doubled(x : Int) : Int !{{}} =
     return x + x
 
-test "four words have five bracketings" [numbers=float64] =
-    expect bracketings(sentence=["Kim", "Kim", "Kim", "Kim"]) == 5 within 1e-9
+test "a climb counts its levels" [numbers=float64] =
+    expect climbed() == {HEIGHT} within 1e-9
 """
-
-SENTENCE = ("Kim", "Kim", "Kim", "Kim")
 
 
 @pytest.fixture
@@ -115,7 +111,7 @@ def _module() -> QiecModule:
 def test_a_test_runs_its_program_without_recording_a_trace(
     recorded: list[int],
 ) -> None:
-    """The chart parse counts five bracketings and records no event."""
+    """The climb counts its levels and records no event."""
     checked, test = _checked()
     result = run_test(checked, test)
     assert result.status == "passed", result.message
@@ -127,16 +123,21 @@ def test_invoke_entry_keeps_a_programs_trace_only_when_asked(
 ) -> None:
     """A program run's result holds the trace by default and none when the
     caller declares it reads none; the value is the same, and the counter
-    the runner's test reads sees every event the kept trace holds."""
+    the runner's test reads sees every event the kept trace holds. The kept
+    trace is as long as the program is deep: it enters `climb` once for each
+    level and once for the ground."""
     module = _module()
-    kept = invoke_entry(module, "bracketings", data={"sentence": SENTENCE})
-    dropped = invoke_entry(
-        module, "bracketings", data={"sentence": SENTENCE}, record_trace=False
-    )
+    kept = invoke_entry(module, "climbed", data={})
+    dropped = invoke_entry(module, "climbed", data={}, record_trace=False)
     assert isinstance(kept.value, torch.Tensor)
     assert isinstance(dropped.value, torch.Tensor)
-    assert kept.value.item() == dropped.value.item() == 5.0
-    assert len(kept.result.trace) > 1000
+    assert kept.value.item() == dropped.value.item() == HEIGHT
+    climbs = [
+        event
+        for event in kept.result.trace
+        if event.event == "call.entered" and event.detail["computation"] == "climb"
+    ]
+    assert len(climbs) == HEIGHT + 1
     assert recorded[0] == len(kept.result.trace)
     assert dropped.result.trace == ()
 

@@ -257,3 +257,35 @@ def test_a_redundant_branch_beside_generic_code_is_refused_once(tmp_path: Path) 
         "by an earlier branch",
         (line, 8),
     )
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_concrete_caller_retains_the_generic_coverage_check(nested: bool) -> None:
+    wrapper = (
+        """
+define count(module K : Deduction[W = std.semiring.Boolean] extends Core, x : K.Item) : Int !{} =
+    leaves(K, x)
+"""
+        if nested
+        else ""
+    )
+    entry = """
+export define n() : Int !{} =
+    CALL(Plain, Plain.pair(Plain.leaf("a"), Plain.leaf("b")))
+""".replace("CALL", "count" if nested else "leaves")
+    source = HEADER + LEAVES.replace("LAST", LAST_CASE) + wrapper + entry
+    assert int(loads(source).run("n").value) == 2
+
+
+def test_a_concrete_caller_cannot_close_the_open_bound(tmp_path: Path) -> None:
+    source = (
+        HEADER
+        + LEAVES.replace("LAST\n", "")
+        + """
+export define n() : Int !{} =
+    leaves(Plain, Plain.leaf("a"))
+"""
+    )
+    _refused_everywhere(
+        tmp_path, source, "qiec-coverage", HIDDEN, (_line(source, "case x"), 4)
+    )

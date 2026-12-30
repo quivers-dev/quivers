@@ -29,6 +29,7 @@ from quivers.dsl import qiec_lowering
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.loading import CheckedFlatProgram
 from quivers.dsl.modules.interpret import FlatProgram
+from quivers.dsl.program_elaboration import CodomainRefusal
 from tests.packages._support import package_manifest, write_package
 from quivers.cli.migrations._unit import (
     FileContext,
@@ -291,7 +292,8 @@ def test_a_single_file_migrates_as_its_own_unit() -> None:
 def test_the_composed_chain_lifts_file_hops_over_a_unit() -> None:
     migrate = compose_unit_migration("v0.97.0", "HEAD")
     unit = MigrationUnit.of((("a.qvr", _program(1)), ("b.qvr", _program(2))))
-    assert migrate(unit) == UnitMigration(files=unit.files)
+    result = migrate(unit)
+    assert (result.files, result.notes) == (unit.files, ())
     with pytest.raises(FileMigrationError) as raised:
         migrate(MigrationUnit.of((("a.qvr", _program(1)), ("b.qvr", b"define (\n"))))
     assert raised.value.path == "b.qvr"
@@ -343,7 +345,7 @@ def _args(*paths: Path) -> argparse.Namespace:
 def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     recording = _Recorder()
     monkeypatch.setattr(
-        migrate_cli, "compose_unit_migration", lambda source, target: recording
+        migrate_cli, "compose_checked_migration", lambda source, target: recording
     )
     return recording
 
@@ -591,7 +593,7 @@ class _Reader:
 def reader(monkeypatch: pytest.MonkeyPatch) -> _Reader:
     reading = _Reader()
     monkeypatch.setattr(
-        migrate_cli, "compose_unit_migration", lambda source, target: reading
+        migrate_cli, "compose_checked_migration", lambda source, target: reading
     )
     return reading
 
@@ -779,12 +781,22 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
 def test_no_file_is_checked_over_an_unmigrated_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file listed first is loaded, set aside, and checked once, over migrated text."""
+    """A file listed first is set aside before any check, then checked once.
+
+    Its import is written at the target and is checked once, when it is
+    finished. No hop changes the file after the first, and each later one
+    reads the same check. A check of the file made over the released reading
+    would be a second.
+    """
     checked: list[str] = []
-    check = unit_module.check_flat_program
+    check = unit_module.check_past_codomains
 
     def recorded(
-        flat: FlatProgram, *, module_name: str, file_path: str
+        flat: FlatProgram,
+        refusals: list[CodomainRefusal],
+        *,
+        module_name: str,
+        file_path: str,
     ) -> CheckedFlatProgram:
         """Record a check and make it.
 
@@ -792,6 +804,8 @@ def test_no_file_is_checked_over_an_unmigrated_import(
         ----------
         flat : FlatProgram
             The program.
+        refusals : list[CodomainRefusal]
+            Filled with its codomain refusals.
         module_name : str
             Its module's name.
         file_path : str
@@ -803,15 +817,15 @@ def test_no_file_is_checked_over_an_unmigrated_import(
             The check's result.
         """
         checked.append(Path(file_path.split("#", 1)[0]).name)
-        return check(flat, module_name=module_name, file_path=file_path)
+        return check(flat, refusals, module_name=module_name, file_path=file_path)
 
-    monkeypatch.setattr(unit_module, "check_flat_program", recorded)
+    monkeypatch.setattr(unit_module, "check_past_codomains", recorded)
     durations = tmp_path / "dur.qvr.md"
     durations.write_text(_DURATIONS.replace("Real * Real", "Real, Real"))
     widths = tmp_path / "use.qvr.md"
     widths.write_text(_WIDTHS)
     assert migrate_cli.main(_args(widths, durations)) == 0
-    assert checked == ["use.qvr.md"]
+    assert checked == ["dur.qvr.md", "use.qvr.md"]
 
 
 _SITES = """\
@@ -939,7 +953,7 @@ def test_a_file_already_at_the_target_is_left_and_noted() -> None:
     )
     assert [item.source for item in result.files] == [_TARGET_ARITY, _TARGET_ARITY]
     assert [note.format() for note in result.notes] == [
-        "new.qvr:1:1: note: already migrated: the source parses at HEAD and not "
+        "new.qvr:1:1: note: not rewritten: the source parses at HEAD and not "
         "at v0.97.0, so it is left as written"
     ]
 
@@ -992,11 +1006,22 @@ def test_a_file_that_parses_at_neither_revision_is_refused_with_both_failures() 
 
 
 def _literate_package(
-    directory: Path, name: str, module: str, text: str, dependencies: str = ""
+    directory: Path,
+    name: str,
+    module: str,
+    text: str,
+    dependencies: str = "",
+    language: str | None = "v0.97.0",
 ) -> Path:
     package = write_package(
         directory,
-        package_manifest(name, "0.1.0", dependencies, modules=(f"{name}.{module}",)),
+        package_manifest(
+            name,
+            "0.1.0",
+            dependencies,
+            modules=(f"{name}.{module}",),
+            language=language,
+        ),
         {},
     )
     (package / name).mkdir()
@@ -1015,6 +1040,26 @@ def test_a_dependency_outside_the_run_is_read_migrated_and_never_written(
         tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
     )
     assert migrate_cli.main(_args(tmp_path / "app")) == 0
+    assert durations.read_text() == _DURATIONS
+    assert widths.read_text() == importer
+
+
+def test_a_dependency_that_names_the_running_surface_is_read_as_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Text of v0.97.0 there has one field, and its reader's two do not match."""
+    durations = _literate_package(
+        tmp_path / "dep", "dep", "dur", _DURATIONS, language=None
+    )
+    importer = _WIDTHS.replace("import dur as T", "import dep.dur as T")
+    widths = _literate_package(
+        tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
+    )
+    assert migrate_cli.main(_args(tmp_path / "app")) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"qvr migrate: {widths}: cumulative block at line 3: line ")
+    assert f"{durations.resolve()}:9:8: [qiec-coverage]" in err
+    assert "binds 2 fields; expected 1" in err
     assert durations.read_text() == _DURATIONS
     assert widths.read_text() == importer
 
@@ -1091,9 +1136,9 @@ def test_a_notation_that_does_not_resolve_refuses_the_file(
 
 
 def test_a_step_the_checker_refuses_is_a_program_that_does_not_check(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A step refusal raised by the check leaves a file no rewrite reads as written."""
+    """A step no release checks is left as written, and the refusal is reported."""
     source = (
         "object Obs : Real 1\n"
         "morphism prior : Obs -> Obs [role=kernel] ~ Normal\n"
@@ -1104,8 +1149,11 @@ def test_a_step_the_checker_refuses_is_a_program_that_does_not_check(
     )
     path = tmp_path / "steps.qvr"
     path.write_text(source)
-    assert migrate_cli.main(_args(path)) == 0
+    assert migrate_cli.main(_args(path)) == 1
     assert path.read_text() == source
+    report = capsys.readouterr().err
+    assert "'chain' runs no scan" in report
+    assert "refuses 1 of 1 file(s)" in report
 
 
 def _qvr_block(page: str) -> str:
@@ -1160,20 +1208,24 @@ def _fail_on(monkeypatch: pytest.MonkeyPatch, name: str, error: Exception) -> li
     list[str]
         The files checked, as they are checked.
     """
-    check = unit_module.check_flat_program
+    check = unit_module.check_past_codomains
     seen: list[str] = []
 
     def failing(
-        flat: FlatProgram, *, module_name: str, file_path: str
+        flat: FlatProgram,
+        refusals: list[CodomainRefusal],
+        *,
+        module_name: str,
+        file_path: str,
     ) -> CheckedFlatProgram:
         """The check, failing on the named files once it has read them."""
         seen.append(Path(file_path).name)
-        found = check(flat, module_name=module_name, file_path=file_path)
+        found = check(flat, refusals, module_name=module_name, file_path=file_path)
         if Path(file_path).name == name:
             raise error
         return found
 
-    monkeypatch.setattr(unit_module, "check_flat_program", failing)
+    monkeypatch.setattr(unit_module, "check_past_codomains", failing)
     return seen
 
 

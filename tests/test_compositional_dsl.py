@@ -72,7 +72,7 @@ export m
 def test_parse_list_arg() -> None:
     src = """
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
@@ -180,7 +180,7 @@ export m
 def test_mixture_observe() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
@@ -259,11 +259,14 @@ export m
 
 def test_categorical_literal_supports_both_named_parameterizations() -> None:
     y = torch.tensor([0, 1, 2, 2])
-    for parameter, distribution in (
-        ("probs=[0.2, 0.3, 0.5]", td.Categorical(probs=torch.tensor([0.2, 0.3, 0.5]))),
+    for parameter, log_probabilities in (
+        (
+            "probs=[0.2, 0.3, 0.5]",
+            td.Categorical(probs=torch.tensor([0.2, 0.3, 0.5])).logits,
+        ),
         (
             "logits=[-2.0, 0.5, 1.25]",
-            td.Categorical(logits=torch.tensor([-2.0, 0.5, 1.25])),
+            torch.log_softmax(torch.tensor([-2.0, 0.5, 1.25]), -1),
         ),
     ):
         actual = _trace_logjoint(
@@ -277,7 +280,7 @@ export m
 """,
             y,
         )
-        assert actual == distribution.log_prob(y).sum()
+        assert actual == log_probabilities[y].sum()
 
 
 def test_truncated_normal_equals_restrict_normal() -> None:
@@ -419,7 +422,7 @@ def test_sugar_with_variable_arg_passes_through() -> None:
 def test_zip_via_existing_inline_family() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- ZeroInflatedPoisson(zero_prob=pi, rate=rate)
     return y

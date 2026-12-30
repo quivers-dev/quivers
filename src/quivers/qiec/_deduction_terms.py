@@ -21,13 +21,18 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from quivers._values import HeldValue
-from quivers.qiec._ground_values import MalformedTerm, ground_application
+from quivers.qiec._ground_values import (
+    MalformedTerm,
+    Walk,
+    ground_application,
+    walked,
+)
 from quivers.qiec.axes import constructor_field_types
 from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import TEXT, IndexBinder
+from quivers.qiec.kinds import TEXT, IndexBinder, UserIndexSort
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
 from quivers.qiec.phrases import mention_static, phrase
@@ -91,6 +96,7 @@ class DeductionTerms:
         families: Mapping[FamilyId, FamilyDecl],
     ) -> None:
         self.item_type = item_type
+        self.numerals: frozenset[tuple[str, int]] = frozenset()
         self.by_name = dict(item_constructors)
         if len(self.by_name) != len(item_constructors):
             raise KernelError(
@@ -128,6 +134,43 @@ class DeductionTerms:
                 )
             self.by_value[key] = label
         self._fields: dict[str, tuple[TypeExpr, ...]] = {}
+
+    def hold_numerals(self, presentation: RulePresentation) -> None:
+        """Read integers inside terms as the presentation writes them.
+
+        A presentation has one closed sort for every term its rules write,
+        so a numeral or a binder's level inside a term is a constructor of
+        that sort, named by its digits, while the item family holds the
+        integer. Afterwards `read` gives the digits at each such field, and
+        `write` and `check_presentation` accept them there.
+
+        Parameters
+        ----------
+        presentation : RulePresentation
+            The checked rule presentation.
+        """
+        binders = {
+            (form.name, position): binder.sort
+            for form in presentation.judgments
+            for position, binder in enumerate(form.indices)
+            if isinstance(binder, IndexBinder)
+        }
+        held = {
+            place for place, sort in binders.items() if scalar_sort_type(sort) is None
+        }
+        for sort in {s for s in binders.values() if isinstance(s, UserIndexSort)}:
+            for label, arity in zip(sort.constructors, sort.arities, strict=True):
+                held.update(
+                    (label, position)
+                    for position, field in enumerate(sort.argument_sorts(label, arity))
+                    if scalar_sort_type(field) is None
+                )
+        self.numerals = frozenset(
+            (label, position)
+            for label, position in held
+            if label in self.by_name
+            and self.fields(label)[position : position + 1] == (INT,)
+        )
 
     # -- types ----------------------------------------------------------
 
@@ -296,9 +339,16 @@ class DeductionTerms:
             )
             if len(fields) != len(binders) or any(
                 scalar_sort_type(binder.sort)
-                != (field if field in (INT, STRING) else None)
+                != (
+                    field
+                    if field in (INT, STRING)
+                    and (form.name, position) not in self.numerals
+                    else None
+                )
                 or (field not in (INT, STRING) and not self.is_term_type(field))
-                for binder, field in zip(binders, fields, strict=True)
+                for position, (binder, field) in enumerate(
+                    zip(binders, fields, strict=True)
+                )
             ):
                 raise KernelError(
                     f"the judgment {form.name!r} disagrees with its constructor",
@@ -313,7 +363,8 @@ class DeductionTerms:
                 for argument, expected in zip(
                     judgment.arguments, expected_of[judgment.family], strict=True
                 ):
-                    self._check_term(argument, expected)
+                    if expected != INT or self._numeral(argument) is None:
+                        self._check_term(argument, expected)
             for view in rule.views:
                 self._check_term(
                     view.pattern, presentation.view_computation(view).type.result
@@ -502,8 +553,35 @@ class DeductionTerms:
                 "is expected",
                 "qiec-type",
             )
-        for argument, field in zip(arguments, fields, strict=True):
+        for position, (argument, field) in enumerate(
+            zip(arguments, fields, strict=True)
+        ):
+            if (label, position) in self.numerals and self._numeral(argument):
+                continue
             self._check_term(argument, field)
+
+    @staticmethod
+    def _numeral(term: IndexTerm) -> str | None:
+        """The digits of a numeral a presentation holds as a constructor.
+
+        Parameters
+        ----------
+        term : IndexTerm
+            A rule term.
+
+        Returns
+        -------
+        str or None
+            The digits, or ``None`` for any other term.
+        """
+        if (
+            isinstance(term, IndexLiteral)
+            and isinstance(term.value, str)
+            and term.sort != TEXT
+            and term.value.isdigit()
+        ):
+            return term.value
+        return None
 
     # -- values ---------------------------------------------------------
 
@@ -517,6 +595,33 @@ class DeductionTerms:
         expected : TypeExpr
             The type the position declares: ``Int``, the item type, or a
             data type.
+
+        Returns
+        -------
+        Ground
+            The integer, or the label and the recursively read fields.
+
+        Raises
+        ------
+        MalformedTerm
+            If the value is not a term of that type.
+        """
+        return walked(self._reading(value, expected))
+
+    def _reading(self, value: HeldValue, expected: TypeExpr) -> Walk[Ground]:
+        """The walk of `read`.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The runtime value.
+        expected : TypeExpr
+            The type the position declares.
+
+        Yields
+        ------
+        Walk of Ground
+            The walk of each field, in order.
 
         Returns
         -------
@@ -550,13 +655,13 @@ class DeductionTerms:
             raise MalformedTerm(f"the term {label!r} has the wrong number of fields")
         if not fields:
             return label
-        return (
-            label,
-            *(
-                self.read(field, type_)
-                for field, type_ in zip(value.fields, fields, strict=True)
-            ),
-        )
+        read: list[Ground] = []
+        for position, (field, type_) in enumerate(
+            zip(value.fields, fields, strict=True)
+        ):
+            ground = yield self._reading(field, type_)
+            read.append(str(ground) if (label, position) in self.numerals else ground)
+        return (label, *read)
 
     def write_value(
         self, value: Ground, type_: TypeExpr, numbers: NumberDomain
@@ -584,7 +689,40 @@ class DeductionTerms:
             If the value is not one of the type: a term where a number or
             a string belongs, or the reverse.
         """
+        return walked(self._writing(value, type_, numbers))
+
+    def _writing(
+        self, value: Ground, type_: TypeExpr, numbers: NumberDomain
+    ) -> Walk[HeldValue]:
+        """The walk of `write_value`.
+
+        Parameters
+        ----------
+        value : Ground
+            The ground value.
+        type_ : TypeExpr
+            The type the position declares.
+        numbers : NumberDomain
+            The numeric domain integer fields are built in.
+
+        Yields
+        ------
+        Walk of HeldValue
+            The walk of each argument, in order.
+
+        Returns
+        -------
+        HeldValue
+            An integer of the machine, a string, or the value of a term.
+
+        Raises
+        ------
+        MalformedTerm
+            If the value is not one of the type.
+        """
         if type_ == INT:
+            if self.numerals and isinstance(value, str) and value.isdigit():
+                return numbers.number("integer", int(value))
             if not isinstance(value, int):
                 raise MalformedTerm(f"the integer field holds the term {value!r}")
             return numbers.number("integer", value)
@@ -595,7 +733,11 @@ class DeductionTerms:
             return text
         if isinstance(value, int) or ground_text(value) is not None:
             raise MalformedTerm(f"the term field holds the value {value!r}")
-        return self.write(value, numbers)
+        label, arguments = ground_application(value)
+        fields: list[HeldValue] = []
+        for argument, field in zip(arguments, self.fields(label), strict=True):
+            fields.append((yield self._writing(argument, field, numbers)))
+        return self._constructed(label, tuple(fields))
 
     def write(self, term: Ground, numbers: NumberDomain) -> RuntimeConstructor:
         """Build the runtime value of a ground term.
@@ -613,14 +755,35 @@ class DeductionTerms:
             The value, at its label's type.
         """
         label, arguments = ground_application(term)
-        fields = self.fields(label)
+        return self._constructed(
+            label,
+            tuple(
+                self.write_value(argument, field, numbers)
+                for argument, field in zip(arguments, self.fields(label), strict=True)
+            ),
+        )
+
+    def _constructed(
+        self, label: str, fields: tuple[HeldValue, ...]
+    ) -> RuntimeConstructor:
+        """Apply a label's constructor to the values of its fields.
+
+        Parameters
+        ----------
+        label : str
+            The label.
+        fields : tuple of HeldValue
+            The values, in order.
+
+        Returns
+        -------
+        RuntimeConstructor
+            The value, at the label's type.
+        """
         type_ = self.types[label]
         return RuntimeConstructor(
             constructor=self.by_name[label],
             static_arguments=type_.arguments,
-            fields=tuple(
-                self.write_value(argument, field, numbers)
-                for argument, field in zip(arguments, fields, strict=True)
-            ),
-            result_type=self.types[label],
+            fields=fields,
+            result_type=type_,
         )

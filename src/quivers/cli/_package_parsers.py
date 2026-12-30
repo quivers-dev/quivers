@@ -216,7 +216,8 @@ def add_package_parsers(
         default=None,
         metavar="DIR",
         help="The git cache to read through (default: .qvr/packages of the "
-        "package containing the working directory, else ~/.cache/quivers/packages).",
+        "package containing the working directory, or of the workspace it is a "
+        "member of, else ~/.cache/quivers/packages).",
     )
     publishing.add_argument(
         "--subdir",

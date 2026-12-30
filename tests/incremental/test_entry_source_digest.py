@@ -44,14 +44,14 @@ import lib as L
 
 object Obs : FinSet 4
 
-program first(scale : Real, y : Real[Fin Obs]) : Obs -> Obs
+program first(scale : Real, y : Real[Fin Obs]) : Obs -> Real 1
     let s <- L.base_scale()
     let sd = scale * s
     let a <- sample Normal(loc=0.0, scale=sd)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
 
-program second(scale : Real, y : Real[Fin Obs]) : Obs -> Obs
+program second(scale : Real, y : Real[Fin Obs]) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

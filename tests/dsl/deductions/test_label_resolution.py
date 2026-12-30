@@ -64,7 +64,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 
 define outcome(m : {mode}) : Int !{{}} =
     let facts = D.weighted_cons(D.node(m, D.leaf(D.a), D.leaf(D.b)), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.goal, 100, 10000)
+    let r <- D.Certificate.search(facts, D.goal, 100, 10000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return 1
@@ -261,7 +261,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 
 define proved() : Bool !{} =
     let facts = D.weighted_cons(D.Plain, true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done, 10, 100)
+    let r <- D.Certificate.search(facts, D.done, 10, 100, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return true
@@ -305,7 +305,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 
 define proved() : Bool !{} =
     let facts = D.weighted_cons(D.Plain, true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done, 10, 100)
+    let r <- D.Certificate.search(facts, D.done, 10, 100, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return true

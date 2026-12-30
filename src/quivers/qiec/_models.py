@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from functools import cache
 from inspect import get_annotations
 import sys
@@ -20,6 +20,7 @@ from typing import (
 import didactic.api as dx
 
 from quivers._values import HeldValue, ValueModel, _value_key
+from quivers.qiec.scope import Scope
 
 
 @cache
@@ -113,6 +114,73 @@ def _exact_types(annotation: HeldValue) -> frozenset[type] | None:
 
 
 @cache
+def _nested_tuple_leaves(alias: TypeAliasType) -> frozenset[type] | None:
+    """The leaf types of an alias for tuples nested to any depth.
+
+    Parameters
+    ----------
+    alias : TypeAliasType
+        A type alias.
+
+    Returns
+    -------
+    frozenset[type] or None
+        The primitive types ``P`` when the alias ``A`` is declared as
+        ``P | tuple[A, ...]``, and ``None`` for any other alias.
+    """
+    declared = alias.__value__
+    if get_origin(declared) is not Union:
+        return None
+    nested = tuple[alias, ...]
+    members = get_args(declared)
+    leaves = frozenset(item for item in members if item != nested)
+    if nested not in members or not leaves <= _PRIMITIVES:
+        return None
+    return leaves
+
+
+def _nested_tuple_predicate(
+    leaves: frozenset[type],
+) -> Callable[[HeldValue], bool]:
+    """Compile the check of tuples nested to any depth, without recursion.
+
+    Parameters
+    ----------
+    leaves : frozenset[type]
+        The exact types a leaf may have.
+
+    Returns
+    -------
+    Callable[[HeldValue], bool]
+        A predicate that walks a value with its own stack.
+    """
+
+    def matches(value: HeldValue) -> bool:
+        """Check one value.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The candidate.
+
+        Returns
+        -------
+        bool
+            Whether it is a leaf, or a tuple all of whose leaves are.
+        """
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, tuple):
+                pending.extend(item)
+            elif type(item) not in leaves:
+                return False
+        return True
+
+    return matches
+
+
+@cache
 def _items_predicate(
     annotation: HeldValue,
 ) -> Callable[[Iterable[HeldValue]], bool]:
@@ -164,6 +232,9 @@ def _shape_predicate(annotation: HeldValue) -> Callable[[HeldValue], bool]:
     if classes is not None:
         return lambda value: isinstance(value, classes)
     if isinstance(annotation, TypeAliasType):
+        leaves = _nested_tuple_leaves(annotation)
+        if leaves is not None:
+            return _nested_tuple_predicate(leaves)
         return lambda value: _shape_predicate(annotation.__value__)(value)
     origin = get_origin(annotation)
     arguments = get_args(annotation)
@@ -192,10 +263,18 @@ def _shape_predicate(annotation: HeldValue) -> Callable[[HeldValue], bool]:
         )
     if origin in {dict, Mapping}:
         keys_check, values_check = (_items_predicate(item) for item in arguments)
+        exact = _exact_types(arguments[0])
         return lambda value: (
             isinstance(value, Mapping)
             and (origin is Mapping or isinstance(value, dict))
-            and keys_check(value.keys())
+            and (
+                (
+                    exact is not None
+                    and isinstance(value, Scope)
+                    and exact.issuperset(value.key_types)
+                )
+                or keys_check(value.keys())
+            )
             and values_check(value.values())
         )
     if origin is Callable or annotation is Callable:
@@ -433,3 +512,32 @@ class QiecModel(ValueModel):
             raise TypeError(f"{name} is not a recursive kernel field")
         validate_shape(value, field_types(cls)[name], path=f"{cls.__name__}.{name}")
         self._store_opaque(name, value)
+
+
+def child_models(node: QiecModel) -> Iterator[QiecModel]:
+    """The records in one record's fields, at any depth of tuples.
+
+    A field may also hold a number, a string or None, alone or in a tuple:
+    an index sort has the arities of its constructors, and their names. Those
+    are leaves and are left out.
+
+    Parameters
+    ----------
+    node : QiecModel
+        The record.
+
+    Yields
+    ------
+    QiecModel
+        Each record directly in a field or in a tuple there, field by field,
+        and in a tuple the last first. The records inside a yielded one are
+        not among them.
+    """
+    for name in type(node).__field_specs__:
+        pending: list[HeldValue] = [getattr(node, name)]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, QiecModel):
+                yield item
+            elif isinstance(item, tuple):
+                pending.extend(item)

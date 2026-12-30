@@ -36,7 +36,7 @@ from quivers.dsl.modules.loader import ModuleLoader, ModuleSource
 from quivers.dsl.modules.resolve import CheckedModule, ResolvedImport, check_module
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
-from quivers.dsl.parser.scopes import FileNames, ImportedName
+from quivers.dsl.parser.scopes import CONSTRUCTOR_KINDS, FileNames, ImportedName
 
 
 class LoadedModule:
@@ -610,7 +610,7 @@ def names_with_constructor_scope(
     constructors: dict[str, set[str]] = {}
     for item in (*names.declarations, *names.nested_declarations):
         declared.setdefault(item.region, set()).add(item.name)
-        if item.kind == "constructor":
+        if item.kind in CONSTRUCTOR_KINDS:
             constructors.setdefault(item.region, set()).add(item.name)
 
     visible: dict[str, frozenset[str]] = {}
@@ -687,7 +687,7 @@ def _imported_constructors(
         candidates = frozenset(
             entry.name
             for entry in interfaces[resolved.module].entries
-            if "constructor" in entry.kinds
+            if not CONSTRUCTOR_KINDS.isdisjoint(entry.kinds)
         )
         selected = _selected_constructors(candidates, record.items, record.hidden)
         qualified[record.alias or record.path] = selected

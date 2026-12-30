@@ -267,6 +267,11 @@ class Feature(ValueModel):
         Released constructs the hop refuses.
     keywords : tuple[Keyword, ...]
         Words the feature makes keywords.
+    handles : tuple[str, ...]
+        The compiler's diagnostic codes for the decisions the feature
+        migrates. Its collectors have read every form of them they know, so
+        a finished file refused with one, at a place in it, is not written
+        (`quivers.cli.migrations._finished`).
     emits : tuple[str, ...]
         Library names the feature's rewrites write (``int``, say). A unit
         in which a written occurrence would name a declaration of the
@@ -305,6 +310,7 @@ class Feature(ValueModel):
     rewrites: tuple[RewriteExample, ...] = ()
     cuts: tuple[Cut, ...] = ()
     keywords: tuple[Keyword, ...] = ()
+    handles: tuple[str, ...] = ()
     emits: tuple[str, ...] = ()
     redraws: str = ""
     semantic: str = ""
@@ -364,6 +370,76 @@ def line_column(source: bytes, position: int) -> tuple[int, int]:
     line = source.count(b"\n", 0, position) + 1
     column = len(source[line_start:position].decode("utf-8", errors="replace")) + 1
     return line, column
+
+
+def declaration_line(view: SchemaView, vid: str) -> int:
+    """The line the compiler reports for a declaration.
+
+    A declaration's docs are part of it, so a documented one is reported on
+    the first line of its docs. Docs above ``export`` belong to the exporting
+    declaration, and the exported one is reported on its own line.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the declaration's file.
+    vid : str
+        The declaration's vertex.
+
+    Returns
+    -------
+    int
+        The 1-based line.
+    """
+    return line_column(view.source, view.span(vid)[0])[0]
+
+
+def named_declaration_lines(view: SchemaView) -> dict[int, int]:
+    """The line the compiler reports for the declaration of each name.
+
+    The compiler's table of a file's names holds where each name is written,
+    which is below the docs of its declaration.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+
+    Returns
+    -------
+    dict[int, int]
+        The `declaration_line` of each vertex with a name, by the byte
+        offset of the name.
+    """
+    return {
+        view.span(name)[0]: declaration_line(view, vertex.id)
+        for vertex in view.schema.vertices
+        for name in view.fields(vertex.id, "name")
+    }
+
+
+def written_start(view: SchemaView, vid: str) -> int:
+    """The byte offset a declaration's own text starts at, below its docs.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the declaration's file.
+    vid : str
+        The declaration's vertex.
+
+    Returns
+    -------
+    int
+        The offset.
+    """
+    start, end = view.span(vid)
+    docs = view.field(vid, "docs")
+    if docs is None:
+        return start
+    below = view.span(docs)[1]
+    text = view.source[below:end]
+    return below + len(text) - len(text.lstrip())
 
 
 def refusal(
@@ -1405,7 +1481,10 @@ def _placed(
 
 
 def _settle(
-    readers: tuple[Feature, ...], unit: MigrationUnit, target_revision: str
+    readers: tuple[Feature, ...],
+    unit: MigrationUnit,
+    source_revision: str,
+    target_revision: str,
 ) -> tuple[MigrationUnit, tuple[MigrationNote, ...]]:
     """Run the unit collectors round by round until none has an edit.
 
@@ -1520,7 +1599,7 @@ def _settle(
             )
             for item in unit.files
         )
-        _require_kept_draws(readers, unit, rewritten, pending)
+        _require_kept_draws(readers, unit, rewritten, pending, source_revision)
         unit = rewritten
 
 
@@ -1529,6 +1608,7 @@ def _require_kept_draws(
     before: MigrationUnit,
     after: MigrationUnit,
     pending: dict[str, tuple[TaggedEdit, ...]],
+    source_revision: str,
 ) -> None:
     """Refuse a round of rewrites that changes what a program draws.
 
@@ -1537,8 +1617,10 @@ def _require_kept_draws(
     A rewrite may move a program's codomain, or an expression, that a draw
     takes its size from, and the rewritten program then checks and runs
     another model, so the difference is read from the compiler and not left
-    to each feature. Every file is compared, since a program may draw one
-    that another file declares.
+    to each feature. A draw the target compiler reads at another type than
+    the source release did is kept when the rewritten program draws it as the
+    release did. Every file is compared, since a program may draw one that
+    another file declares.
 
     Parameters
     ----------
@@ -1550,6 +1632,8 @@ def _require_kept_draws(
         The rewritten unit.
     pending : dict[str, tuple[TaggedEdit, ...]]
         The round's edits by file.
+    source_revision : str
+        The release the sources are in.
 
     Raises
     ------
@@ -1568,6 +1652,14 @@ def _require_kept_draws(
         if not drawn.draws:
             continue
         changed = changed_draws(drawn, after.checked(path))
+        if changed:
+            released = changed_draws(
+                before.at(source_revision).checked(path), after.checked(path)
+            )
+            sites = {(old.program, old.site) for old, _ in released}
+            changed = tuple(
+                item for item in changed if (item[0].program, item[0].site) in sites
+            )
         if not changed:
             continue
         old, new = changed[0]
@@ -1820,14 +1912,16 @@ def migrate_unit_with(
                 )
     if unread:
         raise FileMigrationError.joined(unread)
-    rewritten_unit = unit.with_sources(staged)
+    rewritten_unit = unit.with_sources(staged).at(target_revision)
     finished = rewritten_unit
     notes: tuple[MigrationNote, ...] = ()
     readers = tuple(feature for feature in features if feature.unit_collectors)
     if readers:
         settled: list[MigrationNote] = []
         with run_findings(settled):
-            finished, notes = _settle(readers, rewritten_unit, target_revision)
+            finished, notes = _settle(
+                readers, rewritten_unit, source_revision, target_revision
+            )
         notes = (*notes, *settled)
     problems = [
         problem
@@ -1852,7 +1946,9 @@ def migrate_unit_with(
             )
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
-    return UnitMigration(files=finished.files, notes=(*dropped, *notes))
+    return UnitMigration(
+        files=finished.files, notes=(*dropped, *notes), finished=finished
+    )
 
 
 def migrate_with(
@@ -1954,6 +2050,7 @@ __all__ = [
     "collect_edits",
     "collect_unit_edits",
     "discover_features",
+    "declaration_line",
     "file_collectors_of",
     "insert_at",
     "is_identifier_kind",

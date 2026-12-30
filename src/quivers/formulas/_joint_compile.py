@@ -32,7 +32,13 @@ from quivers.dsl.emit import draw_call_to_source
 from quivers.dsl.program_templates import (
     _bound_names,
 )
-from quivers.formulas._blocks import Namespace, emit_block, emit_model, place_block
+from quivers.formulas._blocks import (
+    Namespace,
+    emit_block,
+    emit_model,
+    place_block,
+    product_space,
+)
 from quivers.formulas._ast import (
     _add,
     _call,
@@ -651,6 +657,7 @@ def _response_parts(
         global_parameters,
         (),
         axis="FormulaJointUnit",
+        spaces=(),
         blocks=(response.module for response in responses.values()),
     )
     targets: list[PriorTarget] = []
@@ -1132,7 +1139,11 @@ def _correlated_residual(
         )
     }
     return (
-        program.with_(draws=tuple(steps), return_vars=("formula_joint_response",)),
+        program.with_(
+            draws=tuple(steps),
+            codomain=joint.space,
+            return_vars=("formula_joint_response",),
+        ),
         targets,
         fixed_inputs,
         None if recursions is None else recursions[0],
@@ -1695,7 +1706,7 @@ def emit_joint(
                         name="model",
                         params=None,
                         domain=TypeName(name="FormulaJointUnit"),
-                        codomain=TypeName(name="FormulaJointUnit"),
+                        codomain=product_space(()),
                         draws=tuple(global_steps),
                         return_vars=(),
                     ),

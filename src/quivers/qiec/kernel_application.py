@@ -564,7 +564,7 @@ def bound_kernel(
         padded = tuple(
             _as_operand(operand)
             if kind == "tensor"
-            else _as_function(operand)
+            else _as_function(operand, operands)
             if kind == "function"
             else operand
             for operand, kind in zip(operands, kinds[:count], strict=True)
@@ -673,7 +673,9 @@ def eager_kernel(name: str) -> Callable[..., KernelResult]:
     return call
 
 
-def _as_function(operand: HostOperand) -> KernelOperand:
+def _as_function(
+    operand: HostOperand, operands: tuple[HostOperand, ...]
+) -> KernelOperand:
     """A function operand as a kernel calls it.
 
     Parameters
@@ -681,6 +683,8 @@ def _as_function(operand: HostOperand) -> KernelOperand:
     operand : HostOperand
         The operand as the runtime holds it, at a function operand: a
         function naming the tensors it captures, or a kernel function.
+    operands : tuple[HostOperand, ...]
+        The operands of the call.
 
     Returns
     -------
@@ -693,7 +697,7 @@ def _as_function(operand: HostOperand) -> KernelOperand:
         If the operand is a function that does not name what it captures.
     """
     if isinstance(operand, CapturingFunction):
-        return operand.kernel_function()
+        return operand.kernel_function(operands)
     if isinstance(operand, torch.Tensor | tuple) or not hasattr(operand, "parameters"):
         raise TypeError(
             f"a function operand is a function naming the tensors it captures, "

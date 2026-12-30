@@ -42,7 +42,7 @@ export family Problem : Type
 export define weight(x : Real) : Real !{{}} =
     return x * 2.0
 
-export program fit(scale : Real) : Obs -> Obs
+export program fit(scale : Real) : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return mu

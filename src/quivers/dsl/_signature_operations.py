@@ -52,11 +52,12 @@ from functools import cached_property
 from typing import TYPE_CHECKING, TypeIs
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.notation.table import written_member
 from quivers.qiec.checking import (
     ComputationSignature,
     KernelError,
     KernelRegistry,
-    validate_outcome_key,
+    outcome_key_types,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EffectRow
@@ -68,7 +69,12 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.kinds import TypeBinder
-from quivers.qiec.names import member_name, split_module, declaration_of
+from quivers.qiec.names import (
+    hidden_member_name,
+    member_name,
+    split_module,
+    declaration_of,
+)
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -110,6 +116,10 @@ if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
 
 
+CLASS_METHODS: tuple[str, ...] = ("eq", "ord", "hash", "show")
+"""The class methods an operation reads at the type of a constant."""
+
+
 def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
     """Whether a static argument is a type.
 
@@ -143,13 +153,35 @@ def exact_key_type(type_: TypeExpr, registry: KernelRegistry) -> bool:
     -------
     bool
         True for a closed regular algebraic data type over exact scalars
-        (`quivers.qiec.checking.validate_outcome_key`).
+        (`quivers.qiec.checking.outcome_key_types`).
     """
     try:
-        validate_outcome_key(type_, registry)
+        outcome_key_types(type_, registry)
     except KernelError:
         return False
     return True
+
+
+def applies_parameters(type_: TypeExpr, registry: KernelRegistry) -> bool:
+    """Whether a value of an exact type holds a family applied to arguments.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type that `exact_key_type` admits.
+    registry : KernelRegistry
+        The module's declarations.
+
+    Returns
+    -------
+    bool
+        True when the type, or the type of a part of its values, is a family
+        applied to static arguments.
+    """
+    return any(
+        isinstance(part, TypeApplication) and bool(part.arguments)
+        for part in outcome_key_types(type_, registry)
+    )
 
 
 HASH_MODULUS = 2_147_483_647
@@ -220,7 +252,8 @@ class SignatureOperations:
         self.module = elaborator.source.module_name
         self._serial = itertools.count()
         self.signatures: dict[str, ComputationSignature] = {}
-        self._bodies: list[Callable[[], NamedComputation]] = []
+        self._builders: dict[ComputationId, Callable[[], NamedComputation]] = {}
+        self._built: dict[ComputationId, NamedComputation] = {}
         self.binding = bool(self.signature.variable_sorts)
         self.constants: dict[str, TypeExpr] = dict(families.constants)
         self.printable = all(
@@ -293,10 +326,12 @@ class SignatureOperations:
             if isinstance(statement, surface.QiecComputationDecl)
         )
 
-    @cached_property
+    @property
     def comparable(self) -> bool:
         """Whether the signature has an equality: every data sort holds values
-        of one type, and that type's equality is decidable."""
+        of one type, and that type's equality is decidable. The registry
+        decides the equality of a family by its constructors, so the answer
+        is read anew until it holds them."""
         return all(
             sort.kind != "data"
             or sort.value_type is not None
@@ -307,7 +342,7 @@ class SignatureOperations:
             for sort in self.signature.sorts_t
         )
 
-    @cached_property
+    @property
     def orderable(self) -> bool:
         """Whether the signature has an order: it has an equality, and every
         constant's type has an ``ord`` instance."""
@@ -315,7 +350,7 @@ class SignatureOperations:
             self.has_instance(type_, "ord") for type_ in self.constants.values()
         )
 
-    @cached_property
+    @property
     def hashable(self) -> bool:
         """Whether the signature has a hash: it has an equality, and every
         constant's type has a ``hash`` instance."""
@@ -378,11 +413,13 @@ class SignatureOperations:
     def _constant_equal(
         self, type_: TypeExpr, left: Value, right: Value
     ) -> Computation:
-        """Equality of two values of a constant's type, as ``==`` compares them.
+        """Equality of two values of a constant's type.
 
         A value of a closed exact family compares by `structural_equal`,
         the primitive ``==`` lowers to, which the kernel admits on such a
-        type; any other family by its ``eq`` instance.
+        type; any other family by its ``eq`` instance. A type whose values
+        hold a family applied to arguments compares by its instance when it
+        has one, since that instance states how the arguments compare.
 
         Parameters
         ----------
@@ -399,8 +436,13 @@ class SignatureOperations:
         primitive = self._primitive_method(type_, "eq", (left, right))
         if primitive is not None:
             return primitive
-        if isinstance(type_, TypeApplication) and exact_key_type(
-            type_, self.elaborator.registry
+        registry = self.elaborator.registry
+        if (
+            isinstance(type_, TypeApplication)
+            and exact_key_type(type_, registry)
+            and not (
+                applies_parameters(type_, registry) and self.has_instance(type_, "eq")
+            )
         ):
             return Return(value=self.prim("structural_equal", left, right))
         return self._constant_method(type_, "eq", BOOL, (left, right))
@@ -1154,7 +1196,7 @@ class SignatureOperations:
                 self.origin_path("operation", name),
             )
 
-        self._bodies.append(build)
+        self._builders[signature.id] = build
 
     def written(self, constructor: str) -> str:
         """A constructor as the program's root module writes it.
@@ -1179,7 +1221,7 @@ class SignatureOperations:
         return local if module is None else f"{module}.{local}"
 
     def declare_all(self) -> None:
-        """Declare every operation of the signature."""
+        """Declare every operation of the signature that source may call."""
         for sort in self.sorts:
             if self.binding:
                 for variable_sort in self.signature.variable_sorts:
@@ -1200,6 +1242,62 @@ class SignatureOperations:
         for sort, extended in self.extending.items():
             self._declare_embed(sort, extended)
 
+    def declare_scope_checks(self) -> None:
+        """Declare the private scope predicates, which rules with scopes need.
+
+        A rule's scopes are known once its deduction's rules are read, so
+        these follow the operations source may call.
+        """
+        if not self.binding or not any(
+            rule.scopes
+            for system in self.elaborator._deductions.values()
+            if (presented := system.presentation_cell[0]) is not None
+            for rule in presented.presentation.rules
+        ):
+            return
+        for sort in self.sorts:
+            for variable_sort in self.signature.variable_sorts:
+                self._declare_occurs(sort, variable_sort, outside=True)
+
+    @property
+    def called_instances(self) -> frozenset[str]:
+        """The declared instance computations the operations may call.
+
+        Returns
+        -------
+        frozenset of str
+            The class methods declared or derived for the types of the
+            signature's constants and for the arguments of those types.
+        """
+        found: set[str] = set()
+        pending = list(self.constants.values())
+        while pending:
+            type_ = pending.pop()
+            if not isinstance(type_, TypeApplication):
+                continue
+            found.update(
+                member_name(type_.constructor.name, method) for method in CLASS_METHODS
+            )
+            pending.extend(item for item in type_.arguments if _is_type(item))
+        return self._instances & found
+
+    def body(self, identity: ComputationId) -> NamedComputation:
+        """Build and check one declared body, once.
+
+        Parameters
+        ----------
+        identity : ComputationId
+            A declared operation.
+
+        Returns
+        -------
+        NamedComputation
+            The operation.
+        """
+        if identity not in self._built:
+            self._built[identity] = self._builders[identity]()
+        return self._built[identity]
+
     def bodies(self) -> tuple[NamedComputation, ...]:
         """Build and check every declared body.
 
@@ -1208,7 +1306,7 @@ class SignatureOperations:
         tuple of NamedComputation
             The operations.
         """
-        return tuple(build() for build in self._bodies)
+        return tuple(map(self.body, self._builders))
 
     # -- shifting and substitution --------------------------------------
 
@@ -1381,7 +1479,7 @@ class SignatureOperations:
         """
         images = {target: source for source, target in self.extending.items()}
         copies = {
-            split_module(constructor.copies)[1]: constructor
+            written_member(constructor): constructor
             for constructor in self.signature.constructors_t
             if constructor.copies and constructor.codomain == sort
         }
@@ -1419,7 +1517,7 @@ class SignatureOperations:
                 if self.is_variable(constructor):
                     return Return(value=self.variable(sort, Var(local=fields[0])))
                 declared = self.constructor(constructor)
-                copy = copies[split_module(declared.member)[1]]
+                copy = copies[written_member(declared)]
                 steps: list[tuple[str, TypeExpr, Computation]] = []
                 positions: list[int] = []
                 for position, (field_sort, local) in enumerate(
@@ -1710,8 +1808,14 @@ class SignatureOperations:
             ("body", "value"),
         )
 
-    def _declare_occurs(self, sort: str, variable_sort: str) -> None:
-        """Declare ``Sig.S.occurs.V``.
+    def outside_scope(self, sort: str, variable_sort: str) -> str:
+        """Name the private scope predicate for a sort and variable space."""
+        return hidden_member_name(self.op(sort, "occurs", variable_sort), "outside")
+
+    def _declare_occurs(
+        self, sort: str, variable_sort: str, *, outside: bool = False
+    ) -> None:
+        """Declare the occurrence test or its private scope-checking variant.
 
         Parameters
         ----------
@@ -1719,8 +1823,30 @@ class SignatureOperations:
             The sort of the term.
         variable_sort : str
             The sort of the variable.
+        outside
+            Test for an invalid index in the current scope instead of equality.
         """
-        name = self.op(sort, "occurs", variable_sort)
+
+        def operation(of: str) -> str:
+            return (
+                self.outside_scope(of, variable_sort)
+                if outside
+                else self.op(of, "occurs", variable_sort)
+            )
+
+        def matches(found: Local, index: Value) -> Computation:
+            value = Var(local=found)
+            if outside:
+                return Return(
+                    value=self.prim(
+                        "or",
+                        self.prim("lt_int", value, self.integer(0)),
+                        self.prim("ge_int", value, index),
+                    )
+                )
+            return Return(value=self.prim("eq_int", value, index))
+
+        name = operation(sort)
         family = self.type_of(sort)
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -1757,9 +1883,7 @@ class SignatureOperations:
                     (found,) = fields
                     if sort != variable_sort:
                         return Return(value=self.boolean(False))
-                    return Return(
-                        value=self.prim("eq_int", Var(local=found), Var(local=index))
-                    )
+                    return matches(found, Var(local=index))
                 declared = self.constructor(constructor)
                 checks: list[Computation] = []
                 for position, (field_sort, local) in enumerate(
@@ -1771,15 +1895,13 @@ class SignatureOperations:
                     if self.kind(field_sort) == "object":
                         checks.append(
                             self.call(
-                                self.op(field_sort, "occurs", variable_sort),
+                                operation(field_sort),
                                 Var(local=local),
                                 inner,
                             )
                         )
                     elif field_sort == variable_sort:
-                        checks.append(
-                            Return(value=self.prim("eq_int", Var(local=local), inner))
-                        )
+                        checks.append(matches(local, inner))
                 return self._any(checks)
 
             return self.case(Var(local=term), sort, BOOL, branch)

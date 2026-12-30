@@ -3,10 +3,12 @@
 `qvr migrate` reads a file with its original grammar and rewrites constructs whose
 syntax changed. It reports the source location if a construct has no mechanical
 rewrite. Before writing the file, it parses the result with the target grammar.
+When the target is the installed release, it also checks the result with the compiler
+and [reports every file the compiler refuses](#files-the-compiler-refuses).
 
 The [hash gate](#meaning-preservation-the-hash-gate) verifies that the repository's
-migration hops preserve meaning. Check the types and behavior of your migrated model
-with `qvr check` and representative runs.
+migration hops preserve meaning. Compare representative runs of your model before and
+after the migration.
 
 ## What `qvr migrate` does {#what-qvr-migrate-does}
 
@@ -41,6 +43,35 @@ A migration across several revisions composes the conversions between adjacent
 revisions. The installed package includes the grammar of every revision as a compiled
 parser, so `qvr migrate` never compiles a parser at run time; a source checkout
 compiles each revision's parser once, on first use.
+
+## Files the compiler refuses {#files-the-compiler-refuses}
+
+The exit status says whether the migrated files are ones the installed release reads:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | every file is written, and the compiler accepts each one |
+| 1 | every file is written, and the compiler refuses at least one |
+| 2 | nothing is written: the input is invalid, or a construct has no rewrite |
+
+With status 1, standard error has one line for each refusal, with its file, line, column,
+and the compiler's diagnostic, then the number of files refused. The place is in the migrated
+text. There are three usual causes:
+
+- **The source was not valid in its own release.** The migrator has the grammar of an earlier
+  release and not its compiler, so it cannot tell such a file from a valid one before it
+  migrates it.
+- **The file imports a file that was not part of the run.** The compiler reads the import from
+  disk, where it is still written for the source revision. The message names the import. Migrate
+  both files in one run.
+
+- **The file mixes the two surfaces.** A file that uses one construct of the installed release
+  does not parse at the source revision, so no hop can read it, and the command leaves it as
+  written. Older forms may remain beside the new construct. The message says that the file was
+  not rewritten. Change those forms by hand.
+
+A block marked `<!-- compile: false -->` is not checked. A migration to an earlier release checks
+no file, since the compiler of that release is not installed.
 
 ## Markdown and literate modules
 

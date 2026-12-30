@@ -131,11 +131,11 @@ def test_public_transpile_refuses_the_reached_interval_only():
 object Start : FinSet 1
 object Result : FinSet 1
 
-program bounded_program : Start -> Result
+program bounded_program : Start -> Bool * Bool
     let out <- answer(true, false)
     return out
 
-program ordinary : Start -> Result
+program ordinary : Start -> Real 1
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

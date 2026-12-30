@@ -23,7 +23,7 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
-from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
 from quivers.core.exact import RationalTensor
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import host_value
@@ -36,6 +36,7 @@ type TestValue = (
     | str
     | RuntimeConstructor
     | RuntimeRecord
+    | RuntimeVariant
     | tuple["TestValue", ...]
 )
 """A host value a test term evaluates to."""
@@ -49,6 +50,7 @@ type MachineValue = (
     | str
     | RuntimeConstructor
     | RuntimeRecord
+    | RuntimeVariant
     | tuple["MachineValue", ...]
     | None
 )
@@ -64,6 +66,7 @@ type Canonical = (
     | str
     | Constructed
     | Recorded
+    | Varied
     | tuple["Canonical", ...]
 )
 """A test value in the form that compares structurally."""
@@ -103,6 +106,21 @@ class Recorded(ValueModel):
     )
 
 
+class Varied(ValueModel):
+    """A variant value read structurally: its alternative and what it carries.
+
+    Parameters
+    ----------
+    label
+        The alternative.
+    payload
+        The value it carries, canonical; the empty tuple when it carries none.
+    """
+
+    label: str
+    payload: Canonical = dx.field(opaque=True, default=(), extras=OPAQUE_BY_VALUE)
+
+
 class UnreadableValue(TypeError):
     """A machine value with no host form a test can compare."""
 
@@ -125,13 +143,14 @@ def _machine_held(value: HeldValue) -> MachineValue:
     ------
     UnreadableValue
         If it is none of a tensor, a number, a string, a tuple, the unit
-        value, a data value, or a record.
+        value, a data value, a record, or a variant.
     """
     if value is None or isinstance(
         value,
         torch.Tensor
         | RuntimeConstructor
         | RuntimeRecord
+        | RuntimeVariant
         | bool
         | int
         | float
@@ -158,19 +177,27 @@ def read_value(value: MachineValue) -> TestValue:
         The value at the host boundary: an exact rational tensor as
         fractions, a floating tensor as floats, an integer or truth tensor
         as ``int`` or ``bool``, nested tuples for a tensor of higher rank;
-        the machine's unit as the empty tuple; a data value or a record
-        keeps its fields as the machine holds them.
+        the machine's unit as the empty tuple; a data value, a record or a
+        variant keeps what it holds as the machine holds it.
 
     Raises
     ------
     UnreadableValue
         If the value is neither a number, a tensor, a string, a tuple, the
-        unit value, a data value, nor a record.
+        unit value, a data value, a record, nor a variant.
     """
     if value is None:
         return ()
     if isinstance(
-        value, RuntimeConstructor | RuntimeRecord | bool | int | float | str | Fraction
+        value,
+        RuntimeConstructor
+        | RuntimeRecord
+        | RuntimeVariant
+        | bool
+        | int
+        | float
+        | str
+        | Fraction,
     ):
         return value
     if isinstance(value, torch.Tensor):
@@ -216,9 +243,14 @@ def canonical(value: TestValue, constructors: Mapping[ConstructorId, str]) -> Ca
     Returns
     -------
     Canonical
-        Data values as `Constructed` and records as `Recorded`, fields read
-        through `read_value`.
+        Data values as `Constructed`, records as `Recorded` and variants as
+        `Varied`, what they hold read through `read_value`.
     """
+    if isinstance(value, RuntimeVariant):
+        return Varied(
+            label=value.label,
+            payload=canonical(field_value(value.payload), constructors),
+        )
     if isinstance(value, RuntimeRecord):
         return Recorded(
             labels=value.labels,
@@ -239,7 +271,7 @@ def canonical(value: TestValue, constructors: Mapping[ConstructorId, str]) -> Ca
 
 
 def field_value(value: HeldValue) -> TestValue:
-    """A field of a data value or a record read as a test value.
+    """What a data value, a record or a variant holds, read as a test value.
 
     Parameters
     ----------
@@ -269,8 +301,9 @@ def render(value: Canonical) -> str:
     str
         ``true``/``false`` for truth values, ``p/q`` for a rational that is
         not an integer, the float's ``repr``, a quoted string, ``(a, b)``
-        for a tuple, ``C(a, b)`` for a data value, and ``{a = x, b = y}``
-        for a record.
+        for a tuple, ``C(a, b)`` for a data value, ``{a = x, b = y}``
+        for a record, and ``L(x)`` for a variant, or ``L`` when it carries
+        no value.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -284,6 +317,12 @@ def render(value: Canonical) -> str:
         return repr(value)
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, Varied):
+        return (
+            value.label
+            if value.payload == ()
+            else f"{value.label}({render(value.payload)})"
+        )
     if isinstance(value, Recorded):
         return (
             "{"
@@ -345,13 +384,16 @@ def to_json(
     str | int | float | bool | list | dict
         A rational as its ``p/q`` string (exact, so it is never rounded), an
         integer, float, truth value or string as itself, a tuple as a list,
-        a data value as ``{"constructor": ..., "fields": [...]}``, and a
-        record as ``{"record": {label: value, ...}}``.
+        a data value as ``{"constructor": ..., "fields": [...]}``, a
+        record as ``{"record": {label: value, ...}}``, and a variant as
+        ``{"variant": label, "payload": value}``.
     """
     if isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Fraction):
         return str(value)
+    if isinstance(value, Varied):
+        return {"variant": value.label, "payload": to_json(value.payload)}
     if isinstance(value, Recorded):
         return {
             "record": {
@@ -374,6 +416,7 @@ __all__ = [
     "Recorded",
     "TestValue",
     "UnreadableValue",
+    "Varied",
     "canonical",
     "field_value",
     "render",

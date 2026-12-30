@@ -238,3 +238,107 @@ def test_the_reserved_words_are_the_let_expression_keywords() -> None:
     # These words are contextual inside their enclosing expression forms.
     contextual = {"in", "over", "with"}
     assert _let_expression_keywords() - contextual == frozenset(RESERVED_LET_WORDS)
+
+
+#: Each binder position a word that is itself a value cannot name: a module
+#: with ``NAME`` where the binder is and where it is read, the binder's role,
+#: and its 1-based line and 0-based column.
+VALUE_BINDERS: dict[str, tuple[str, str, int, int]] = {
+    "program parameter": (
+        "object Out : Real 1\n\nprogram p(NAME : Real) : Out -> Out\n"
+        "    let y <- sample Normal(loc=NAME, scale=1.0)\n    return y\n",
+        "parameter",
+        3,
+        10,
+    ),
+    "computation parameter": (
+        "define f(NAME : Real) : Real !{} =\n    return NAME\n",
+        "parameter",
+        1,
+        9,
+    ),
+    "computation let": (
+        "define f(x : Real) : Real !{} =\n    let NAME = x\n    return NAME\n",
+        "local binding",
+        2,
+        8,
+    ),
+    "computation call": (
+        "define g(x : Real) : Real !{} =\n    return x\n\n"
+        "define f(x : Real) : Real !{} =\n    let NAME <- g(x)\n    return NAME\n",
+        "local binding",
+        5,
+        8,
+    ),
+    "tabulation index": (
+        "define f(x : Real[Fin 2]) : Real[Fin 2] !{} =\n"
+        "    return for NAME : Fin 2. x[NAME]\n",
+        "tabulation index",
+        2,
+        15,
+    ),
+    "case function variable": (
+        "define f() : <l : Real, r : Real> -> Real !{} =\n"
+        "    return case { l(NAME) => NAME, r(b) => b }\n",
+        "case function variable",
+        2,
+        20,
+    ),
+    "pattern variable": (
+        "family M : Type\n    constructor J : Real -> M\n\n"
+        "define f(m : M) : M !{} =\n    case m\n        J(y) as NAME =>\n"
+        "            return NAME\n",
+        "pattern variable",
+        6,
+        16,
+    ),
+    "test variable": (
+        'property "reflexive" forall (NAME : Real in [1.0]) =\n    expect NAME == NAME\n',
+        "test variable",
+        1,
+        29,
+    ),
+    "test binding": (
+        'test "reflexive" =\n    let NAME = 1.0\n    expect NAME == NAME\n',
+        "test binding",
+        2,
+        8,
+    ),
+}
+
+
+@pytest.mark.parametrize("word", ("true", "false", "unit"))
+@pytest.mark.parametrize("position", tuple(VALUE_BINDERS))
+def test_a_binder_named_by_a_value_is_refused_where_it_is_bound(
+    position: str, word: str
+) -> None:
+    text, role, line, col = VALUE_BINDERS[position]
+    with pytest.raises(ParseError) as caught:
+        parse(text.replace("NAME", word))
+    assert (
+        f"reserved word at line {line}, col {col}: {word!r} names "
+        f"{RESERVED_LET_WORDS[word]} in expressions, so it cannot name a {role}"
+    ) in str(caught.value)
+
+
+@pytest.mark.parametrize("word", ("truth", "units", "falsehood"))
+@pytest.mark.parametrize("position", tuple(VALUE_BINDERS))
+def test_a_binder_whose_name_only_contains_such_a_word_is_read(
+    position: str, word: str
+) -> None:
+    loads(VALUE_BINDERS[position][0].replace("NAME", word))
+
+
+@pytest.mark.parametrize("word", ("not", "factor", "case", "for"))
+def test_a_word_that_begins_a_value_still_names_a_parameter(word: str) -> None:
+    parse(
+        VALUE_BINDERS["computation parameter"][0].split("\n")[0].replace("NAME", word)
+        + "\n    return 1.0\n"
+    )
+
+
+@pytest.mark.parametrize("word", ("true", "false", "unit"))
+def test_a_static_binder_is_read_in_types_so_such_a_word_names_it(word: str) -> None:
+    source = f"define f[{word} : Nat](x : Real[Fin {word}]) : Real !{{}} =\n"
+    program = loads(source + "    return sum(x)\n")
+    assert program.run("f", [1.0, 2.5]).value == 3.5

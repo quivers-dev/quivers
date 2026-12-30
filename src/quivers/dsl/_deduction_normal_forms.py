@@ -6,9 +6,7 @@ term's syntax (`quivers.qiec._slot_normal_forms`). `attach_normal_forms`
 states that in the deduction's rule presentation: the labels of the
 normalizing constructors, and for each syntax sort their slots reach, the
 computation the syntax generates to normalize its terms
-(``Sig.S.normalize``). `elaborate_normal_form` builds the computation by
-which the generated chart stores an item: ``D.normal(item)`` rebuilds the
-item with its normalized slots' terms normalized.
+(``Sig.S.normalize``).
 
 A slot is read through its type. A sort of a syntax that generates a
 normalizer is normalized whole, since the normalizer of a sort normalizes
@@ -23,7 +21,7 @@ form to a term that is not one.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import didactic.api as dx
@@ -35,18 +33,12 @@ from quivers.dsl.deduction_data import NORMALIZED, TERMS_OPTION, term_reading
 from quivers.qiec._models import QiecModel
 from quivers.qiec._slot_normal_forms import SlotNormalForms
 from quivers.qiec.identifiers import ComputationId, FamilyId
-from quivers.qiec.module import NamedComputation
-from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.rules import schematic_variables
-from quivers.qiec.terms import Call, Computation, Local, Return, Value, Var
-from quivers.qiec.types import IndexConstructor, IndexTerm, TypeExpr
+from quivers.qiec.types import IndexConstructor, IndexTerm
 
 if TYPE_CHECKING:
-    from quivers.dsl.deduction_elaboration import _Context, _DataType, _System
+    from quivers.dsl.deduction_elaboration import _DataType, _System
     from quivers.dsl.qiec_lowering import _Elaborator
-
-NORMAL_FORM = "normal"
-"""The suffix of the computations that normalize an item's slots."""
 
 
 class SortNormalizer(QiecModel):
@@ -339,222 +331,9 @@ def _reached(
     return reached
 
 
-def normalized_types(system: _System) -> tuple[TypeExpr, ...]:
-    """The types whose values a chart rebuilds with their slots normalized.
-
-    Parameters
-    ----------
-    system : _System
-        The deduction, its normalized slots attached.
-
-    Returns
-    -------
-    tuple of TypeExpr
-        The item type, then each data type a normalized slot reaches that
-        is no syntax sort and holds terms of a normalized one; none when no
-        slot normalizes.
-    """
-    normal_forms = system.normal_forms
-    if not normal_forms:
-        return ()
-    normalizers = dict(normal_forms.normalizers)
-    # the data types that hold a normalized term at some depth
-    holding = {
-        data.key for data in system.data.values() if _family(data) in normalizers
-    }
-    grown = True
-    while grown:
-        grown = False
-        for data in system.data.values():
-            if data.key not in holding and any(
-                (inner := system.data_of(field)) is not None and inner.key in holding
-                for _, fields in data.fields
-                for field in fields
-            ):
-                holding.add(data.key)
-                grown = True
-    return (
-        system.item,
-        *(
-            data.type
-            for data in system.data.values()
-            if data.key in holding and _family(data) not in normalizers
-        ),
-    )
-
-
-def elaborate_normal_form(
-    context: _Context, signature: ComputationSignature, type_: TypeExpr
-) -> NamedComputation:
-    """An item, or a data value, with the terms its slots normalize normalized.
-
-    An item is rebuilt by its constructor's reading: every item in its
-    slots by that item's own, and the data in its slots when the
-    constructor states ``terms=normalized``. A data value is rebuilt with
-    every syntax term it holds normalized.
-
-    Parameters
-    ----------
-    context : _Context
-        The deduction's term builders.
-    signature : ComputationSignature
-        The computation's registered signature.
-    type_ : TypeExpr
-        The item type, or one of the data types of `normalized_types`.
-
-    Returns
-    -------
-    NamedComputation
-        The computation.
-    """
-    system = context.system
-    normalizers = dict(system.normal_forms.normalizers)
-    normalized = frozenset(system.normal_forms.normalized)
-    rebuilt = frozenset(
-        data.key
-        for type_ in normalized_types(system)
-        if (data := system.data_of(type_)) is not None
-    )
-    term = Local(name="term", type=type_)
-
-    def normal(field: Local, reading: bool) -> Computation | None:
-        """The computation of a field's normal form, or ``None`` to keep it.
-
-        Parameters
-        ----------
-        field : Local
-            The field.
-        reading : bool
-            Whether the constructor that holds it normalizes its data.
-
-        Returns
-        -------
-        Computation or None
-            The call, or ``None`` for a field nothing in which normalizes.
-        """
-        if field.type == system.item:
-            return context.call(system.name(NORMAL_FORM), (Var(local=field),))
-        data = system.data_of(field.type)
-        if data is None or not reading:
-            return None
-        computation = normalizers.get(_family(data))
-        if computation is not None:
-            return _normalize(context, computation, Var(local=field))
-        if data.key in rebuilt:
-            return context.call(
-                system.data_name(data, NORMAL_FORM), (Var(local=field),)
-            )
-        return None
-
-    def rebuild(symbol: str) -> Callable[[tuple[Local, ...]], Computation]:
-        """The branch rebuilding one constructor's application.
-
-        Parameters
-        ----------
-        symbol : str
-            The constructor's symbol or label.
-
-        Returns
-        -------
-        Callable[[tuple[Local, ...]], Computation]
-            The branch body builder.
-        """
-        reading = type_ != system.item or symbol in normalized
-
-        def body(fields: tuple[Local, ...]) -> Computation:
-            """Normalize the fields in order and apply the constructor.
-
-            Parameters
-            ----------
-            fields : tuple[Local, ...]
-                The fields.
-
-            Returns
-            -------
-            Computation
-                The rebuilt value.
-            """
-
-            def rest(position: int, values: tuple[Value, ...]) -> Computation:
-                """Normalize the fields from a position on.
-
-                Parameters
-                ----------
-                position : int
-                    The next field.
-                values : tuple[Value, ...]
-                    The fields before it, normalized.
-
-                Returns
-                -------
-                Computation
-                    The rebuilt value.
-                """
-                if position == len(fields):
-                    return Return(value=context.constructor(symbol, values))
-                field = fields[position]
-                first = normal(field, reading)
-                if first is None:
-                    return rest(position + 1, (*values, Var(local=field)))
-                return context.bind(
-                    "normal",
-                    field.type,
-                    first,
-                    lambda local: rest(position + 1, (*values, Var(local=local))),
-                )
-
-            return rest(0, ())
-
-        return body
-
-    body = context.case(
-        Var(local=term),
-        type_,
-        {symbol: rebuild(symbol) for symbol in system.term_constructors(type_)},
-        lambda: Return(value=Var(local=term)),
-        *context.term_path(NORMAL_FORM, type_),
-        of=type_,
-    )
-    return context.computation(signature, (term,), body)
-
-
-def _normalize(context: _Context, computation: ComputationId, term: Value) -> Call:
-    """Call a syntax sort's generated normalizer.
-
-    Parameters
-    ----------
-    context : _Context
-        The deduction's term builders.
-    computation : ComputationId
-        The normalizer.
-    term : Value
-        A term of the sort.
-
-    Returns
-    -------
-    Call
-        The call.
-    """
-    signature = context.elaborator.registry.computations[computation]
-    return Call(
-        callee=signature.id,
-        name=signature.name,
-        static_arguments=(),
-        arguments=(term,),
-        result_type=signature.result,
-        effects=signature.effects,
-        origin=context.elaborator._origin(
-            context.system.decl, (*context.path, "calls", signature.name), "call"
-        ),
-    )
-
-
 __all__ = [
-    "NORMAL_FORM",
     "SortNormalizer",
     "attach_normal_forms",
-    "elaborate_normal_form",
-    "normalized_types",
     "reads_normal_forms",
     "slot_normal_forms",
 ]

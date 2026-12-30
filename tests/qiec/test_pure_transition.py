@@ -346,7 +346,7 @@ def test_target_stages_keep_legacy_small_artifacts_and_execute_the_pyro_source()
     assert (
         pyro.artifact_digest
         == sha256(pyro_artifact).hexdigest()
-        == "5bb0c49b2015b1e3d34bdbbeb16648cd41d9102f162b13c906c6dd8cd7d7e000"
+        == "7a449fc9ec2b0c6ffd11d83892808538741950f627bf19be90e8819dc3858bb0"
     )
     namespace = {}
     exec(pyro_artifact, namespace)

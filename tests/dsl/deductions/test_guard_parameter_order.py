@@ -34,7 +34,7 @@ deduction Counted[W = std.semiring.Boolean] : Domain -> Domain
 define reaches(k : Int) : Bool !{{}} =
     let shape = Pair(Pair(Leaf("a"), Leaf("b")), Leaf("c"))
     let facts = Counted.weighted_cons(Counted.ins(k, shape), true, Counted.weighted_nil)
-    let found <- Counted.Certificate.search(facts, Counted.done({goal}), 1000, 100000)
+    let found <- Counted.Certificate.search(facts, Counted.done({goal}), 1000, 100000, Counted.SearchOrder.Earliest)
     case found
         Counted.WitnessResult.Proved(_) =>
             return true

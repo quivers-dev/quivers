@@ -309,7 +309,7 @@ def test_programs_score_complex_draws_in_both_runtimes(
 _DEGREES = """object Dim : FinSet 2
 object One : FinSet 1
 
-program wishart(df : Real, scale : Complex[Fin 2, Fin 2], w : Complex[Fin 2, Fin 2]) : One -> One
+program wishart(df : Real, scale : Complex[Fin 2, Fin 2], w : Complex[Fin 2, Fin 2]) : One -> Complex 1
     observe w <- LAW
     return w
 
@@ -364,7 +364,7 @@ def test_degrees_of_freedom_per_law_score_beside_a_batch_of_complex_scales():
     compiled = loads(
         "object One : FinSet 1\n\n"
         "program wishart(df : Real[Fin 2], scale : Complex[Fin 2, Fin 2, Fin 2], "
-        "w : Complex[Fin 2, Fin 2, Fin 2]) : One -> One\n"
+        "w : Complex[Fin 2, Fin 2, Fin 2]) : One -> Complex 1\n"
         "    observe w <- Independent(base=ComplexWishart(df=df, "
         "covariance_matrix=scale), reinterpreted_batch_ndims=1)\n"
         "    return w\n\nexport wishart\n"
@@ -400,7 +400,7 @@ def test_weights_read_beside_a_complex_scale_are_real():
     compiled = loads(
         "object One : FinSet 1\n\n"
         "program mixed(p : Real[Fin 2], scale : Complex[Fin 2, Fin 2], "
-        "w : Complex[Fin 2, Fin 2]) : One -> One\n"
+        "w : Complex[Fin 2, Fin 2]) : One -> Complex 1\n"
         "    observe w <- Mixture(weights=p, components=["
         "ComplexWishart(df=3.5, covariance_matrix=scale), "
         "ComplexWishart(df=5.0, covariance_matrix=scale)])\n"
@@ -451,7 +451,7 @@ def test_a_complex_law_is_not_pushed_through_a_real_bijection(
     observed = f", w : {value}" if statement.startswith("observe") else ""
     source = (
         "object One : FinSet 1\n\n"
-        f"program pushed({inputs}{observed}) : One -> One\n"
+        f"program pushed({inputs}{observed}) : One -> Complex 1\n"
         f"    {statement} Transformed(base={law}, transforms=[{transform}])\n"
         "    return w\n\nexport pushed\n"
     )

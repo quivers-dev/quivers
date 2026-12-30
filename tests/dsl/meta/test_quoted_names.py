@@ -247,6 +247,13 @@ meta define cased(x : String, s : Seq[String]) : SynValue !{} =
         SeqNil =>
             return ValueString(x)
 
+meta define captured(image : String, label : String, hidden : String) : SynValue !{} =
+    inner(label)
+where
+    define inner(hidden : String) : SynValue !{} =
+        let constructor = image
+        direct(constructor, hidden)
+
 meta define outer(p : String, q : String) : SynValue !{} =
     inner(q)
 where
@@ -266,5 +273,7 @@ def test_name_parameters_follow_values_into_quoted_name_positions() -> None:
         "shadowed": (),
         "cased": (),
         "outer": (1,),
+        "captured": (0,),
     }
     assert names.local_computations["outer"]["inner"].names == (0,)
+    assert names.local_computations["captured"]["inner"].names == ()

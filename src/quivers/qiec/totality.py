@@ -18,14 +18,29 @@ sufficient condition, sound and incomplete, in the style of the
 
 Sizes are those of the structural (subterm) order on constructor values,
 which is well founded because a value is a finite tree: a field of a
-constructor value is strictly smaller than the value. A call's
-*size-change graph* relates each parameter of the caller to each parameter
-of the callee: the argument passed is strictly smaller than the caller's
-parameter (a field bound by a `case` on it), no larger (the parameter
-itself), or unrelated (no edge). By the size-change principle, an infinite
+constructor value is strictly smaller than the value, and so is a
+component of a tuple. A call's *size-change graph* relates each parameter
+of the caller to each parameter of the callee: the argument passed is
+strictly smaller than the caller's parameter (a field bound by a `case` on
+it), no larger (the parameter itself), or unrelated (no edge). A parameter
+of a product type counts as one parameter for each component, at any
+depth, so arguments passed together in a tuple are followed as arguments
+passed one by one are. By the size-change principle, an infinite
 sequence of calls would make some value descend forever, which no value
 can, when every idempotent graph from a computation to itself in the
 composition closure of the graphs has a strict edge from a parameter to
+itself.
+
+The check reads first-order bodies. In the first-order form of a program
+(`quivers.qiec.elimination`) a function value is a constructor of a
+generated family whose fields are the values the function captures, and an
+application is a `case` on it that calls the body of the function it finds.
+A captured value, a function included, is therefore a field, strictly
+smaller than the function that captures it, and a cycle of calls through
+function values is judged as every other cycle is. The argument needs no
+condition on the types of the functions: a run builds each function value
+from values it has already built, so such a value is a finite tree also
+when a family has a constructor that takes a function of the family
 itself.
 
 The graphs are read by an abstract interpretation of each body, so a
@@ -38,19 +53,29 @@ field, strictly smaller than the argument, at the call that unwraps it.
 The result of a call that is part of a cycle, of an abstract computation,
 of a primitive, or of a loop is unrelated to every parameter, so a
 decrease hidden behind a body the compiler does not see is never counted.
+
+What a call outside every cycle may return depends only on its callee and
+its abstract arguments, so one check interprets each such pair once. A
+computation proved total keeps the proof, with every declaration the
+proof read. A later check that finds equal declarations uses it, whichever
+module they come from, and one that finds any of them changed proves the
+computation again.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections import OrderedDict
+from collections.abc import Iterable, Iterator, Mapping
+from itertools import count
 from types import MappingProxyType
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
+from quivers.qiec.axes import product_components
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.identifiers import ComputationId, ConstructorId
-from quivers.qiec.module import NamedComputation
+from quivers.qiec.module import NamedComputation, called_computations
 from quivers.qiec.terms import (
     ApplyPure,
     Bind,
@@ -74,26 +99,11 @@ from quivers.qiec.terms import (
     VariantCase,
     Var,
 )
+from quivers.qiec.types import TypeExpr
 
 
 class TotalityError(ValueError):
     """A computation the size-change check does not prove total."""
-
-
-class Bound(dx.Model):
-    """A size bound of a value by a parameter of the computation it is in.
-
-    Parameters
-    ----------
-    position : int
-        The parameter's position.
-    strict : bool
-        Whether the value is strictly smaller than the parameter, rather
-        than no larger.
-    """
-
-    position: int
-    strict: bool
 
 
 class Edge(dx.Model):
@@ -102,9 +112,10 @@ class Edge(dx.Model):
     Parameters
     ----------
     source : int
-        A parameter position of the calling computation.
+        A parameter position of the calling computation, each component of
+        a parameter of a product type at a position of its own.
     target : int
-        A parameter position of the called computation.
+        A parameter position of the called computation, counted alike.
     strict : bool
         Whether the argument at ``target`` is strictly smaller than the
         caller's parameter at ``source``, rather than no larger.
@@ -115,20 +126,23 @@ class Edge(dx.Model):
     strict: bool
 
 
-class _Unrelated(dx.Model):
+class _Unrelated(ValueModel):
     """A value of no known size relation to the caller's parameters."""
 
 
-class _Related(dx.Model):
+class _Related(ValueModel):
     """A value bounded by some of the caller's parameters.
 
     Parameters
     ----------
-    bounds : frozenset of Bound
-        Its bounds, every one of which holds.
+    smaller : frozenset of int
+        The positions of the parameters it is strictly smaller than.
+    within : frozenset of int
+        The positions of the parameters it is no larger than.
     """
 
-    bounds: frozenset[Bound]
+    smaller: frozenset[int] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    within: frozenset[int] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class _Built(ValueModel):
@@ -178,15 +192,22 @@ type _Abstract = _Unrelated | _Related | _Built | _Tuple | _Injected
 _UNRELATED = _Unrelated()
 
 
+type _CallKey = tuple[ComputationId, tuple[_Abstract, ...]]
+"""A callee outside every cycle and its abstract arguments."""
+
+type Caller = ComputationId | str
+"""What a size-change graph relates: a computation, or a judgment by name."""
+
+
 class SizeChange(ValueModel):
     """The size-change graph of a sequence of calls.
 
     Parameters
     ----------
-    source : ComputationId
-        The computation the sequence starts in.
-    target : ComputationId
-        The computation it calls last.
+    source : ComputationId or str
+        The computation or judgment the sequence starts in.
+    target : ComputationId or str
+        The one it calls last.
     edges : frozenset of Edge
         The edges; at most one relates a pair of positions, the strict one
         when both hold.
@@ -195,10 +216,10 @@ class SizeChange(ValueModel):
         target last, for the refusal.
     """
 
-    source: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    target: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    edges: frozenset[Edge]
-    path: tuple[str, ...]
+    source: Caller = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    target: Caller = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    edges: frozenset[Edge] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    path: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def then(self, other: SizeChange) -> SizeChange:
         """The graph of this sequence followed by another.
@@ -252,7 +273,50 @@ class SizeChange(ValueModel):
         return any(edge.strict and edge.source == edge.target for edge in self.edges)
 
 
-type _GraphKey = tuple[ComputationId, ComputationId, frozenset[Edge]]
+type _GraphKey = tuple[Caller, Caller, frozenset[Edge]]
+
+
+def loops_without_descent(calls: Iterable[SizeChange]) -> tuple[SizeChange, ...]:
+    """The idempotent loops of a call graph along which nothing decreases.
+
+    By the size-change principle every sequence of calls is finite when
+    there is none.
+
+    Parameters
+    ----------
+    calls : iterable of SizeChange
+        The graph of every call.
+
+    Returns
+    -------
+    tuple of SizeChange
+        Each graph of the composition closure from a node to itself that is
+        idempotent and has no strict edge from a position to itself, the
+        shortest path first.
+    """
+    steps = tuple({graph.key: graph for graph in calls}.values())
+    closure: dict[_GraphKey, SizeChange] = {graph.key: graph for graph in steps}
+    frontier = list(closure.values())
+    while frontier:
+        newer: list[SizeChange] = []
+        for first in frontier:
+            for second in steps:
+                if second.source != first.target:
+                    continue
+                composed = first.then(second)
+                if composed.key not in closure:
+                    closure[composed.key] = composed
+                    newer.append(composed)
+        frontier = newer
+    return tuple(
+        graph
+        for graph in sorted(
+            closure.values(), key=lambda item: (len(item.path), item.path)
+        )
+        if graph.source == graph.target
+        and graph.then(graph).key == graph.key
+        and not graph.descends
+    )
 
 
 def _edges(relation: Mapping[tuple[int, int], bool]) -> frozenset[Edge]:
@@ -274,7 +338,27 @@ def _edges(relation: Mapping[tuple[int, int], bool]) -> frozenset[Edge]:
     )
 
 
-def _bounds(value: _Abstract) -> frozenset[Bound]:
+def _related(smaller: frozenset[int], within: frozenset[int]) -> _Abstract:
+    """The abstract value of a value of unknown shape with these bounds.
+
+    Parameters
+    ----------
+    smaller : frozenset of int
+        The parameters it is strictly smaller than.
+    within : frozenset of int
+        The parameters it is no larger than.
+
+    Returns
+    -------
+    _Abstract
+        The related value, or the unrelated one when nothing bounds it.
+    """
+    if not smaller and not within:
+        return _UNRELATED
+    return _Related(smaller=smaller, within=within)
+
+
+def _bounds(value: _Abstract) -> tuple[frozenset[int], frozenset[int]]:
     """The size bounds of an abstract value, none unless it is related.
 
     Parameters
@@ -284,18 +368,17 @@ def _bounds(value: _Abstract) -> frozenset[Bound]:
 
     Returns
     -------
-    frozenset of Bound
-        Its bounds. An injection into a sum adds one node to its element,
+    tuple of frozenset of int
+        The parameters it is strictly smaller than, and those it is no
+        larger than. An injection into a sum adds one node to its element,
         so it is no larger than every parameter its element is strictly
         smaller than.
     """
     if isinstance(value, _Injected):
-        return frozenset(
-            Bound(position=bound.position, strict=False)
-            for bound in _bounds(value.payload)
-            if bound.strict
-        )
-    return value.bounds if isinstance(value, _Related) else frozenset()
+        return frozenset(), _bounds(value.payload)[0]
+    if isinstance(value, _Related):
+        return value.smaller, value.within
+    return frozenset(), frozenset()
 
 
 def _field_of(value: _Abstract) -> _Abstract:
@@ -312,18 +395,100 @@ def _field_of(value: _Abstract) -> _Abstract:
         A value strictly smaller than every parameter the scrutinee is
         bounded by, since a field is a proper subterm of its value.
     """
-    bounds = _bounds(value)
-    if not bounds:
-        return _UNRELATED
-    return _Related(
-        bounds=frozenset(
-            Bound(position=bound.position, strict=True) for bound in bounds
-        )
-    )
+    smaller, within = _bounds(value)
+    return _related(smaller | within, frozenset())
+
+
+def _component(value: _Abstract, position: int) -> _Abstract:
+    """The abstract value of a component of a tuple, or a field of a record.
+
+    Parameters
+    ----------
+    value : _Abstract
+        The tuple or the record.
+    position : int
+        The component.
+
+    Returns
+    -------
+    _Abstract
+        The component when the value's parts are known, and otherwise a
+        value strictly smaller than every parameter that bounds the whole.
+    """
+    if isinstance(value, _Tuple):
+        return value.items[position]
+    if isinstance(value, _Built):
+        return value.fields[position]
+    return _field_of(value)
+
+
+def _parameter(type_: TypeExpr, positions: Iterator[int]) -> _Abstract:
+    """The abstract value of a parameter at the start of a body.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The parameter's type.
+    positions : Iterator[int]
+        The positions not yet taken, in order.
+
+    Returns
+    -------
+    _Abstract
+        For a product, the tuple of its components' values, each at
+        positions of its own; for any other type, the next position itself.
+    """
+    components = product_components(type_)
+    if components is not None:
+        return _Tuple(items=tuple(_parameter(item, positions) for item in components))
+    return _Related(smaller=frozenset(), within=frozenset({next(positions)}))
+
+
+def _spread(value: _Abstract, type_: TypeExpr) -> Iterator[_Abstract]:
+    """The parts of an argument, one for each position of its parameter.
+
+    Parameters
+    ----------
+    value : _Abstract
+        The argument.
+    type_ : TypeExpr
+        The parameter's type.
+
+    Yields
+    ------
+    _Abstract
+        The argument itself, or for a product each component's parts, in
+        the order in which `_parameter` numbers the positions.
+    """
+    components = product_components(type_)
+    if components is None:
+        yield value
+        return
+    for position, component in enumerate(components):
+        yield from _spread(_component(value, position), component)
+
+
+def _distinct(values: Iterable[_Abstract]) -> tuple[_Abstract, ...]:
+    """The values of several paths, each once.
+
+    Two paths that return one abstract value are continued alike, so the
+    continuation is read once for both.
+
+    Parameters
+    ----------
+    values : iterable of _Abstract
+        One value per path.
+
+    Returns
+    -------
+    tuple of _Abstract
+        Each distinct value, in order of first occurrence.
+    """
+    return tuple(dict.fromkeys(values))
 
 
 class _Interpreter:
-    """The abstract interpretation of the bodies of one component of calls.
+    """The abstract interpretation of the bodies one check reads.
 
     Parameters
     ----------
@@ -335,8 +500,6 @@ class _Interpreter:
     abstract : frozenset of ComputationId
         The abstract computations of a checking program; the result of a
         call of one is unrelated.
-    component : frozenset of ComputationId
-        The component whose calls are recorded.
     """
 
     def __init__(
@@ -344,15 +507,42 @@ class _Interpreter:
         computations: Mapping[ComputationId, NamedComputation],
         cyclic: frozenset[ComputationId],
         abstract: frozenset[ComputationId],
-        component: frozenset[ComputationId],
     ) -> None:
         self.computations = computations
         self.cyclic = cyclic
         self.abstract = abstract
-        self.component = component
+        self.component: frozenset[ComputationId] = frozenset()
         self.caller: NamedComputation | None = None
         self.owner: list[str] = []
         self.calls: list[SizeChange] = []
+        self.results: dict[_CallKey, tuple[_Abstract, ...]] = {}
+
+    def size_changes(
+        self, component: frozenset[ComputationId]
+    ) -> tuple[SizeChange, ...]:
+        """The size-change graph of every call within one component.
+
+        Parameters
+        ----------
+        component : frozenset of ComputationId
+            A strongly connected component of the call graph.
+
+        Returns
+        -------
+        tuple of SizeChange
+            The graphs, in the order the bodies make the calls.
+
+        Raises
+        ------
+        TotalityError
+            If a body uses a form whose termination the check does not
+            follow.
+        """
+        self.component = component
+        self.calls = []
+        for identity in sorted(component, key=str):
+            self.interpret(self.computations[identity])
+        return tuple(self.calls)
 
     def interpret(self, caller: NamedComputation) -> None:
         """Record the size-change graph of every call a body makes in the component.
@@ -365,13 +555,12 @@ class _Interpreter:
         """
         self.caller = caller
         self.owner = [caller.name]
+        positions = count()
         self.computation(
             caller.body,
             {
-                parameter: _Related(
-                    bounds=frozenset({Bound(position=position, strict=False)})
-                )
-                for position, parameter in enumerate(caller.parameters)
+                parameter: _parameter(parameter.type, positions)
+                for parameter in caller.parameters
             },
         )
 
@@ -406,10 +595,7 @@ class _Interpreter:
                 position=value.position, payload=self.value(value.payload, env)
             )
         if isinstance(value, Projection):
-            whole = self.value(value.value, env)
-            if isinstance(whole, _Tuple):
-                return whole.items[value.position]
-            return _UNRELATED
+            return _component(self.value(value.value, env), value.position)
         if isinstance(value, LetValue):
             inner = dict(env)
             for binding in value.bindings:
@@ -432,7 +618,7 @@ class _Interpreter:
         Returns
         -------
         tuple of _Abstract
-            The value returned along each path through it.
+            Each distinct value returned along a path through it.
 
         Raises
         ------
@@ -445,11 +631,13 @@ class _Interpreter:
             results: list[_Abstract] = []
             for first in self.computation(term.first, env):
                 results.extend(self.computation(term.then, {**env, term.binder: first}))
-            return tuple(results)
+            return _distinct(results)
         if isinstance(term, If):
-            return (
-                *self.computation(term.then, env),
-                *self.computation(term.otherwise, env),
+            return _distinct(
+                (
+                    *self.computation(term.then, env),
+                    *self.computation(term.otherwise, env),
+                )
             )
         if isinstance(term, Case):
             scrutinee = self.value(term.scrutinee, env)
@@ -468,7 +656,7 @@ class _Interpreter:
                 isinstance(scrutinee, _Built) and term.branch(scrutinee.constructor)
             ):
                 results.extend(self.computation(term.otherwise, env))
-            return tuple(results)
+            return _distinct(results)
         if isinstance(term, SumCase):
             scrutinee = self.value(term.scrutinee, env)
             results = []
@@ -482,14 +670,14 @@ class _Interpreter:
                 results.extend(
                     self.computation(summand.body, {**env, summand.binder: payload})
                 )
-            return tuple(results)
+            return _distinct(results)
         if isinstance(term, VariantCase):
             payload = _field_of(self.value(term.scrutinee, env))
             results = []
             for alternative in term.branches:
                 inner = {**env, alternative.binder: payload}
                 results.extend(self.computation(alternative.body, inner))
-            return tuple(results)
+            return _distinct(results)
         if isinstance(term, Traverse):
             self.computation(term.body, {**env, term.binder: _UNRELATED})
             return (_UNRELATED,)
@@ -512,6 +700,10 @@ class _Interpreter:
     ) -> tuple[_Abstract, ...]:
         """Record a call into the component, and interpret any other callee.
 
+        A callee outside every cycle never calls back into the component,
+        so interpreting it records nothing and its results are those of
+        its first interpretation at the same arguments.
+
         Parameters
         ----------
         term : Call or ApplyPure
@@ -532,14 +724,20 @@ class _Interpreter:
             self.calls.append(_graph(self.caller, term, self.computations, arguments))
         if term.callee in self.cyclic or term.callee in self.abstract:
             return (_UNRELATED,)
+        key = (term.callee, arguments)
+        kept = self.results.get(key)
+        if kept is not None:
+            return kept
         callee = self.computations[term.callee]
         self.owner.append(callee.name)
         try:
-            return self.computation(
+            results = self.computation(
                 callee.body, dict(zip(callee.parameters, arguments, strict=True))
             )
         finally:
             self.owner.pop()
+        self.results[key] = results
+        return results
 
 
 def _callees(computation: NamedComputation) -> frozenset[ComputationId]:
@@ -561,7 +759,6 @@ def _callees(computation: NamedComputation) -> frozenset[ComputationId]:
         If its body builds a function value, whose applications the check
         does not follow.
     """
-    found: set[ComputationId] = set()
     pending: list[HeldValue] = [computation.body]
     while pending:
         node = pending.pop()
@@ -570,13 +767,11 @@ def _callees(computation: NamedComputation) -> frozenset[ComputationId]:
                 f"{computation.name!r} builds a function value, whose "
                 "termination the totality check does not follow"
             )
-        if isinstance(node, Call | ApplyPure):
-            found.add(node.callee)
         if isinstance(node, tuple):
             pending.extend(node)
         elif isinstance(node, dx.Model):
             pending.extend(getattr(node, name) for name in type(node).__field_specs__)
-    return frozenset(found)
+    return called_computations(computation.body)
 
 
 def _components(
@@ -635,32 +830,6 @@ def _components(
     return components
 
 
-def _called(computation: NamedComputation) -> frozenset[ComputationId]:
-    """The computations a body calls, without judging its forms.
-
-    Parameters
-    ----------
-    computation : NamedComputation
-        The computation.
-
-    Returns
-    -------
-    frozenset of ComputationId
-        The callee of every call in its body.
-    """
-    found: set[ComputationId] = set()
-    pending: list[HeldValue] = [computation.body]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, Call | ApplyPure):
-            found.add(node.callee)
-        if isinstance(node, tuple):
-            pending.extend(node)
-        elif isinstance(node, dx.Model):
-            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
-    return frozenset(found)
-
-
 def recursive_computations(
     roots: Iterable[NamedComputation],
     computations: Mapping[ComputationId, NamedComputation],
@@ -690,7 +859,7 @@ def recursive_computations(
         identity = pending.pop()
         if identity in graph or identity not in known:
             continue
-        graph[identity] = _called(known[identity])
+        graph[identity] = called_computations(known[identity].body)
         pending.extend(graph[identity])
     return frozenset(
         member
@@ -715,20 +884,29 @@ def _graph(
     call : Call or ApplyPure
         The call.
     computations : Mapping[ComputationId, NamedComputation]
-        Every computation, for the callee's name.
+        Every computation, for the callee's name and parameters.
     arguments : tuple of _Abstract
         The abstract value of each argument.
 
     Returns
     -------
     SizeChange
-        The edges from the caller's parameters to the callee's.
+        The edges from the caller's parameters to the callee's, each
+        product counted as its components.
     """
     relation: dict[tuple[int, int], bool] = {}
-    for target, argument in enumerate(arguments):
-        for bound in _bounds(argument):
-            key = (bound.position, target)
-            relation[key] = relation.get(key, False) or bound.strict
+    parameters = computations[call.callee].parameters
+    parts = (
+        part
+        for parameter, argument in zip(parameters, arguments, strict=True)
+        for part in _spread(argument, parameter.type)
+    )
+    for target, argument in enumerate(parts):
+        smaller, within = _bounds(argument)
+        for source in within:
+            relation[source, target] = False
+        for source in smaller:
+            relation[source, target] = True
     return SizeChange(
         source=caller.id,
         target=call.callee,
@@ -737,12 +915,176 @@ def _graph(
     )
 
 
+_DECLARATIONS: OrderedDict[NamedComputation, NamedComputation] = OrderedDict()
+"""One declaration for each value a check has read, the one read last at the end."""
+
+_HELD = 8192
+"""How many declarations are held; the one read longest ago goes first."""
+
+_SHARED = "_quivers_shared_declaration"
+"""Where a declaration keeps the equal one in `_DECLARATIONS`."""
+
+_PROOF = "_quivers_totality_proof"
+"""Where a declaration of `_DECLARATIONS` keeps the proof that it is total."""
+
+
+def _shared(computation: NamedComputation) -> NamedComputation:
+    """The one declaration that stands for every declaration equal to this one.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        A declaration.
+
+    Returns
+    -------
+    NamedComputation
+        The first equal declaration a check read, or the declaration itself.
+        Two declarations are equal when every field is, body included.
+        One no longer held is replaced by the next equal one, which has no
+        proof yet.
+    """
+    kept = computation.__dict__.get(_SHARED)
+    if isinstance(kept, NamedComputation):
+        return kept
+    shared = _DECLARATIONS.setdefault(computation, computation)
+    _DECLARATIONS.move_to_end(computation)
+    if len(_DECLARATIONS) > _HELD:
+        _DECLARATIONS.popitem(last=False)
+    if shared is not computation:
+        computation.__dict__[_SHARED] = shared
+    return shared
+
+
+class _Proof(ValueModel):
+    """The proof that a computation is total, with all that it read.
+
+    Parameters
+    ----------
+    reads : tuple of NamedComputation
+        The shared declaration (`_shared`) of the computation and of every
+        computation it reaches, up to the abstract ones.
+    abstract : frozenset of ComputationId
+        The abstract computations they call.
+    cyclic : frozenset of ComputationId
+        Those of ``reads`` that lie on a cycle of calls.
+    """
+
+    reads: tuple[NamedComputation, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    abstract: frozenset[ComputationId] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    cyclic: frozenset[ComputationId] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def holds(
+        self,
+        computations: Mapping[ComputationId, NamedComputation],
+        abstract: frozenset[ComputationId],
+    ) -> bool:
+        """Whether a check would read what the proof read.
+
+        Parameters
+        ----------
+        computations : Mapping[ComputationId, NamedComputation]
+            The computations of the check, by identity.
+        abstract : frozenset of ComputationId
+            Those it takes as abstract.
+
+        Returns
+        -------
+        bool
+            True when each declaration read equals the check's and is not
+            abstract in it, and each computation taken as abstract is.
+        """
+        if not self.abstract <= abstract:
+            return False
+        for read in self.reads:
+            held = computations.get(read.id)
+            if held is None or read.id in abstract or _shared(held) is not read:
+                return False
+        return True
+
+
+class _Proved:
+    """The computations one check has shown total.
+
+    Parameters
+    ----------
+    computations : Mapping[ComputationId, NamedComputation]
+        The computations of the check, by identity.
+    abstract : frozenset of ComputationId
+        Those it takes as abstract.
+    """
+
+    def __init__(
+        self,
+        computations: Mapping[ComputationId, NamedComputation],
+        abstract: frozenset[ComputationId],
+    ) -> None:
+        self.computations = computations
+        self.abstract = abstract
+        self.total: set[ComputationId] = set()
+        self.cyclic: set[ComputationId] = set()
+
+    def reuse(self, computation: NamedComputation) -> bool:
+        """Take the proof an equal declaration keeps, when it holds here.
+
+        Parameters
+        ----------
+        computation : NamedComputation
+            A computation of the check.
+
+        Returns
+        -------
+        bool
+            True when there is a proof and it read what this check would.
+        """
+        proof = _shared(computation).__dict__.get(_PROOF)
+        if not isinstance(proof, _Proof) or not proof.holds(
+            self.computations, self.abstract
+        ):
+            return False
+        self.total.update(read.id for read in proof.reads)
+        self.cyclic.update(proof.cyclic)
+        return True
+
+    def keep(self, component: frozenset[ComputationId]) -> None:
+        """Keep the proof of a component on each of its declarations.
+
+        Parameters
+        ----------
+        component : frozenset of ComputationId
+            Computations just proved total that call one another, whose other
+            callees were proved before.
+        """
+        reads: dict[ComputationId, NamedComputation] = {}
+        assumed: set[ComputationId] = set()
+        pending = sorted(component, key=str)
+        while pending:
+            identity = pending.pop()
+            if identity in self.abstract:
+                assumed.add(identity)
+            elif identity not in reads:
+                reads[identity] = _shared(self.computations[identity])
+                pending.extend(called_computations(reads[identity].body))
+        proof = _Proof(
+            reads=tuple(reads.values()),
+            abstract=frozenset(assumed),
+            cyclic=frozenset(self.cyclic & reads.keys()),
+        )
+        for identity in component:
+            reads[identity].__dict__[_PROOF] = proof
+        self.total.update(component)
+
+
 def prove_total(
     roots: Iterable[NamedComputation],
     computations: Mapping[ComputationId, NamedComputation],
     abstract: frozenset[ComputationId] = frozenset(),
 ) -> None:
     """Prove that computations are total, or refuse with the reason.
+
+    A computation is not proved again when an equal declaration was proved
+    total and everything that proof read is equal here; a refusal is always
+    made afresh.
 
     Parameters
     ----------
@@ -762,44 +1104,47 @@ def prove_total(
         check does not follow, or a cycle of calls with no decrease and
         the calls it passes through.
     """
-    known = {**computations, **{root.id: root for root in roots}}
-    graph: dict[ComputationId, frozenset[ComputationId]] = {}
+    roots = tuple(roots)
+    known = MappingProxyType({**computations, **{root.id: root for root in roots}})
+    proved = _Proved(known, abstract)
+    calls: dict[ComputationId, frozenset[ComputationId]] = {}
     pending = [root.id for root in roots]
     while pending:
         identity = pending.pop()
-        if identity in graph or identity in abstract:
+        if identity in calls or identity in abstract or identity in proved.total:
             continue
         computation = known[identity]
+        if proved.reuse(computation):
+            continue
         if computation.type.effects != EMPTY_ROW:
             raise TotalityError(
                 f"{computation.name!r} performs effects, and a total computation "
                 "is pure"
             )
-        graph[identity] = _callees(computation)
-        for callee in graph[identity]:
+        calls[identity] = _callees(computation)
+        for callee in calls[identity]:
             if callee not in known and callee not in abstract:
                 raise TotalityError(
                     f"{computation.name!r} calls a computation whose body is not "
                     "known, so its termination cannot be shown"
                 )
-        pending.extend(graph[identity])
+        pending.extend(calls[identity])
+    graph = {item: calls[item] for item in calls if item not in proved.total}
     components = _components(graph)
-    cyclic = frozenset(
+    proved.cyclic.update(
         member
         for component in components
         for member in component
         if len(component) > 1 or member in graph[member]
     )
-    view = MappingProxyType(known)
+    interpreter = _Interpreter(known, frozenset(proved.cyclic), abstract)
     for component in components:
-        _prove_decreasing(component, view, cyclic, abstract)
+        _prove_decreasing(component, interpreter)
+        proved.keep(component)
 
 
 def _prove_decreasing(
-    component: frozenset[ComputationId],
-    computations: Mapping[ComputationId, NamedComputation],
-    cyclic: frozenset[ComputationId],
-    abstract: frozenset[ComputationId],
+    component: frozenset[ComputationId], interpreter: _Interpreter
 ) -> None:
     """Prove that every cycle within one component of the call graph decreases.
 
@@ -810,12 +1155,8 @@ def _prove_decreasing(
     ----------
     component : frozenset of ComputationId
         A strongly connected component of the call graph.
-    computations : Mapping[ComputationId, NamedComputation]
-        Every computation the check may read.
-    cyclic : frozenset of ComputationId
-        Every computation on some cycle.
-    abstract : frozenset of ComputationId
-        The abstract computations of a checking program.
+    interpreter : _Interpreter
+        The interpretation of the bodies the check reads.
 
     Raises
     ------
@@ -824,32 +1165,18 @@ def _prove_decreasing(
         idempotent size-change graph has no strict self-decrease and the
         calls it passes through.
     """
-    interpreter = _Interpreter(computations, cyclic, abstract, component)
-    for identity in sorted(component, key=str):
-        interpreter.interpret(computations[identity])
-    calls = interpreter.calls
-    closure: dict[_GraphKey, SizeChange] = {graph.key: graph for graph in calls}
-    frontier = list(closure.values())
-    while frontier:
-        newer: list[SizeChange] = []
-        for first in frontier:
-            for second in calls:
-                if second.source != first.target:
-                    continue
-                composed = first.then(second)
-                if composed.key not in closure:
-                    closure[composed.key] = composed
-                    newer.append(composed)
-        frontier = newer
-    for graph in sorted(closure.values(), key=lambda item: (len(item.path), item.path)):
-        if graph.source != graph.target or graph.then(graph).key != graph.key:
-            continue
-        if not graph.descends:
-            raise TotalityError(
-                f"calls {graph.path[1]!r} in a cycle with no decrease "
-                f"({' -> '.join(graph.path)}): no argument along it is a part of "
-                "the value its caller was given"
-            )
+    for graph in loops_without_descent(interpreter.size_changes(component)):
+        raise TotalityError(
+            f"calls {graph.path[1]!r} in a cycle with no decrease "
+            f"({' -> '.join(graph.path)}): no argument along it is a part of "
+            "the value its caller was given"
+        )
 
 
-__all__ = ["TotalityError", "prove_total"]
+__all__ = [
+    "Edge",
+    "SizeChange",
+    "TotalityError",
+    "loops_without_descent",
+    "prove_total",
+]

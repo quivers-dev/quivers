@@ -29,7 +29,10 @@ from quivers.qiec import (
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.foreign import DeductionProofs
 from quivers.qiec.kinds import NAT
+from quivers.qiec.rules import Binding, Rule, RulePresentation
 from quivers.qiec.types import BOOL, INT
+from quivers.stochastic import indexed
+from quivers.stochastic.indexed import guard_holds
 from quivers.stochastic.planning import PlanRecord
 from quivers.transpile import UnsupportedConstruct, transpile
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
@@ -455,7 +458,17 @@ define unreachable() : LogWeight !{} =
 """
 
 
-def test_guard_precedes_weight_evaluation_on_the_checked_fixed_point():
+def test_guard_precedes_weight_evaluation_on_the_checked_fixed_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decided: dict[str, bool] = {}
+
+    def deciding(presentation: RulePresentation, rule: Rule, binding: Binding) -> bool:
+        """Note what each rule's guard answers."""
+        decided[rule.name] = guard_holds(presentation, rule, binding)
+        return decided[rule.name]
+
+    monkeypatch.setattr(indexed, "guard_holds", deciding)
     module = load_source(CHART).qiec
     assert isinstance(module, QiecModule)
     first, second = (deduction_item(module, "Chart", kind) for kind in ("A", "B"))
@@ -467,10 +480,7 @@ def test_guard_precedes_weight_evaluation_on_the_checked_fixed_point():
         axiom_weights=weights.log().unbind(),
         record_trace=True,
     )
-    assert any(
-        event.event == "call.entered" and event.detail["computation"] == "admit"
-        for event in actual.result.trace
-    )
+    assert decided == {"keep": True, "skip": False}
     assert all(
         event.event != "call.entered" or event.detail["computation"] != "unreachable"
         for event in actual.result.trace

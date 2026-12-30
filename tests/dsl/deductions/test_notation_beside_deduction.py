@@ -37,7 +37,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define proves(a : {p}FO.Formula, b : {p}FO.Formula, goal : {p}FO.Formula) : Bool !{{}} =
     let facts = ND.weighted_cons(ND.holds({p}Implies(a, b)), true, ND.weighted_cons(ND.holds(a), true, ND.weighted_nil))
-    let r <- ND.Certificate.search(facts, ND.holds(goal), 100, 10000)
+    let r <- ND.Certificate.search(facts, ND.holds(goal), 100, 10000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true

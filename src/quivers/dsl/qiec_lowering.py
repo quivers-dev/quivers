@@ -39,6 +39,7 @@ from quivers._values import (
     HeldValue,
     ValueModel,
 )
+from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl._fold_cases import fold_case
@@ -89,6 +90,7 @@ from quivers.qiec._deduction_guards import (
     check_total_callees,
     inline_guard_calls,
     reached_callees,
+    reached_declarations,
 )
 from quivers.qiec.rules import RuleError
 from quivers.qiec.canonical import (
@@ -150,13 +152,18 @@ from quivers.qiec.phrases import (
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
 import quivers.dsl.meta.phase as meta_phase
-from quivers.dsl.meta.provenance import GeneratedDeclaration
+from quivers.dsl.meta.provenance import GeneratedDeclaration, canonical_syntax
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
-from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_expr
+from quivers.dsl._list_resumptions import list_resume
+from quivers.dsl.let_expr_traversal import (
+    let_expr_children,
+    scoped_names,
+    substitute_let_expr,
+)
 from quivers.dsl.pure_builtins import (
     BUILTIN_REGISTRY,
     HOST_ONLY_BUILTINS,
@@ -200,10 +207,14 @@ from quivers.dsl._deduction_outcomes import (
     check_outcome_key_bodies,
     declare_outcome_key_computations,
 )
-from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.dsl.structural_elaboration import (
+    _StructuralElaboration,
+    _declare_term_operations,
+)
 from quivers.structural.families import SignatureFamilies, VariableKey
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
+from quivers.dsl._axis_matching import note_written_object
 from quivers.dsl._axis_elaboration import (
     OBSERVED_KERNELS,
     _AxisElaboration,
@@ -235,6 +246,7 @@ from quivers.qiec.index_sort_types import finite_index_sort, static_element
 from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.terms import (
     Apply,
+    ApplyPure,
     FieldProjection,
     FromOrdinal,
     StaticElement,
@@ -247,6 +259,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.module import (
     _strict_closed_subrow,
     _WeakenedComputation,
+    called_computations,
     row_theory,
 )
 from quivers.qiec.hefty import (
@@ -255,7 +268,13 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.elimination import annotated_type
+from quivers.qiec.elimination import (
+    EliminationError,
+    annotated_type,
+    eliminate,
+    higher_order_computations,
+    rewrite,
+)
 from quivers.qiec.types import (
     COMPLEX,
     SCALAR_TYPES,
@@ -265,6 +284,8 @@ from quivers.qiec.types import (
     VariantType,
     fin_extent,
 )
+from quivers.qiec.names import member_name
+from quivers.dsl._postulates import with_rules_postulated
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -774,37 +795,82 @@ def written_names(module: surface.Module) -> frozenset[str]:
     return frozenset(found)
 
 
-def written_callees(body: surface.QiecComputation) -> frozenset[str]:
-    """The computations a body calls, as it writes their names.
+def names_beside(module: surface.Module) -> frozenset[str]:
+    """The dotted names a module writes outside its QIEC statements.
+
+    A member generated on demand is asked for by its name wherever an
+    expression may stand: in the other statements, and in what a module holds
+    beside its statements, such as its tests. Everything the module holds is
+    read but the record of where its names and its imported code come from.
 
     Parameters
     ----------
-    body : surface.QiecComputation
-        A computation's body.
+    module : surface.Module
+        The module.
 
     Returns
     -------
     frozenset of str
-        The callee of every call step of the body.
+        The names, as `written_names` reads them.
+    """
+    return written_names(
+        module.with_(
+            statements=non_qiec_projection(module).statements,
+            imported=None,
+            spellings=None,
+        )
+    )
+
+
+def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
+    """The computations a declaration may call, as it writes their names.
+
+    A computation passed as a function is written as a value, so a name
+    written as a value is given as a callee is. A name that a parameter, a
+    step, a pattern or a function binds denotes that binding wherever it is
+    in scope, whatever computation of the module has the same name, and a
+    path of fields ``x.l`` denotes a part of ``x``. A name the declaration
+    defines locally names that definition in its body and in every other one.
+
+    Parameters
+    ----------
+    declaration : surface.QiecComputationDecl
+        A computation's declaration.
+
+    Returns
+    -------
+    frozenset of str
+        The callee of every call step and the name of every value that is
+        free in its body or in one of its local definitions.
     """
     found: set[str] = set()
     # each visited node is kept alive, so a later node cannot reuse its id
-    seen: dict[int, dx.Model] = {}
-    pending: list[_SyntaxField] = [body]
+    seen: dict[tuple[int, frozenset[str]], dx.Model] = {}
+    pending: list[tuple[_SyntaxField, frozenset[str]]] = [(declaration, frozenset())]
     while pending:
-        value = pending.pop()
+        value, bound = pending.pop()
         if isinstance(value, tuple | list | frozenset):
-            pending.extend(value)
+            pending.extend((item, bound) for item in value)
             continue
         if isinstance(value, dict):
-            pending.extend(value.values())
+            pending.extend((item, bound) for item in value.values())
             continue
-        if not isinstance(value, dx.Model) or id(value) in seen:
+        if not isinstance(value, dx.Model) or (id(value), bound) in seen:
             continue
-        seen[id(value)] = value
-        if isinstance(value, surface.QiecCallComputation):
-            found.add(value.callee)
-        pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+        seen[id(value), bound] = value
+        if isinstance(value, surface.QiecComputationDecl):
+            bound = bound | {local.name for local in value.locals}
+        elif isinstance(value, surface.QiecCallComputation):
+            if value.callee not in bound:
+                found.add(value.callee)
+        elif isinstance(value, surface.LetExprVar):
+            if not bound.intersection((value.name, value.name.partition(".")[0])):
+                found.add(value.name)
+        scopes = scoped_names(value)
+        pending.extend(
+            (getattr(value, name), bound.union(scopes.get(name, ())))
+            for name in type(value).__field_specs__
+        )
     return frozenset(found)
 
 
@@ -825,6 +891,79 @@ class _GuardClosure(ValueModel):
     reached: frozenset[str]
     declarations: dict[str, surface.QiecComputationDecl] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+_Handled = (
+    surface.JudgmentDecl
+    | surface.EncoderDecl
+    | surface.DecoderDecl
+    | surface.LossDecl
+    | surface.DeductionDecl
+    | surface.ProgramDecl
+    | surface.QiecRelationDecl
+    | surface.QiecStringGraphDecl
+)
+"""The declarations whose computations a handler answers."""
+
+_HANDLED_DECLARATIONS: Mapping[type[_Handled], str] = {
+    surface.JudgmentDecl: "judgment",
+    surface.EncoderDecl: "encoder",
+    surface.DecoderDecl: "decoder",
+    surface.LossDecl: "loss",
+    surface.DeductionDecl: "deduction",
+    surface.ProgramDecl: "program",
+    surface.QiecRelationDecl: "relation",
+    surface.QiecStringGraphDecl: "string graph",
+}
+"""What source calls each declaration whose computations a handler answers."""
+
+
+def _handled_kind(statement: surface.Statement) -> str | None:
+    """What source calls a declaration whose computations a handler answers.
+
+    Parameters
+    ----------
+    statement : Statement
+        A declaration.
+
+    Returns
+    -------
+    str or None
+        Its kind, or None when a handler answers none of its computations. A
+        definition that builds a parser is a parser.
+    """
+    if isinstance(statement, surface.DefineDecl):
+        return "parser" if isinstance(statement.expr, surface.ExprParser) else None
+    if isinstance(statement, _Handled):
+        return _HANDLED_DECLARATIONS[type(statement)]
+    return None
+
+
+RULE_FORM_MEMBER = "rule_form"
+"""The member of a computation that is its first-order copy for rules."""
+
+
+class _RuleBodies(ValueModel):
+    """The computations a module's rules evaluate.
+
+    Parameters
+    ----------
+    bodies : tuple of NamedComputation
+        The guards and views, and every computation they reach.
+    sources : dict of str to str
+        For each computation made in place of one the source declares, its
+        name and the name the source gives what it came from.
+    abstract : frozenset of ComputationId
+        Those a checking program states and does not define.
+    """
+
+    bodies: tuple[NamedComputation, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sources: dict[str, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    abstract: frozenset[ComputationId] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -1884,6 +2023,8 @@ def declared_families(
 ) -> DeclaredFamilies:
     """Declare a module's families without checking any computation body.
 
+    What a rule evaluates is held at its type (`with_rules_postulated`).
+
     Parameters
     ----------
     module : surface.Module
@@ -1913,7 +2054,7 @@ def declared_families(
     """
     _refuse_module_statements(module, file_path)
     source = QvrQiecSource(
-        syntax=qiec_projection(module),
+        syntax=qiec_projection(with_rules_postulated(module)),
         module_name=module_name if module_name is not None else _module_name(file_path),
         file_path=file_path,
         elaborate_programs=False,
@@ -1970,7 +2111,7 @@ def declared_payloads(
     """
     _refuse_module_statements(prefix, file_path)
     source = QvrQiecSource(
-        syntax=qiec_projection(prefix),
+        syntax=qiec_projection(with_rules_postulated(prefix)),
         module_name=module_name,
         file_path=file_path,
         elaborate_programs=False,
@@ -2084,7 +2225,7 @@ def prepared_source(
     imported = module.imported
     module = expand_notation(module, file_path=file_path)
     try:
-        module = compose_deductions(module)
+        module = compose_deductions(module, file_path=file_path)
     except CompositionError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -2128,7 +2269,7 @@ def prepared_source(
         distribution_families=families.definitions if families is not None else (),
         structures=structures.structures,
         spellings=spellings,
-        members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
+        members=tuple(sorted({*members, *names_beside(module)})),
         imported=imported,
     )
     return source, expansion
@@ -3046,9 +3187,7 @@ class _DidacticGadtProjection:
         GADTDeclarationError
             If the argument cannot be expressed.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self._type_term(term, scope)
         if isinstance(term, IndexVariable):
             return scope[term.name]
@@ -3127,9 +3266,7 @@ class _DidacticGadtProjection:
         DidacticSortExpr
             The sort expression for the term's own sort.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self.type_codes()
         if isinstance(term, (EffectVariable, EffectRef)):
             return self.effect_codes()
@@ -3308,10 +3445,20 @@ class _Elaborator(
         self.computation_signatures: ScopedNames[ComputationSignature] = ScopedNames(
             self.import_scope
         )
+        self._explicit_judgments: dict[tuple[str, int], str] = {}
+        self._term_operations_declared = False
+        self._lowering_rules = False
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         # The computations a guard calls, lowered with the guards before the
         # module's other computations and kept as they were lowered.
         self._guard_callee_bodies: dict[str, NamedComputation] = {}
+        # The computations the bodies of the guards call, by identity, in the
+        # form the rules evaluate.
+        self._rule_callees: dict[ComputationId, NamedComputation] = {}
+        # The first-order copies rules call of computations that pass, take or
+        # return functions, which no declaration names, and the abstract ones.
+        self._rule_forms: tuple[NamedComputation, ...] = ()
+        self._abstract_rule_forms: tuple[ComputationId, ...] = ()
         # The abstract computations of a checking program that guards call,
         # by identity: members of module parameters, stated and not defined.
         self._abstract_guard_callees: dict[ComputationId, NamedComputation] = {}
@@ -3346,6 +3493,15 @@ class _Elaborator(
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
+        # The size argument that each object name introduced for a size stands for.
+        self._introduced_sizes: dict[str, surface.QiecStaticArgument] = {}
+        # What each object declared as another one's name stands for, and the
+        # factors of each product an annotation writes out.
+        self._object_aliases: dict[str, str] = {}
+        self._product_objects: dict[str, str] = {}
+        # The object a comprehension's binder, or a kernel's static axis, is
+        # written over, by the identity of the term, which is kept with it.
+        self._written_objects: dict[int, tuple[Comprehension | TensorKernel, str]] = {}
         self._type_objects: dict[str, ObjectInfo] = {}
         self._declared_object_table: dict[str, ObjectInfo] | None = None
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
@@ -3469,14 +3625,35 @@ class _Elaborator(
         # A signature's sort families are ordinary families: a user family's
         # constructor may take a field of a sort, so they are declared first.
         self._declare_structural_declarations()
-        self._declare_constructors()
-        self._validate_indexed_language()
+        # Some constructor telescopes range over a sort the deduction
+        # declares, such as the term sort of a proof row. Its family header
+        # is available now, but the fields need the actual indexed proof
+        # family and its sorts. Keep the ordinary declaration order otherwise.
+        deferred = self._declare_constructors()
+        if not deferred:
+            self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
+        self._declare_registered_normalizers()
         term_guards = self._uses_deduction_term_guards()
         if not term_guards:
             self._declare_deduction_guard_operations()
         self._declare_deduction_declarations(defer_guards=term_guards)
+        if deferred:
+            for declaration, keys in deferred:
+                self._declare_family_constructors(declaration)
+                constructors = self._family_constructors[declaration.name]
+                for key, (_, constructor) in zip(keys, constructors, strict=True):
+                    if key in self.constructors:
+                        self._fail(
+                            declaration,
+                            f"duplicate constructor {key!r}",
+                            code="qiec-duplicate",
+                        )
+                    self.constructors[key] = constructor
+            self._validate_indexed_language()
+            self._build_registry()
+            self._declare_registered_normalizers()
         self._check_forward_types()
         self._declare_structural_signatures()
 
@@ -3585,7 +3762,7 @@ class _Elaborator(
         text_relation_queries = declare_text_relation_queries(self)
         string_graph_queries = declare_string_graph_queries(self)
         programs = self._declare_programs()
-        computations = self._declare_computations()
+        computations = (*self._declare_computations(), *self._rule_forms)
         bodies = (
             *deductions,
             *outcome_keys,
@@ -3619,10 +3796,13 @@ class _Elaborator(
                 declared_families=tuple(self.declared_families),
                 declared_bijectors=tuple(self.declared_bijectors),
                 checking=self.source.syntax.checking,
-                abstract=tuple(
-                    body.id
-                    for body in bodies
-                    if body.name in frozenset(self.source.syntax.abstract)
+                abstract=(
+                    *(
+                        body.id
+                        for body in bodies
+                        if body.name in frozenset(self.source.syntax.abstract)
+                    ),
+                    *self._abstract_rule_forms,
                 ),
             )
         )
@@ -3830,7 +4010,9 @@ class _Elaborator(
                 constructors=constructor_ids,
             )
 
-    def _declare_constructors(self) -> None:
+    def _declare_constructors(
+        self,
+    ) -> tuple[tuple[surface.QiecFamilyDecl, tuple[str, ...]], ...]:
         """Lower every constructor against the family that declares it.
 
         A family's constructors are lowered when a tensor axis first ranges
@@ -3840,6 +4022,12 @@ class _Elaborator(
         first constructor of a name is known by it, a later one by its
         family's name and its own.
 
+        Returns
+        -------
+        tuple of pairs
+            Families whose constructors need a deduction's index sort
+            and the constructor names reserved in source order.
+
         Raises
         ------
         QiecDiagnosticError
@@ -3848,14 +4036,43 @@ class _Elaborator(
         declarations = cast(
             tuple[surface.QiecFamilyDecl, ...], self._items(surface.QiecFamilyDecl)
         )
+        deductions = tuple(
+            item.name + MEMBER_SEPARATOR
+            for item in self.source.syntax.statements
+            if isinstance(item, surface.DeductionDecl)
+        )
+        postponed: set[str] = set()
         for declaration in declarations:
-            self._declare_family_constructors(declaration)
+            if deductions and any(
+                isinstance(binder, surface.QiecIndexBinder)
+                and isinstance(binder.sort, surface.QiecUserIndexSort)
+                and binder.sort.name not in self.index_sorts
+                and binder.sort.name.startswith(deductions)
+                for constructor in declaration.constructors
+                for binder in constructor.binders
+            ):
+                postponed.add(declaration.name)
+            else:
+                self._declare_family_constructors(declaration)
+        reserved: set[str] = set()
+        deferred = []
         for declaration in declarations:
-            for name, constructor in self._family_constructors[declaration.name]:
-                key = name
-                if key in self.constructors:
-                    key = f"{declaration.name}.{name}"
-                self.constructors[key] = constructor
+            late = declaration.name in postponed
+            keys = []
+            for position, authored in enumerate(declaration.constructors):
+                key = authored.name
+                if key in self.constructors or key in reserved:
+                    key = f"{declaration.name}.{key}"
+                if late:
+                    keys.append(key)
+                    reserved.add(key)
+                else:
+                    self.constructors[key] = self._family_constructors[
+                        declaration.name
+                    ][position][1]
+            if late:
+                deferred.append((declaration, tuple(keys)))
+        return tuple(deferred)
 
     def _declare_family_constructors(self, declaration: surface.QiecFamilyDecl) -> None:
         """Lower one family's constructors, once.
@@ -4756,23 +4973,38 @@ class _Elaborator(
             for name in deduction_guard_names(deduction)
             | deduction_view_names(deduction)
         )
+        reached, declarations = self._written_closure(guards)
+        return _GuardClosure(guards=guards, reached=reached, declarations=declarations)
+
+    def _written_closure(
+        self, roots: frozenset[str]
+    ) -> tuple[frozenset[str], dict[str, surface.QiecComputationDecl]]:
+        """The declared computations some names reach by the calls their source writes.
+
+        Parameters
+        ----------
+        roots : frozenset of str
+            The names; one the module declares no computation for reaches none.
+
+        Returns
+        -------
+        tuple of frozenset of str and dict of str to QiecComputationDecl
+            The computations reached, the roots included, and their
+            declarations.
+        """
         declarations = {
             item.name: item
             for item in self._items(surface.QiecComputationDecl)
             if isinstance(item, surface.QiecComputationDecl)
         }
-        reached = set(guards & declarations.keys())
+        reached = set(roots & declarations.keys())
         pending = list(reached)
         while pending:
-            for callee in written_callees(declarations[pending.pop()].body):
+            for callee in written_callees(declarations[pending.pop()]):
                 if callee in declarations and callee not in reached:
                     reached.add(callee)
                     pending.append(callee)
-        return _GuardClosure(
-            guards=guards,
-            reached=frozenset(reached),
-            declarations={name: declarations[name] for name in reached},
-        )
+        return frozenset(reached), {name: declarations[name] for name in reached}
 
     def _declare_deduction_guard_operations(self) -> None:
         """Prepare the closed guard bodies before declaring guarded rules.
@@ -4800,12 +5032,20 @@ class _Elaborator(
             for rule in deduction.rules
             for view in rule.views
         }
-        self._declare_computation_signatures(only=closure.reached)
-        bodies = self._declare_computations(only=closure.reached)
+        lowered = self._lower_guard_closure(closure)
+        read = self._without_functions(lowered, closure)
+        bodies = read.bodies
         by_id = {body.id: body for body in bodies}
-        abstract = frozenset(self.source.syntax.abstract)
+        self._rule_callees = {
+            body.id: body for body in bodies if body.name not in closure.guards
+        }
+        # A refusal names a computation as the source does.
+        named = {
+            identity: body.with_(name=read.sources.get(body.name, body.name))
+            for identity, body in by_id.items()
+        }
         self._abstract_guard_callees = {
-            body.id: body for body in bodies if body.name in abstract
+            body.id: body for body in bodies if body.id in read.abstract
         }
         # Lowering a body may generate families (the selector of a `case`
         # without a motive), so the carriers are read after it.
@@ -4814,10 +5054,9 @@ class _Elaborator(
         )
         for body in bodies:
             if body.name not in closure.guards:
-                self._guard_callee_bodies[body.name] = body
                 continue
             try:
-                guard = inline_guard_calls(body, by_id, self._abstract_guard_callees)
+                guard = inline_guard_calls(body, named, self._abstract_guard_callees)
                 total = {
                     item.id: item
                     for item in reached_callees(
@@ -4841,6 +5080,235 @@ class _Elaborator(
                     code=error.code or "qiec-deduction-rule-guard",
                 )
             self._deduction_guard_bodies[body.name] = guard
+
+    def _lower_guard_closure(
+        self, closure: _GuardClosure
+    ) -> tuple[NamedComputation, ...]:
+        """Lower the guards and every computation they reach.
+
+        A call may name a computation the source declares or an operation
+        generated for a `syntax`, whose body may in turn call the declared
+        class instances of the signature's constants.
+
+        Parameters
+        ----------
+        closure : _GuardClosure
+            The guards and the declared computations their source reaches.
+
+        Returns
+        -------
+        tuple of NamedComputation
+            The declared computations and then the generated ones, each once.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a body is rejected.
+        """
+        _declare_term_operations(self)
+        generated = {
+            signature.id: structural.operations
+            for structural in self._structural_signatures.values()
+            if structural.operations is not None
+            for signature in structural.operations.signatures.values()
+        }
+        bodies: dict[ComputationId, NamedComputation] = {}
+        lowered: set[str] = set()
+
+        def lower(names: frozenset[str]) -> tuple[NamedComputation, ...]:
+            """Lower declared computations that are not lowered yet."""
+            wanted = names - lowered
+            if not wanted:
+                return ()
+            lowered.update(wanted)
+            self._declare_computation_signatures(only=wanted)
+            found = tuple(
+                body
+                for body in self._declare_computations(only=wanted)
+                if body.id not in bodies
+            )
+            bodies.update((body.id, body) for body in found)
+            for body in found:
+                if body.name not in closure.guards:
+                    self._guard_callee_bodies[body.name] = body
+            return found
+
+        self._lowering_rules = True
+        try:
+            roots = tuple(
+                body for body in lower(closure.reached) if body.name in closure.guards
+            )
+            pending = list(bodies.values())
+            while pending:
+                for callee in sorted(called_computations(pending.pop().body), key=str):
+                    operations = generated.get(callee)
+                    if operations is None or callee in bodies:
+                        continue
+                    instances, _ = self._written_closure(operations.called_instances)
+                    pending.extend(lower(instances))
+                    bodies[callee] = operations.body(callee)
+                    pending.append(bodies[callee])
+        finally:
+            self._lowering_rules = False
+        # an operation reads some of the instances declared for its types, and a
+        # name written as a value may be a local's
+        reached = {body.id for body in roots}
+        pending = list(roots)
+        while pending:
+            for callee in called_computations(pending.pop().body):
+                if callee in bodies and callee not in reached:
+                    reached.add(callee)
+                    pending.append(bodies[callee])
+        return tuple(body for body in bodies.values() if body.id in reached)
+
+    def _without_functions(
+        self, bodies: tuple[NamedComputation, ...], closure: _GuardClosure
+    ) -> _RuleBodies:
+        """The computations guards reach, with no function value left in them.
+
+        A guard is decided on first-order values by readers that hold no
+        closure, and its totality is proved from the calls its computations
+        make. Of each computation a guard reaches that passes, takes or
+        returns a function, the rules therefore call a copy of their own in
+        first-order form (`quivers.qiec.elimination.eliminate`), where a call
+        that passes a function calls its callee specialized to it, and each
+        call an application would make is a call the proof reads. The
+        computation itself stays as it is for the module's other callers.
+
+        Parameters
+        ----------
+        bodies : tuple of NamedComputation
+            The guards and every computation they reach, as lowered.
+        closure : _GuardClosure
+            Their declarations.
+
+        Returns
+        -------
+        _RuleBodies
+            What the rules evaluate. A computation that performs effects is
+            left as it is, since no guard may reach one.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deduction-rule-guard`` if a computation has no
+            first-order form.
+        """
+        stated = frozenset(self.source.syntax.abstract)
+        abstract = frozenset(body.id for body in bodies if body.name in stated)
+        higher = higher_order_computations(bodies)
+        if not higher or any(body.type.effects.entries for body in bodies):
+            return _RuleBodies(bodies=bodies, abstract=abstract)
+        registry = self.registry
+        copies: dict[ComputationId, tuple[ComputationId, str]] = {}
+        written: dict[str, str] = {}
+        for body in bodies:
+            if body.id in higher and body.name not in closure.guards:
+                name = member_name(body.name, RULE_FORM_MEMBER)
+                copies[body.id] = (ComputationId.derive("rule-form", body.id), name)
+                written[name] = body.name
+
+        def redirected(original: object, node: object) -> object:
+            """Call a copy where its original is called.
+
+            Parameters
+            ----------
+            original : object
+                The node before its children were rewritten.
+            node : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The call of the copy, or the incoming node.
+            """
+            if isinstance(node, Call) and node.callee in copies:
+                callee, name = copies[node.callee]
+                return node.with_(callee=callee, name=name)
+            if isinstance(node, ApplyPure) and node.callee in copies:
+                return node.with_(callee=copies[node.callee][0])
+            return node
+
+        read = tuple(
+            rewrite(body, redirected)
+            if body.id not in copies
+            else rewrite(body, redirected).with_(
+                id=copies[body.id][0], name=copies[body.id][1]
+            )
+            for body in bodies
+        )
+        families, constructors = reached_declarations(
+            read[0],
+            {item.type_constructor: item for item in registry.families.values()},
+            registry.constructors,
+            bodies=read[1:],
+        )
+        module = QiecModule(
+            module=self.source.module_name,
+            source_protocol=QVR_SOURCE_VERSION,
+            index_sorts=tuple(self.index_sorts.values()),
+            families=families,
+            constructors=constructors,
+            computations=read,
+            checking=self.source.syntax.checking,
+            abstract=tuple(
+                copies[identity][0] if identity in copies else identity
+                for identity in sorted(abstract)
+            ),
+        )
+        try:
+            translated = eliminate(module)
+        except EliminationError as error:
+            name = written.get(error.computation, error.computation)
+            self._fail(
+                closure.declarations.get(name, self.source.syntax),
+                f"computation {name!r}, which a rule evaluates, {error.reason}",
+                code="qiec-deduction-rule-guard",
+            )
+        blamed = closure.declarations[bodies[0].name]
+        declared = {family.id for family in families}
+        for family in translated.module.families:
+            if family.id not in declared:
+                self._register_generated(
+                    family,
+                    tuple(
+                        constructor
+                        for constructor in translated.module.constructors
+                        if constructor.family == family.id
+                    ),
+                    blamed,
+                )
+        present = {body.id for body in bodies}
+        made = tuple(
+            body for body in translated.module.computations if body.id not in present
+        )
+        for body in made:
+            signature = ComputationSignature(
+                id=body.id,
+                name=body.name,
+                telescope=body.telescope,
+                parameters=tuple(parameter.type for parameter in body.parameters),
+                result=body.type.result,
+                effects=body.type.effects,
+            )
+            self.registry.register_computation(signature)
+            self.computation_signatures[body.name] = signature
+        self._rule_forms = made
+        self._abstract_rule_forms = tuple(
+            identity
+            for identity in translated.module.abstract
+            if identity not in present
+        )
+        return _RuleBodies(
+            bodies=translated.module.computations,
+            sources={
+                body.name: written.get(source, source)
+                for body in made
+                for source in (translated.source_name(body.name),)
+            },
+            abstract=frozenset(translated.module.abstract),
+        )
 
     def _computation_id(self, name: str) -> ComputationId:
         """The identity of a computation of the program.
@@ -4876,6 +5344,56 @@ class _Elaborator(
             if isinstance(statement, surface.QiecComputationDecl)
             and statement.of_prelude
         }
+
+    def _law_result(
+        self,
+        declaration: surface.QiecComputationDecl,
+        parameters: tuple[TypeExpr, ...],
+        result: TypeExpr,
+    ) -> TypeExpr:
+        """Resolve the implicit plate of a directly returned law.
+
+        Parameters
+        ----------
+        declaration, parameters, result
+            The source and its declared input and output types.
+
+        Returns
+        -------
+        TypeExpr
+            For a family applied directly to tensor parameters, the
+            declared scalar law under the leading batch axes. Register
+            the full type before checking callers, including forward calls.
+            A signature without a body or a more complex computation can
+            state the same type explicitly as ``(Sampleable[A])[Fin n]``.
+        """
+        body = declaration.body
+        if sampled_element(result) is None or not isinstance(
+            body, surface.QiecReturnComputation
+        ):
+            return result
+        call = body.value
+        if not isinstance(call, surface.LetExprCall):
+            return result
+        family = self.distribution_families.get(call.func)
+        if family is None or family.compositional:
+            return result
+        actual = {
+            p.name: t for p, t in zip(declaration.parameters, parameters, strict=True)
+        }
+        axes: tuple[IndexTerm, ...] = ()
+        for spec, arg in zip(
+            self._family_application_parameters(call, family), call.args, strict=True
+        ):
+            if not isinstance(arg, surface.LetExprVar) or arg.name not in actual:
+                continue
+            shape = tensor_shape(actual[arg.name])
+            if shape is None or spec.constraint in ("structured", "numeric"):
+                continue
+            count = len(shape[1]) - spec.rank
+            if count > len(axes):
+                axes = tuple(shape[1][:count])
+        return tensor_type(result, axes) if axes else result
 
     def _declare_computation_signatures(
         self, *, only: frozenset[str] | None = None
@@ -4923,7 +5441,11 @@ class _Elaborator(
                 name=declaration.name,
                 telescope=telescope,
                 parameters=parameters,
-                result=self._lower_type(declaration.result_type, telescope),
+                result=self._law_result(
+                    declaration,
+                    parameters,
+                    self._lower_type(declaration.result_type, telescope),
+                ),
                 effects=self._lower_row(
                     declaration.effects,
                     ("computations", declaration.name, "effects"),
@@ -5037,7 +5559,14 @@ class _Elaborator(
 
     @cached_property
     def _imported_bodies(self) -> ImportedBodies:
-        """The keys of the program's imported computations."""
+        """The keys of the program's imported computations.
+
+        The context is what the lowering of a body reads of the program besides
+        its statements. Whether the program is a checking program is not among
+        it: that decides what is asked of the finished module. So a checking
+        program and the program that runs share the bodies of a module that
+        neither abstracts, specializes, nor bounds anything for.
+        """
         syntax = self.source.syntax
         return ImportedBodies(
             self.source.imported,
@@ -5046,9 +5575,9 @@ class _Elaborator(
             file=self.source.file_path,
             context={
                 "protocol": QVR_SOURCE_VERSION,
-                "checking": syntax.checking,
                 "abstract": list(syntax.abstract),
                 "specialized": list(syntax.specialized),
+                "bounds": canonical_syntax(syntax.bounds),
                 "programs": self.source.elaborate_programs,
             },
         )
@@ -5232,7 +5761,12 @@ class _Elaborator(
             for parameter in declaration.parameters
         )
         predicates = self._lower_row_predicates(declaration.binders, telescope)
-        result_type = self._lower_type(declaration.result_type, telescope)
+        signature = self.computation_signatures.get(name)
+        result_type = (
+            signature.result
+            if signature is not None
+            else self._lower_type(declaration.result_type, telescope)
+        )
         context = CheckContext(locals=parameters).with_rows(
             row_theory(
                 (*(parameter.type for parameter in parameters), result_type),
@@ -5263,7 +5797,7 @@ class _Elaborator(
                     declaration.effects,
                     ("computations", name, "effects"),
                 ),
-                result=self._lower_type(declaration.result_type, telescope),
+                result=result_type,
             ),
             origin=self._origin(
                 declaration,
@@ -6325,6 +6859,43 @@ class _Elaborator(
                     path,
                     statics=authored.static_arguments,
                 )
+            if not candidates and self._binds_statics(authored.constructor):
+                family = self.distribution_families[authored.constructor]
+                binders = family.effective_shape_signature.telescope
+                if len(authored.static_arguments) != len(binders):
+                    self._fail(
+                        authored,
+                        f"distribution {family.name!r} takes {len(binders)} static arguments",
+                        code="qiec-distribution",
+                    )
+                sizes = tuple(
+                    self._lower_index(
+                        arg
+                        if isinstance(arg, surface.QiecIndexLiteral)
+                        else self._type_syntax_as_index(arg),
+                        binder.sort,
+                        scope,
+                        static_bindings,
+                    )
+                    for arg, binder in zip(
+                        authored.static_arguments, binders, strict=True
+                    )
+                )
+                return self._lower_family_application(
+                    surface.LetExprCall(
+                        func=authored.constructor,
+                        args=authored.fields,
+                        arg_names=authored.field_names,
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    expected,
+                    sizes=sizes,
+                )
             if not candidates:
                 self._fail(
                     authored,
@@ -6632,6 +7203,13 @@ class _Elaborator(
             )
             return TupleValue(items=items, result_type=product_type(*types))
         if isinstance(authored, surface.LetExprIndex):
+            applied = self._constructor_at_statics(
+                authored, scope, context, static_bindings
+            )
+            if applied is not None:
+                return self._lower_value(
+                    applied, scope, context, static_bindings, path, expected
+                )
             source = self._lower_value(
                 authored.array, scope, context, static_bindings, (*path, "array")
             )
@@ -7003,15 +7581,46 @@ class _Elaborator(
         -------
         str
             The reason recorded for a member the module cannot have, or
-            that the computation is unknown. A name under a family, whose
-            members the classes derived for the family generate, is
-            answered with the clause that derives the class of that name.
+            that the computation is unknown. An operation of an effect
+            instance is answered with the form that performs it, and a name
+            under a family, whose members the classes derived for the family
+            generate, with the clause that derives the class of that name.
         """
         refused = self.refused_computations.get(name)
         if refused is not None:
             return refused
         family, separator, member = name.rpartition(".")
+        handled = self._handled_owner(name) if self._lowering_rules else None
+        if handled is not None:
+            return (
+                f"unknown computation {name!r} where a rule evaluates it: "
+                f"{handled} runs under a handler, and a computation a rule "
+                "evaluates performs and handles no effect"
+            )
+        instance = self.instances.get(family)
+        if instance is not None and any(
+            operation.name == member
+            for operation in self.registry.effects[instance.entry.effect.id].operations
+        ):
+            return (
+                f"{name!r} is an operation of the effect instance {family!r}, not "
+                f"a computation; a function performs it, as in `perform {name}(...)`"
+            )
         if not separator or family not in self.families:
+            return f"unknown computation {name!r}"
+        if member in ("shift", "occurs"):
+            prefix = name + "."
+            choices = sorted(
+                source_spelling(key)
+                for key in self.computation_signatures
+                if key.startswith(prefix)
+            )
+            if choices:
+                operations = ", ".join(f"`{key}`" for key in choices)
+                return (
+                    f"unknown computation {name!r}: name the variable sort "
+                    f"after {member!r}. Available operations: {operations}"
+                )
             return f"unknown computation {name!r}"
         derived = "".join(part.capitalize() for part in member.split("_"))
         return (
@@ -7019,6 +7628,37 @@ class _Elaborator(
             f"{member!r}; a class generates it for the family where one is "
             f"derived, as `deriving ({derived}) for {family}`"
         )
+
+    def _handled_owner(self, name: str) -> str | None:
+        """The declaration a computation belongs to that runs under a handler.
+
+        Parameters
+        ----------
+        name : str
+            The computation, as a call names it.
+
+        Returns
+        -------
+        str or None
+            The declaration's kind and name, or None when the name is of no
+            such declaration, or of a member of one of its families that a
+            class generates.
+        """
+        parts = name.split(".")
+        owners = {
+            statement.name: kind
+            for statement in self.statements
+            if (kind := _handled_kind(statement)) is not None
+        }
+        for length in range(len(parts), 0, -1):
+            owner = ".".join(parts[:length])
+            if owner not in owners:
+                continue
+            family = ".".join(parts[:-1])
+            if family in self.families and family != member_name(owner, CERTIFICATE):
+                return None
+            return f"{owners[owner]} {owner!r}"
+        return None
 
     def _static_element_sort(
         self,
@@ -8301,7 +8941,8 @@ class _Elaborator(
         path: tuple[str | int, ...],
         expected: TypeExpr | None = None,
         reserved_batch_ndims: int | None = None,
-    ) -> DistributionValue:
+        sizes: tuple[IndexTerm, ...] = (),
+    ) -> Value:
         """Lower ``Family(args...)`` to a distribution construction.
 
         Named arguments select one complete family schema. A checked
@@ -8324,11 +8965,13 @@ class _Elaborator(
             it supplies the event shape of a family no parameter fixes.
         reserved_batch_ndims : int or None
             Intrinsic base batch axes retained by an enclosing Independent.
+        sizes : tuple[IndexTerm, ...]
+            Static sizes written at a declared family application.
 
         Returns
         -------
-        DistributionValue
-            The construction, typed by the family's sample type.
+        Value
+            A single construction or a tensor of constructions.
 
         Raises
         ------
@@ -8338,6 +8981,10 @@ class _Elaborator(
         """
         record = self.distribution_families[authored.func]
         parameters = self._family_application_parameters(authored, record)
+        target = tensor_shape(expected) if expected is not None else None
+        axes: tuple[IndexTerm, ...] = ()
+        if target is not None and sampled_element(target[0]) is not None:
+            expected, axes = target
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -8371,7 +9018,7 @@ class _Elaborator(
                 continue
             numeric = (
                 parameter.constraint
-                not in ("boolean", "sampleable", "bijection", "numeric")
+                not in ("boolean", "sampleable", "bijection", "numeric", "structured")
                 and "integer" not in parameter.constraint
             )
             if (
@@ -8419,9 +9066,9 @@ class _Elaborator(
                     (*path, position),
                     reserved_batch_ndims=reserve,
                 )
-            elif (parameter.rank > 0 or reserve is not None and numeric) and isinstance(
-                argument, surface.LetExprList
-            ):
+            elif (
+                parameter.rank > 0 or (reserve is not None or axes) and numeric
+            ) and isinstance(argument, surface.LetExprList):
                 value: Value = self._lower_tensor_literal(
                     argument,
                     scope,
@@ -8442,7 +9089,10 @@ class _Elaborator(
                     if numeric
                     and parameter.rank == 0
                     and not (
-                        reserve is not None and isinstance(argument, surface.LetExprVar)
+                        reserve is not None
+                        and isinstance(argument, surface.LetExprVar)
+                        or axes
+                        and not isinstance(argument, surface.LetExprLiteral)
                     )
                     else None,
                 )
@@ -8491,12 +9141,37 @@ class _Elaborator(
                 if parameter.name == refusal.parameter
             )
             self._fail(place, refusal.message, code=refusal.code)
+        # A tensor of laws retains its batch indices outside Sampleable.
+        # Keep the family's native event and parameter axes intact.
+        positions: list[tuple[PlateAxis, Local]] = []
+        inner = context
+        if axes:
+            for size in axes:
+                index = self._shared_local("law_index", INT, inner)
+                positions.append((PlateAxis(name=index.name, size=size), index))
+                inner = inner.extend(index)
+            arguments = [
+                (
+                    name,
+                    self._at_positions(
+                        arg,
+                        param.rank,
+                        tuple(positions),
+                        reserve,
+                        inner,
+                        authored,
+                        f"parameter {name!r} of {record.name!r}",
+                    ),
+                )
+                for param, (name, arg) in zip(parameters, arguments, strict=True)
+            ]
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,
             name=record.name,
             arguments=tuple(arguments),
             result_type=expected or sampleable_type(record.element),
+            static_arguments=sizes,
             origin=self._origin(authored, path, "distribution"),
             plate=PlateShape(
                 batch=tuple(
@@ -8506,7 +9181,7 @@ class _Elaborator(
             ),
         )
         argument_types = {
-            name: self._value_type(argument, context, authored)
+            name: self._value_type(argument, inner, authored)
             for name, argument in arguments
         }
         try:
@@ -8523,9 +9198,16 @@ class _Elaborator(
                     code=error.code,
                 )
             self._fail_kernel(authored, error)
-        value = value.with_(result_type=result_type)
-        self._value_type(value, context, authored)
-        return value
+        result: Value = value.with_(result_type=result_type)
+        for i in reversed(range(len(positions))):
+            result = Comprehension(
+                binder=positions[i][1],
+                extent=axes[i],
+                body=result,
+                result_type=tensor_type(result_type, axes[i:]),
+            )
+        self._value_type(result, context, authored)
+        return result
 
     def _applied_law(
         self,
@@ -9578,6 +10260,8 @@ class _Elaborator(
             options=options,
             result_type=result,
         )
+        if statics:
+            note_written_object(self, call, statics[0])
         if spec.positions is None:
             return call
         along = spec.positions(
@@ -11138,6 +11822,7 @@ class _Elaborator(
             value = Comprehension(
                 binder=local, extent=extent, body=value, result_type=result
             )
+            note_written_object(self, value, binder.index)
             value_type = result
         return value
 
@@ -12146,7 +12831,14 @@ class _Elaborator(
             If the callee is undeclared, or the static arguments do not
             instantiate its telescope.
         """
+        if target := self._explicit_judgments.get(
+            (authored.callee, len(authored.arguments))
+        ):
+            authored = authored.with_(callee=target)
         signature = self.computation_signatures.get(authored.callee)
+        traversal = list_resume(self, authored, scope, context, path, static_bindings)
+        if traversal is not None:
+            return traversal
         if (
             signature is None
             and authored.callee == "traverse"
@@ -13655,7 +14347,8 @@ class _Elaborator(
         Every refusal of lowering is raised here, so this is where a
         refusal that carries the types it compared is read for whether it
         uses a hidden family as a concrete type
-        (`quivers.qiec.abstract_families.concrete_use`).
+        (`quivers.qiec.abstract_families.concrete_use`), and where a phrase
+        takes the source names of the effect instances its rows mention.
 
         Parameters
         ----------
@@ -13681,7 +14374,9 @@ class _Elaborator(
             unreachable branch after calling it.
         """
         raise QiecDiagnosticError(
-            message,
+            message
+            if isinstance(message, str)
+            else message.naming(self.registry.instance_names),
             code=code,
             file=self.source.file_path,
             line=getattr(node, "line", 0),
@@ -13709,6 +14404,7 @@ __all__ = [
     "has_qiec_surface",
     "lower_qvr_to_qiec",
     "non_qiec_projection",
+    "names_beside",
     "written_names",
     "placeholder_name",
     "qiec_projection",

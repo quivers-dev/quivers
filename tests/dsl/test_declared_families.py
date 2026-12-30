@@ -50,11 +50,11 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
 PROGRAMS = """
 object Row : FinSet 3
 object One : FinSet 1
-program score(y : Real[Fin Row]) : Row -> Row
+program score(y : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Shifted(loc=mu, scale=2.0)
     return mu
-program draw() : One -> One
+program draw() : One -> Real 1
     let w <- sample Shifted(loc=3.0, scale=0.5)
     return w
 export score
@@ -277,10 +277,10 @@ distribution Point(value : Real) : Real
 
 object One : FinSet 1
 object Row : FinSet 3
-program one(at : Real) : One -> One
+program one(at : Real) : One -> Real 1
     let w <- sample Point(value=at)
     return w
-program many(at : Real[Fin Row]) : Row -> Row
+program many(at : Real[Fin Row]) : Row -> Real 1
     let w : Row <- sample Point(value=at)
     return w
 export one
@@ -364,11 +364,11 @@ distribution Flip(bias : Real) [bias=unit_interval, support=boolean] : Int
         let m <- mass(bias, y)
         return log(m)
 
-program flipped(y : Int) : Trial -> Trial
+program flipped(y : Int) : Trial -> Int
     observe y <- Flip(bias=0.25)
     return y
 
-program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> Trials
+program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> Int
     observe y : Trials <- Flip(bias=bias)
     return y
 
@@ -436,7 +436,7 @@ define law(m : Real) : Sampleable[Real] !{} =
     return Shifted(loc=m, scale=2.0)
 
 object Row : FinSet 3
-program score(y : Real[Fin Row]) : Row -> Row
+program score(y : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- law(mu)
     return mu
@@ -519,10 +519,10 @@ CLIENT = """import shifted as S
 
 object One : FinSet 1
 object Row : FinSet 2000
-program one() : One -> One
+program one() : One -> Real 1
     let w <- sample S.Shifted(loc=3.0, scale=0.5)
     return w
-program many() : Row -> Row
+program many() : Row -> Real 1
     let w : Row <- sample S.Shifted(loc=3.0, scale=0.5)
     return w
 export one

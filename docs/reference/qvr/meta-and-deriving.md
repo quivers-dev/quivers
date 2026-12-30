@@ -340,15 +340,25 @@ Deriving `Fold` for one member derives it for the group, so `Arguments.fold` exi
 asking for it again is refused with the line that derived it. A family that no field of a member
 leads back to is outside the group, and its own fold keeps the one carrier `R`.
 
-The refusals mark where no such map exists, or where it has no single type. A member in the
-parameter of a function type, or in the axes of a tensor, occurs
-[negatively](https://en.wikipedia.org/wiki/Strictly_positive_type), and the group has no initial
-algebra. A member at arguments other than the group's parameters makes the family
-[nested](https://en.wikipedia.org/wiki/Polymorphic_recursion), and a field whose type depends on the
-constructor's own static binders has a different type at each use, so neither fits a function of one
-type. A container may apply itself at other arguments as long as the types it reaches are finitely
-many: `Swap[A, B]` holding `Swap[B, A]` folds, and `Nest[A]` holding `Nest[A * A]`, directly or
-through another family, is refused. The members of a group declare the same static parameters.
+Suppose that `Compose[M : Type]` builds an `Expr[A, B]` from an `Expr[A, M]` and an
+`Expr[M, B]`. Which `M` should we choose for the algebra? We needn't choose one. The two
+recursive calls have different type arguments but return values of the same carrier `R`.
+The algebra for `Compose` thus takes two arguments of type `R`.
+
+An `Atom` in the same expression might pair a name with a function of type `A -> B !{}`.
+The type of this function varies from one recursive call to the next. To give the algebra a
+single argument type, the derivation generates a family `Atom.Fields[R]`. The pattern
+`Atom.fields[X, Y](name, f)` binds the input and output types of this particular atom along with
+its name and function. In general, the argument for a constructor `C` that needs such a family
+binds the family parameters followed by the constructor's own static binders. Recursive fields
+hold the results of the recursive calls.
+
+The members of a group declare the same static parameters. A member in the parameter of a
+function type, or in the axes of a tensor, occurs
+[negatively](https://en.wikipedia.org/wiki/Strictly_positive_type), and the derivation is refused.
+The [nested](https://en.wikipedia.org/wiki/Polymorphic_recursion) family `Nest[A]` holding
+`Nest[A * A]` is also refused. A container may apply itself at other arguments when the types it
+reaches are finitely many, as in `Swap[A, B]` holding `Swap[B, A]`.
 
 A function of the wrong type is refused with the constructor it is for, as in `for the case of
 constructor 'Leaf'`.
@@ -360,8 +370,8 @@ clause for `Seq` is refused, since the family exists in the meta phase only.
 A family that a deduction query declares is named in a clause like any other:
 `deriving (Fold) for D.Outcomes` generates the fold of the rows of `parse_outcomes(D, ...)`, whose
 algebras take `Unit` and `D.Item * Real * R`, and `deriving (Fold) for D.BooleanOutcomes` that of
-the Boolean rows. The key of a `D.Proofs` row has a type that depends on the row's own binder, so
-that family has no fold.
+the Boolean rows. With `deriving (Fold) for D.Proofs`, the algebra for a nonempty list of
+[proof rows](generated-computations.md) takes a `D.proof_entry.Fields[R]`.
 
 ### Quote
 

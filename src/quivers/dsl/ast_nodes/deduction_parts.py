@@ -16,6 +16,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
@@ -23,7 +24,7 @@ from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
 from quivers.qiec.names import split_module
 
 
-class SchemaConstraint(dx.TaggedUnion, discriminator="kind"):
+class SchemaConstraint(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A constraint on the parameters of a rule schema."""
 
 
@@ -79,7 +80,7 @@ type WeightMode = Literal["unweighted", "shared", "per instance"]
 """How an extending deduction weighs what it takes from a signature or lexicon."""
 
 
-class ItemSlot(dx.TaggedUnion, discriminator="kind"):
+class ItemSlot(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A slot of an item constructor: a position, an item, or a data value."""
 
 
@@ -111,7 +112,7 @@ class SubItemSlot(ItemSlot):
     kind: Literal["sub_item_slot"] = "sub_item_slot"
 
 
-class BareTypeName(dx.Model):
+class BareTypeName(SettledModel):
     """The spelling of an unqualified type name before module resolution.
 
     Attributes
@@ -152,7 +153,7 @@ ITEM_SORT = "Item"
 """The sort of a deduction's items, which every deduction has."""
 
 
-class FormerClause(dx.Model):
+class FormerClause(SettledModel):
     """The term an index constructor denotes in a rule schema.
 
     Attributes
@@ -174,7 +175,7 @@ class FormerClause(dx.Model):
     col: int = 0
 
 
-class DeductionFormers(dx.Model):
+class DeductionFormers(SettledModel):
     """A finite index sort interpreted as a family of term formers.
 
     Attributes
@@ -193,7 +194,7 @@ class DeductionFormers(dx.Model):
     col: int = 0
 
 
-class SortedAtom(dx.Model):
+class SortedAtom(SettledModel):
     """An atom declared with a sort: ``Star`` of ``atoms Star, Plain : Mode``.
 
     Parameters
@@ -215,7 +216,7 @@ class SortedAtom(dx.Model):
     col: int = 0
 
 
-class DeductionSort(dx.Model):
+class DeductionSort(SettledModel):
     """A sort a composed deduction declares or takes from a signature.
 
     Composition declares each sort as a family of the deduction, whose
@@ -240,7 +241,7 @@ class DeductionSort(dx.Model):
     origin: str = ""
 
 
-class DeductionItemConstructor(dx.Model):
+class DeductionItemConstructor(SettledModel):
     """An explicit constructor of a sort of a deduction, `ITEM_SORT` or another.
 
     Parameters
@@ -295,7 +296,7 @@ LABEL_SEPARATOR = "::"
 label of the constructor's term; no identifier contains it."""
 
 
-class DeductionDataConstructor(dx.Model):
+class DeductionDataConstructor(SettledModel):
     """A constructor of a data type that a deduction's item slots hold.
 
     Parameters
@@ -336,7 +337,7 @@ class DeductionDataConstructor(dx.Model):
     vocabularies: tuple[tuple[int | str | float, ...], ...] = ()
 
 
-class DeductionDataType(dx.Model):
+class DeductionDataType(SettledModel):
     """A first-order data type that a deduction's item slots hold.
 
     Composition resolves each data slot of a deduction's item constructors
@@ -462,7 +463,7 @@ def constructor_spellings(name: str, key: str, module: str | None) -> frozenset[
     return frozenset({name, local, f"{split_module(key)[1]}.{local}"})
 
 
-class DeductionDataSlot(dx.Model):
+class DeductionDataSlot(SettledModel):
     """An item slot, declared or implicit, that holds data or a string.
 
     Parameters
@@ -480,7 +481,7 @@ class DeductionDataSlot(dx.Model):
     key: str
 
 
-class DeductionExtension(dx.Model):
+class DeductionExtension(SettledModel):
     """One entry of an ``extends`` line: a signature and its restriction.
 
     Parameters
@@ -508,7 +509,7 @@ class DeductionExtension(dx.Model):
     col: int = 0
 
 
-class LexiconReference(dx.Model):
+class LexiconReference(SettledModel):
     """One lexicon module a deduction takes its entries from.
 
     Parameters
@@ -532,7 +533,7 @@ class LexiconReference(dx.Model):
     col: int = 0
 
 
-class RuleInstantiation(dx.Model):
+class RuleInstantiation(SettledModel):
     """``rules r[n <= 2, e in Dir] where c``: instances of one schema.
 
     Parameters
@@ -556,7 +557,7 @@ class RuleInstantiation(dx.Model):
     col: int = 0
 
 
-class SymbolOrigin(dx.Model):
+class SymbolOrigin(SettledModel):
     """Where a symbol or a rule of a composed deduction was declared.
 
     Parameters
@@ -571,7 +572,7 @@ class SymbolOrigin(dx.Model):
     origin: str
 
 
-class DeductionCore(dx.Model):
+class DeductionCore(SettledModel):
     """A deduction signature a composed deduction extends.
 
     Parameters
@@ -601,7 +602,7 @@ class DeductionCore(dx.Model):
     sorts: tuple[str, ...] = ()
 
 
-class RuleAssertion(dx.Model):
+class RuleAssertion(SettledModel):
     """``static assert VERDICT`` in a deduction body: an obligation of its rules.
 
     The condition is a value of the meta phase over ``rules``, the
@@ -634,7 +635,7 @@ class RuleAssertion(dx.Model):
     col: int = 0
 
 
-class StructuralOperationDecl(dx.Model):
+class StructuralOperationDecl(SettledModel):
     """A theory operation and the item term a structural view sends it to.
 
     Parameters
@@ -663,7 +664,7 @@ class StructuralOperationDecl(dx.Model):
     col: int = 0
 
 
-class StructuralLawDecl(dx.Model):
+class StructuralLawDecl(SettledModel):
     """An equation of a theory, as a law between a deduction's item terms.
 
     Parameters
@@ -696,7 +697,7 @@ class StructuralLawDecl(dx.Model):
     col: int = 0
 
 
-class DeductionStructure(dx.Model):
+class DeductionStructure(SettledModel):
     """The structural laws a deduction takes from one view it extends.
 
     Parameters

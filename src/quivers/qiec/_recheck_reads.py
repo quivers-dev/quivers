@@ -16,7 +16,7 @@ from typing import overload
 from quivers.qiec._models import QiecModel
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.identifiers import TypeId
-from quivers.qiec.types import TypeConstructorRef
+from quivers.qiec.types import TypeConstructorRef, TypeExpr
 
 _KEPT = "_quivers_recheck_reads"
 """The instance entry of a rechecked body that holds its reads."""
@@ -249,6 +249,24 @@ class _Lookups[Key: Hashable, Value]:
         return True
 
 
+def _erasure(registry: KernelRegistry) -> tuple[bool, frozenset[TypeExpr]] | None:
+    """What of a registry's layout its families do not say.
+
+    Parameters
+    ----------
+    registry : KernelRegistry
+        The registry.
+
+    Returns
+    -------
+    tuple[bool, frozenset[TypeExpr]] or None
+        Whether elements are ordinals and which instances are not, or
+        ``None`` for a module that is not erased.
+    """
+    layout = registry.layout
+    return None if layout is None else (layout.elements, layout.pinned)
+
+
 class RecheckReads:
     """What the recheck of one body read of its module's declarations.
 
@@ -260,7 +278,7 @@ class RecheckReads:
 
     def __init__(self, view: RecordingRegistry) -> None:
         base = view.base
-        self._axis_erased = base.axis_erased
+        self._erasure = _erasure(base)
         self._distributions = base.distribution_families
         self._bijectors = base.bijectors
         self._elaborated = base.elaborated
@@ -289,7 +307,7 @@ class RecheckReads:
             True when the recheck would have the same outcome there.
         """
         return (
-            registry.axis_erased == self._axis_erased
+            _erasure(registry) == self._erasure
             and registry.distribution_families == self._distributions
             and registry.bijectors == self._bijectors
             and registry.elaborated == self._elaborated

@@ -32,6 +32,7 @@ from quivers.cli.migrations import v0_14_0_to_v0_15_0 as hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as hop_96_97
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop_97_98
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -206,6 +207,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.96.0",
         "v0.97.0",
         "v0.98.0",
+        "v0.99.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -439,6 +441,22 @@ def test_the_release_hop_covers_the_rules_its_grammar_adds() -> None:
     assert not by_edge[edge].uncovered_removed
     assert MIGRATORS[edge] is hop_96_97.migrate
     assert COVERAGE[edge] == hop_96_97.SOURCE_RULE_COVERAGE
+
+
+def test_the_hop_to_v098_covers_the_rules_its_grammar_removes() -> None:
+    reports = {
+        (report.from_ref, report.to_ref): report for report in vcs_coverage_report()
+    }
+    edge = (hop_97_98.SOURCE_REVISION, hop_97_98.TARGET_REVISION)
+    assert edge == ("v0.97.0", "v0.98.0")
+    assert reports[edge].removed_rules == (
+        "_draw_arg",
+        "_program_value_arguments",
+        "_return_pattern",
+        "return_tuple",
+    )
+    assert not reports[edge].uncovered_removed
+    assert COVERAGE[edge] == hop_97_98.SOURCE_RULE_COVERAGE
 
 
 def test_v018_to_v019_additive_hop_is_byte_preserving_and_validated() -> None:
@@ -744,7 +762,7 @@ def test_cli_reports_unavailable_historical_parser(
 
     monkeypatch.setattr(
         migrate_cli,
-        "compose_unit_migration",
+        "compose_checked_migration",
         lambda _from_ref, _to_ref: lift_file_migrator(unavailable),
     )
     args = _args(source, tmp_path / "out")
@@ -1201,9 +1219,14 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     # the release hop carries the release's feature rewrites and refusals
     assert ("v0.96.0", "v0.97.0") not in IDENTITY_PAIRS
     assert ("v0.97.0", "v0.98.0") not in IDENTITY_PAIRS
-    assert ("v0.98.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.98.0", "v0.99.0") not in IDENTITY_PAIRS
+    assert ("v0.99.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.99.0") == "v0.99.0"
+    assert commit_id("v0.99.0") != commit_id("v0.98.0")
+    assert compose_migration("v0.98.0", "v0.99.0")(source) == source
     assert _manifest.snapshot_for("v0.98.0") == "v0.98.0"
-    assert commit_id("v0.97.0") != commit_id("v0.98.0") == commit_id("HEAD")
+    assert commit_id("v0.97.0") != commit_id("v0.98.0")
+    assert commit_id("v0.99.0") == commit_id("HEAD")
     assert _manifest.snapshot_for("v0.97.0") == "v0.97.0"
     assert commit_id("v0.97.0") != commit_id("HEAD")
     assert compose_migration("v0.97.0", "HEAD")(source) == source

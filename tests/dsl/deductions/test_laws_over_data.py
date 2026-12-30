@@ -72,7 +72,7 @@ deduction DL[W = std.semiring.Boolean] : Domain -> Domain
 
 define proves(g : DL.Item, c : Formula) : Int !{} =
     let facts = DL.weighted_cons(DL.need(g, c), true, DL.weighted_nil)
-    let r <- DL.Certificate.search(facts, DL.done(g, c), 10000, 1000000)
+    let r <- DL.Certificate.search(facts, DL.done(g, c), 10000, 1000000, DL.SearchOrder.Earliest)
     case r
         DL.WitnessResult.Proved(_) =>
             return 1
@@ -135,7 +135,7 @@ deduction MILL[W = std.semiring.Boolean] : Domain -> Domain
 
 define closed(p : Linear.Proof, a : Linear.Formula) : Int !{} =
     let facts = MILL.weighted_cons(MILL.goal(p, a), true, MILL.weighted_nil)
-    let r <- MILL.Certificate.search(facts, MILL.has(p, a, MILL.nothing), 2000, 200000)
+    let r <- MILL.Certificate.search(facts, MILL.has(p, a, MILL.nothing), 2000, 200000, MILL.SearchOrder.Earliest)
     case r
         MILL.WitnessResult.Proved(_) =>
             return 1

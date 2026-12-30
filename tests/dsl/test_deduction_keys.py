@@ -381,6 +381,73 @@ export groups
     assert result.value == 1.0
 
 
+def test_a_key_can_be_an_option_of_an_exact_type() -> None:
+    """Goals are grouped by whether the option holds a value, and by which."""
+    source = (
+        "import std.data as D\n\n"
+        + GRAMMAR[: GRAMMAR.index("family Key")]
+        + """\
+define classify(item : Mix.Item) : D.Option[Int] !{} =
+    let text <- Mix.show(item)
+    if text == "span(0,2,S,same)" then
+        return D.Some(1)
+    else
+        if text == "span(0,2,S,other)" then
+            return D.Some(2)
+        else
+            return D.None
+
+define count(rows : Mix.classify.Outcomes) : Real !{} =
+    case rows motive => Real
+        Mix.classify.outcome_end =>
+            return 0.0
+        Mix.classify.outcome_entry(value, weight, tail) =>
+            let rest <- count(tail)
+            return 1.0 + rest
+
+program groups : Token -> Result
+    let readings = parse_outcomes(Mix, sentence, classify)
+    let answer <- count(readings)
+    return answer
+
+export groups
+"""
+    )
+    program = load_source(source)
+    result = program.run("groups", data={"sentence": ("x", "y")})
+    (grouped,) = [
+        event.detail
+        for event in result.result.trace
+        if event.event == "deduction.grouped_outcomes"
+    ]
+    assert result.value == 3.0
+    assert (grouped["input_rows"], grouped["distinct_keys"]) == (4, 3)
+    module = program.qiec
+    assert isinstance(module, QiecModule)
+    assert loads(dumps(module)) == module
+
+
+@pytest.mark.parametrize("held", ["Real", "D.Option[Real]"])
+def test_a_key_cannot_be_an_option_of_an_inexact_type(held: str) -> None:
+    source = (
+        "import std.data as D\n\n"
+        + GRAMMAR[: GRAMMAR.index("family Key")]
+        + f"""\
+define classify(item : Mix.Item) : D.Option[{held}] !{{}} =
+    return D.None
+
+program groups : Token -> Result
+    let readings = parse_outcomes(Mix, sentence, classify)
+    return 0.0
+
+export groups
+"""
+    )
+    with pytest.raises(QiecDiagnosticError, match="exact structural equality") as error:
+        load_source(source)
+    assert error.value.code == "qiec-type"
+
+
 @pytest.mark.parametrize(
     ("source", "diagnostic", "code"),
     [

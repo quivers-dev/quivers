@@ -345,11 +345,11 @@ export caller
 PLATED_PROGRAM_DRAW = """object Once : FinSet 1
 object Draws : FinSet 3
 
-program one() : Once -> Once
+program one() : Once -> Real 1
     let u <- sample Uniform(low=0.0, high=1.0)
     return u
 
-program many() : Draws -> Draws
+program many() : Draws -> Real 1
     let us : Draws <- program one()
     return us
 

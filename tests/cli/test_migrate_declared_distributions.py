@@ -12,6 +12,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.declared_distributions import FEA
 from quivers.dsl import lower_flat_to_qiec
 from quivers.dsl.modules import interpret_source
 from quivers.qiec.program_runtime import run_program
+from tests.cli._chain_support import at_head
 from tests.cli._migration_support import parse_at
 
 HALF_LOG_TWO_PI = 0.5 * math.log(2.0 * math.pi)
@@ -45,7 +46,7 @@ def test_a_released_declaration_keeps_its_source(probe: IdentityProbe) -> None:
 def test_a_released_declaration_keeps_its_density() -> None:
     """Score the probe's program by the densities it writes out."""
     module = lower_flat_to_qiec(
-        interpret_source(FEATURE.probes[0].source.decode()),
+        interpret_source(at_head(FEATURE.probes[0].source)),
         module_name="probe",
         file_path="probe.qvr",
     )

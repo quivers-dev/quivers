@@ -142,13 +142,13 @@ def _numpy_namespace(target: str) -> dict[str, object]:
         }
     if target == "pymc":
         tensors = types.SimpleNamespace(
-            pt=types.SimpleNamespace(as_tensor_variable=np.asarray, pow=np.power)
+            pt=types.SimpleNamespace(as_tensor_variable=np.asarray, pow=np.power),
+            floatX=lambda value: np.asarray(value, dtype=np.float64),
         )
         return {
             "pymc": types.SimpleNamespace(
                 math=math,
                 pytensorf=tensors,
-                floatX=lambda value: np.asarray(value, dtype=np.float64),
             )
         }
     return {"tf": types.SimpleNamespace(math=math, stack=np.stack)}

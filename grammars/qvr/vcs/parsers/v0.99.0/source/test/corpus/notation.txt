@@ -1,0 +1,237 @@
+==================
+Notation declarations, open notation, and quotations
+==================
+
+export notation Lam for Lambda
+    lam : "λ" x ". " M => Lam(x. M)
+    app : M " " N [assoc=left] => App(M, N)
+    pair : "⟨" A ", " B "⟩" => Pair(A, B)
+    app > lam
+    pair = app
+
+open notation Lam
+
+define k(t : Lambda.Term) : Lambda.Term !{} =
+    let u = [| λx. λk. k x ($t) $(f(t)) ⟨x, x⟩ [a] {b} |]
+    case u
+        [| λx. $b |] =>
+            return [| λy. $b y |]
+        _ =>
+            return u
+
+---
+
+(source_file
+  (exported_decl
+    (notation_decl
+      (identifier)
+      (identifier)
+      (notation_production
+        (identifier)
+        (string)
+        (identifier)
+        (string)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_abstraction
+            (identifier)
+            (identifier))))
+      (notation_production
+        (identifier)
+        (identifier)
+        (string)
+        (identifier)
+        (option_block
+          (option_entry
+            (identifier)
+            (identifier)))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (notation_production
+        (identifier)
+        (string)
+        (identifier)
+        (string)
+        (identifier)
+        (string)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (notation_relation
+        (identifier)
+        (identifier))
+      (notation_relation
+        (identifier)
+        (identifier))))
+  (open_notation_decl
+    (identifier))
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (quotation
+        (notation_symbol)
+        (identifier)
+        (notation_symbol)
+        (notation_symbol)
+        (identifier)
+        (notation_symbol)
+        (identifier)
+        (identifier)
+        (notation_group
+          (antiquotation
+            (identifier)))
+        (antiquotation
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))
+        (notation_symbol)
+        (identifier)
+        (notation_symbol)
+        (identifier)
+        (notation_symbol)
+        (notation_group
+          (identifier))
+        (notation_group
+          (identifier)))
+      (qiec_case_computation
+        (let_var
+          (identifier))
+        (qiec_case_branch
+          (quotation_pattern
+            (notation_symbol)
+            (identifier)
+            (notation_symbol)
+            (antiquotation
+              (identifier)))
+          (qiec_return_computation
+            (quotation
+              (notation_symbol)
+              (identifier)
+              (notation_symbol)
+              (antiquotation
+                (identifier))
+              (identifier))))
+        (qiec_case_branch
+          (qiec_wildcard_pattern)
+          (qiec_return_computation
+            (let_var
+              (identifier))))))))
+
+==================
+Notation words stay names outside notation declarations
+==================
+
+define notation(x : Int) : Int !{} =
+    let open = notation
+    return x
+
+export notation
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_var
+        (identifier))
+      (qiec_return_computation
+        (let_var
+          (identifier)))))
+  (export_decl
+    (expr_ident
+      (identifier))))
+
+==================
+Multi-line quotations keep their layout as blocks
+==================
+
+meta define gen(y : SynValue) : SynDecl !{} =
+    return ([|
+        define f(x : Int) : Int !{} =
+            return x + $y
+    |] : SynDecl)
+
+define k() : Lambda.Term !{} =
+    return [|
+        λx.
+            x x
+    |]
+
+---
+
+(source_file
+  (meta_decl
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (qiec_annotated_value
+          (quotation
+            (notation_block
+              (identifier)
+              (identifier)
+              (notation_group
+                (identifier)
+                (notation_symbol)
+                (identifier))
+              (notation_symbol)
+              (identifier)
+              (notation_symbol)
+              (notation_group)
+              (notation_symbol)
+              (notation_block
+                (identifier)
+                (identifier)
+                (notation_symbol)
+                (antiquotation
+                  (identifier)))))
+          (qiec_type_name
+            (identifier))))))
+  (computation_decl
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (quotation
+        (notation_block
+          (notation_symbol)
+          (identifier)
+          (notation_symbol)
+          (notation_block
+            (identifier)
+            (identifier)))))))

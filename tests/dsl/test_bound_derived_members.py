@@ -185,7 +185,7 @@ deduction Exchange[W = std.semiring.Boolean] : Word -> Word
 define rebuilt(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Bool !{} =
     let start = K.s(K.a)
     let facts = K.weighted_cons(start, true, K.weighted_nil)
-    let result <- K.Certificate.search(facts, K.s(K.fork(K.plain, K.a, K.b)), 10, 100)
+    let result <- K.Certificate.search(facts, K.s(K.fork(K.plain, K.a, K.b)), 10, 100, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(proof) =>
             let whole = K.Certificate.rule.finish(K.goal, K.a, K.b, proof)
@@ -235,7 +235,7 @@ deduction Exchange[W = std.semiring.Boolean] : Word -> Word
 define premises(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Int !{} =
     let start = K.s(K.a)
     let facts = K.weighted_cons(start, true, K.weighted_nil)
-    let result <- K.Certificate.search(facts, K.goal, 10, 100)
+    let result <- K.Certificate.search(facts, K.goal, 10, 100, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(K.Certificate.rule.finish(_, _, _, _)) =>
             return 1
@@ -281,7 +281,7 @@ deduction Exchange[W = std.semiring.Boolean] : Word -> Word
 define searched(module K : Deduction[W = std.semiring.Boolean] extends Sequents) : Bool !{} =
     let start = K.s(K.a)
     let facts = K.weighted_cons(start, true, K.weighted_nil)
-    let result <- K.Certificate.search(facts, K.goal, 10, 100)
+    let result <- K.Certificate.search(facts, K.goal, 10, 100, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(proof) =>
             let checked <- K.Certificate.check(facts, K.goal, proof)

@@ -150,8 +150,12 @@ def _slice_at(
     -------
     object
         The argument's entry for the position: the argument itself when
-        it carries no plate dimensions, else the slice its trailing plate
-        dimensions select.
+        it carries no plate dimensions, else the slice at the position.
+
+    Raises
+    ------
+    DistributionError
+        If the argument has some of the plate's axes and not the others.
     """
     full_rank = len(position) if plate_rank is None else plate_rank
     if isinstance(value, HostBijector):
@@ -183,9 +187,15 @@ def _slice_at(
             return value.at(tuple(remaining))
         return value
     leading = tensor_rank(value) - rank
-    if leading <= 0:
+    # A draw with no plate reads its argument whole, whatever its rank.
+    if leading <= 0 or not full_rank:
         return value
-    for index in position[max(full_rank - leading, 0) :]:
+    if leading != full_rank:
+        raise DistributionError(
+            f"a parameter has {leading} of the {full_rank} axes of its draw, and is not "
+            "laid out over them"
+        )
+    for index in position:
         value = value[index]  # type: ignore[index]
     return value
 

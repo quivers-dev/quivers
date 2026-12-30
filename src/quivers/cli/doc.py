@@ -26,6 +26,7 @@ from quivers.dsl.modules import (
     ModuleInterface,
     module_display,
 )
+from quivers.dsl.parser.scopes import CONSTRUCTOR_KINDS
 from quivers.dsl.parser.testing import EXAMPLE_HEAD
 
 
@@ -173,7 +174,9 @@ def render_interface(interface: ModuleInterface) -> str:
             lines.extend([line, ""])
         declared = members.get(entry.name, [])
         if declared:
-            constructors = all(member.kinds == ("constructor",) for member in declared)
+            constructors = all(
+                CONSTRUCTOR_KINDS.issuperset(member.kinds) for member in declared
+            )
             lines.append("Constructors:" if constructors else "Declares:")
             lines.append("")
             for member in declared:

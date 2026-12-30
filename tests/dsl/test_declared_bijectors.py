@@ -67,16 +67,16 @@ PROGRAMS = """
 object Row : FinSet 3
 object One : FinSet 1
 
-program fit(y : Real[Fin Row]) : Row -> Row
+program fit(y : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=[Shift(loc=1.5), Cube(scale=2.0)])
     return mu
 
-program sheared(y : Real[Fin 2]) : One -> One
+program sheared(y : Real[Fin 2]) : One -> Real 1
     observe y <- Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=Shear(scale=2.0, slope=0.5))
     return y
 
-program draw() : One -> One
+program draw() : One -> Real 1
     let z <- sample Transformed(base=Normal(loc=0.2, scale=0.5), transforms=Grow(rate=0.5))
     return z
 
@@ -297,7 +297,7 @@ bijector Moved(bias : Real) [bias=unit_interval] : Real -> Real
     define log_abs_det_jacobian(x : Real) : Real !{} =
         return 0.0
 
-program fit(y : Real) : Trial -> Trial
+program fit(y : Real) : Trial -> Real 1
     observe y <- Transformed(base=Normal(loc=0.0, scale=1.0), transforms=[Moved(bias=0.25)])
     return y
 """
@@ -323,7 +323,7 @@ bijector Offset[n : Nat, m : Nat](a : Real[Fin (n + m)], b : Real[Fin ({second})
     define log_abs_det_jacobian(x : Real) : Real !{{}} =
         return 0.0
 
-program seen(a : Real[Fin 5], b : Real[Fin 8], y : Real) : One -> One
+program seen(a : Real[Fin 5], b : Real[Fin 8], y : Real) : One -> Real 1
     observe y <- Transformed(base=Normal(loc=0.0, scale=1.0), transforms=Offset(a=a, b=b))
     return y
 

@@ -55,6 +55,7 @@ from quivers.dsl.compiler._deduction_positions import (
     SPAN_SYMBOL,
     PositionSlots,
     has_lexicon,
+    uses_forms,
     is_pattern_variable,
     pattern_arguments,
     pattern_symbol,
@@ -273,28 +274,6 @@ def _variables(expr: ObjectExpr, atoms: frozenset[str]) -> list[str]:
     return found
 
 
-def _uses_forms(decl: DeductionDecl) -> bool:
-    """Whether a deduction's span items carry a logical form.
-
-    Parameters
-    ----------
-    decl : DeductionDecl
-        The deduction.
-
-    Returns
-    -------
-    bool
-        ``True`` with a ``binders`` block or a four-slot span pattern.
-    """
-    return bool(decl.binders) or any(
-        isinstance(pattern, ObjectEffectApply)
-        and pattern.effect == SPAN_SYMBOL
-        and len(pattern.args) >= 4
-        for rule in decl.rules
-        for pattern in (*rule.premises, rule.conclusion)
-    )
-
-
 def _rule_refusal(
     decl: DeductionDecl, rule: SequentRule, slots: PositionSlots
 ) -> ProductionRefusal | None:
@@ -423,7 +402,7 @@ def production_groups(
                 col=decl.col,
             )
         )
-    if _uses_forms(decl):
+    if uses_forms(decl):
         refusals.append(
             ProductionRefusal(
                 message=(

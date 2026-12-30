@@ -75,7 +75,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
     rule finish : pair(hyp(a)) |- done
 
 define query(items : Int, work : Int) : D.WitnessResult !{{}} =
-    D.Certificate.search(D.weighted_nil, D.done, items, work)
+    D.Certificate.search(D.weighted_nil, D.done, items, work, D.SearchOrder.Earliest)
 
 define replay(proof : D.Certificate) : D.WitnessResult !{{}} =
     D.Certificate.check(D.weighted_nil, D.done, proof)

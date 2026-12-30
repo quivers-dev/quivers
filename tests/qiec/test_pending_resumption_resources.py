@@ -347,6 +347,40 @@ def test_resource_with_a_copy_contract_keeps_both_independent_shots(
     ] == [0, 1]
 
 
+def test_a_closure_checks_only_the_bindings_it_uses(_model, _copy_allowed):
+    # Additional closures trigger first-order translation. Keep the fixture
+    # module unchanged for the identity checks on its retained computations.
+    _, law = _model
+    module = Compiler(
+        parse(
+            _SOURCE
+            + """
+define capture(f : Real -> Real !{}) : Real !{} =
+    handle fan with twice in
+        let x <- nested()
+        f(x)
+
+define through(law : Sampleable[Meaning]) : Real !{} =
+    capture(x -> x + weight_value(log_prob(law, word())))
+
+define independent(law : Sampleable[Meaning]) : Real !{} =
+    capture(x -> x + 4.0)
+"""
+        ),
+        module_name="pending_resumption_resource",
+    ).qiec_module
+    events = []
+    with pytest.raises(
+        ExecutionFailure,
+        match="nonduplicable local 'f' in a pending bind closing over local 'law'",
+    ):
+        run_named(module, "through", (law,), observer=events.append)
+    assert not any(event.event == "resumption.invoked" for event in events)
+    allowed = run_named(module, "through", (law,), runtime=_copy_allowed)
+    assert float(allowed.value) == pytest.approx(1 - 2 * log(2))
+    assert float(run_named(module, "independent", (law,)).value) == 9
+
+
 def test_repeated_suffix_rechecks_its_live_copy_permission(
     _model, _copy_allowed, monkeypatch
 ):

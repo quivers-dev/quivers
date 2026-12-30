@@ -187,14 +187,16 @@ the expression that it selects, and an `Attract` applies Move. The verb
 merges with *who* in its base position, the tense head attracts the
 subject, and the final `Attract` moves *who* to the front of the clause.
 
-The function `sentence` passes the lexicon, the proof, and the
-`standard()` rules to `realize`, which returns the pronounced string
-only if every step of the proof is licensed and the result has the start
-category `c`. The first test expects *who do the Gems love*.
+The function `rules` fixes the order of Merge. A lexical head takes its
+argument on the right and a derived head on the left. The function
+`sentence` passes these rules, the lexicon, and the proof to `realize`,
+which returns the pronounced string only if every step is licensed and
+the result has the start category `c`. The first test expects *who do
+the Gems love*.
 
 ### Recovering the parser steps
 
-`token_visit` passes the `standard()` rules, the lexicon, the start
+`token_visit` passes the same rules, the lexicon, the start
 category, and the proof to two functions of `mg.memory`.
 [`locate`](https://github.com/quivers-dev/mg/blob/main/mg/memory.qvr.md#locating-tips-in-the-input)
 returns the proof as a tree of

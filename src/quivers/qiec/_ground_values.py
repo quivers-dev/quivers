@@ -8,6 +8,11 @@ over ground values tells it from a label and compares strings by content.
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from typing import cast
+
+from quivers._values import HashedTuple
+
 type Ground = int | str | tuple[Ground, ...]
 """A ground index value: a natural number, a nullary constructor of a
 closed sort by name, a constructor application as ``(name, *arguments)``,
@@ -36,6 +41,84 @@ def text_ground(value: str) -> Ground:
         ``(TEXT_HEAD, value)``.
     """
     return (TEXT_HEAD, value)
+
+
+type Walk[T] = Generator[Walk[T], T, T]
+"""A recursive function over terms, written as a generator: it yields the walk
+of a subterm, receives that walk's result, and returns its own.
+"""
+
+
+def walked[T](walk: Walk[T]) -> T:
+    """Run a walk over a term with an explicit stack.
+
+    A term may be nested more deeply than Python's call stack allows, so
+    the walks of the subterms in progress are held in a list.
+
+    Parameters
+    ----------
+    walk : Walk
+        The walk of the whole term.
+
+    Returns
+    -------
+    T
+        Its result.
+    """
+    stack = [walk]
+    results: list[T] = []
+    while stack:
+        try:
+            inner = stack[-1].send(results.pop()) if results else next(stack[-1])
+        except StopIteration as finished:
+            stack.pop()
+            results.append(finished.value)
+        else:
+            stack.append(inner)
+    return results.pop()
+
+
+def hashed(value: Ground) -> Ground:
+    """A ground value whose compounds keep their hashes.
+
+    Parameters
+    ----------
+    value : Ground
+        The value.
+
+    Returns
+    -------
+    Ground
+        An equal value that hashes and compares without recursion; a part
+        that already does is kept as it is.
+    """
+    return walked(_hashing(value))
+
+
+def _hashing(value: Ground) -> Walk[Ground]:
+    """The walk of `hashed`.
+
+    Parameters
+    ----------
+    value : Ground
+        The value.
+
+    Yields
+    ------
+    Walk of Ground
+        The walk of each part.
+
+    Returns
+    -------
+    Ground
+        The equal value.
+    """
+    if not isinstance(value, tuple) or isinstance(value, HashedTuple):
+        return value
+    parts: list[Ground] = []
+    for part in value:
+        parts.append((yield _hashing(part)))
+    return cast("tuple[Ground, ...]", HashedTuple(parts))
 
 
 class MalformedTerm(ValueError):
@@ -96,7 +179,10 @@ __all__ = [
     "TEXT_HEAD",
     "Ground",
     "MalformedTerm",
+    "Walk",
     "ground_application",
     "ground_text",
+    "hashed",
     "text_ground",
+    "walked",
 ]

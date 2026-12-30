@@ -18,9 +18,12 @@ computed in a conclusion, in every engine and in rule schemata.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import loads
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.meta import expand_meta
@@ -28,7 +31,14 @@ from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import _schematic_search
 from quivers.qiec._schematic_search import Binders, Unifier, metavariable
+from quivers.qiec.execution import (
+    RuntimeConfiguration,
+    RuntimeSelection,
+    run_named,
+)
 from quivers.qiec.foreign import DeductionWitness
+from quivers.qiec.module import QiecModule, reached_handlers
+from quivers.qiec.program_runtime import foreign_handler_configuration
 from quivers.qiec.rules import Binding, Ground, Rule, RulePresentation, text_ground
 from quivers.stochastic import indexed
 from quivers.stochastic.agenda import DeductionSystem, Item
@@ -80,7 +90,7 @@ HEADER = (
 VERDICTS = """
 define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
     let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(facts, G.done(0, a, c), proof)
@@ -281,7 +291,7 @@ define closed(wanted : G.Item) : Bool !{} =
 
 define searched(wanted : G.Item) : Bool !{} =
     let start <- facts()
-    let result <- G.Certificate.search(start, wanted, 50, 10000)
+    let result <- G.Certificate.search(start, wanted, 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -384,7 +394,7 @@ SCHEMA = (
     """
 define grown(k : Int) : Bool !{} =
     let facts = G.weighted_cons(G.back(0), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.back(k), 50, 10000)
+    let result <- G.Certificate.search(facts, G.back(k), 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -515,3 +525,174 @@ def test_a_sort_whose_terms_hold_no_variable_is_refused():
         "whose terms have variables; a scope bounds the free variables of such a "
         "term"
     ) in " ".join(str(raised.value).split())
+
+
+def test_vacuous_rule_rejects_negative_indices_in_closure_and_search():
+    assert _outcomes("""
+import std.semiring
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+    constructors
+        Const : Term
+        Pred : Term -> Formula
+        All : (x : Term).Formula -> Formula
+
+deduction Checker[W = std.semiring.Boolean] : Domain -> Domain
+    atoms good
+    constructor ask : Nat, Logic.Term -> Item
+    rule scope[T : Logic.Term[N]] : ask(N, T) |- good
+
+define accepted(i : Int) : Bool !{} =
+    let term = Logic.Term.var(i)
+    let facts = Checker.weighted_cons(Checker.ask(0, term), true, Checker.weighted_nil)
+    let found <- Checker.Certificate.search(facts, Checker.good, 100, 500, Checker.SearchOrder.Earliest)
+    case found
+        Checker.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+define reaches(i : Int) : Bool !{} =
+    let term = Logic.Term.var(i)
+    let facts = Checker.weighted_cons(Checker.ask(0, term), true, Checker.weighted_nil)
+    let items <- Checker.closure(facts)
+    Checker.WeightedItems.fold[Bool](u -> false, cell, items)
+where
+    define cell(row : Checker.Item * Bool * Bool) : Bool !{} =
+        case row
+            (Checker.good, true, _) =>
+                return true
+            (_, _, rest) =>
+                return rest
+
+test "scope at world zero excludes free indices" =
+    expect not accepted(0)
+    expect not accepted(-1)
+    expect not reaches(0)
+    expect not reaches(-1)
+""") == {"scope at world zero excludes free indices": "passed"}
+
+
+INDICES = """import std.semiring
+
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+    constructors
+        Const : Term
+        Pred : Term -> Formula
+        All : (x : Term).Formula -> Formula
+
+deduction Checker[W = std.semiring.SEMIRING] : Domain -> Domain [start=good]
+    atoms good
+    constructor ask : Nat, Logic.Term -> Item
+    constructor hold : Nat, Logic.Formula -> Item
+    rule term[T : Logic.Term[N]] : ask(N, T) |- good
+    rule formula[A : Logic.Formula[N]] : hold(N, A) |- good
+
+define bare(n : Int, i : Int) : Checker.Item !{} =
+    return Checker.ask(n, Logic.Term.var(i))
+
+define bound(n : Int, i : Int) : Checker.Item !{} =
+    return Checker.hold(n, Logic.Formula.All(Logic.Formula.Pred(Logic.Term.var(i))))
+
+define goal(fact : Checker.Item) : CARRIER !{} =
+    Checker.run[1]([fact], [UNIT])
+
+define count(fact : Checker.Item) : Int !{} =
+    let items <- Checker.closure(Checker.weighted_cons(fact, UNIT, Checker.weighted_nil))
+    Checker.WeightedItems.fold[Int](u -> 0, more, items)
+where
+    define more(row : Checker.Item * CARRIER * Int) : Int !{} =
+        case row
+            (_, _, rest) =>
+                return rest + 1
+"""
+
+SEARCHED = """
+define found(fact : Checker.Item) : Bool !{} =
+    let facts = Checker.weighted_cons(fact, true, Checker.weighted_nil)
+    let result <- Checker.Certificate.search(facts, Checker.good, 100, 500, Checker.SearchOrder.Earliest)
+    case result
+        Checker.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+"""
+
+
+def _answer(module: QiecModule, name: str, *arguments: HeldValue) -> HeldValue:
+    """Run a computation with the module's own query handlers.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    name : str
+        The computation's name.
+    *arguments : HeldValue
+        Its arguments.
+
+    Returns
+    -------
+    HeldValue
+        What it answers.
+    """
+    root = next(item for item in module.computations if item.name == name)
+    handlers = foreign_handler_configuration(
+        module, reached=reached_handlers(module, root.id)
+    )
+    runtime = RuntimeConfiguration(
+        selections=(RuntimeSelection(provider="core", options={"handlers": handlers}),)
+    )
+    return run_named(module, name, arguments, runtime=runtime).value
+
+
+@pytest.mark.parametrize(
+    ("semiring", "carrier", "unit", "one", "zero"),
+    [
+        ("Boolean", "Bool", "true", True, False),
+        ("Counting", "Int", "1", 1, 0),
+        ("LogProb", "LogWeight", "weight(0.0)", 0.0, -math.inf),
+        ("Viterbi", "LogWeight", "weight(0.0)", 0.0, -math.inf),
+        ("Tropical", "Real", "0.0", 0.0, math.inf),
+        ("Godel", "Real", "1.0", 1.0, 0.0),
+    ],
+)
+def test_a_scope_bounds_an_index_on_both_sides_in_every_semiring(
+    semiring: str, carrier: str, unit: str, one: float, zero: float
+) -> None:
+    """An index of a scoped variable is at least zero and below the scope.
+
+    A bare variable at scope one has the index zero alone. Under one binder
+    the bound variable is index zero, and the scope's own variable is one.
+    Mutations caught: dropping either bound, and bounding in one semiring.
+    """
+    text = (
+        INDICES.replace("SEMIRING", semiring)
+        .replace("CARRIER", carrier)
+        .replace("UNIT", unit)
+    )
+    module = loads(text + (SEARCHED if semiring == "Boolean" else "")).qiec
+    assert module is not None
+    for shape, scope, inside in (
+        ("bare", 0, ()),
+        ("bare", 1, (0,)),
+        ("bound", 0, (0,)),
+        ("bound", 1, (0, 1)),
+    ):
+        for index in range(-2, 4):
+            fact = _answer(module, shape, scope, index)
+            derived = index in inside
+            weight = _answer(module, "goal", fact)
+            assert weight == (one if derived else zero), (shape, scope, index)
+            assert _answer(module, "count", fact) == 1 + derived
+            if semiring == "Boolean":
+                assert _answer(module, "found", fact) == derived

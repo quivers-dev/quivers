@@ -47,7 +47,7 @@ from quivers.qiec._kernel_algebras import KERNEL_ALGEBRAS
 from quivers.qiec._models import QiecModel
 from quivers.qiec._relation_layout import relation_layout
 from quivers.qiec.contracts import ParameterId, PresentationId
-from quivers.qiec.identifiers import ConstructorId
+from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.types import (
@@ -61,9 +61,14 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
+    from quivers.structural.signature import Signature
+    from quivers.structural.theories.judgments import JudgmentForm, JudgmentRule
+
     from quivers.qiec._span_finiteness import SpanOrder
     from quivers.qiec.rules import RulePresentation
     from quivers.stochastic.planning import Plan, RuleJoin
+else:
+    Signature = JudgmentForm = JudgmentRule = dx.Model
 
 
 KERNEL_CARRIERS: tuple[TypeExpr, ...] = (LOG_WEIGHT, REAL_TYPE, BOOL, INT)
@@ -365,6 +370,27 @@ class KernelSemiring(QiecModel):
         stacked = torch.stack([self.tensor(value) for value in values])
         return self.value(self.member.join(stacked, 0), numbers)
 
+    def join(
+        self, values: torch.Tensor, dim: int, numbers: NumberDomain
+    ) -> torch.Tensor:
+        """The sums of elements along one axis.
+
+        Parameters
+        ----------
+        values : torch.Tensor
+            Elements of the carrier.
+        dim : int
+            The axis, not empty.
+        numbers : NumberDomain
+            The run's numbers.
+
+        Returns
+        -------
+        torch.Tensor
+            The sums, by the member's ``join``.
+        """
+        return self.value(self.member.join(self.tensor(values), dim), numbers)
+
     def times(
         self, left: torch.Tensor, right: torch.Tensor, numbers: NumberDomain
     ) -> torch.Tensor:
@@ -659,7 +685,9 @@ class DeductionOutcomes(QiecModel):
     item_type
         The runtime constructor family for the span and its data fields.
     item_constructors
-        Source names and constructor identities of that family.
+        Term labels and constructor identities, including data fields.
+    data_types
+        The closed type of each data label. Other labels build items.
     empty, entry
         The constructors of the result family. An entry has a key of
         ``item_type``, its log weight as ``Real``, and the remaining entries.
@@ -676,6 +704,9 @@ class DeductionOutcomes(QiecModel):
     )
     empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-outcomes"] = "deduction-outcomes"
 
     @dx.model_validator()
@@ -764,7 +795,13 @@ class DeductionOutcomes(QiecModel):
         if (
             self.span not in names
             or len(names) != len(self.item_constructors)
-            or len(set(names.values())) != len(names)
+            or len(
+                {
+                    (identity, dict(self.data_types).get(label, self.item_type))
+                    for label, identity in self.item_constructors
+                }
+            )
+            != len(names)
             or self.entry == self.empty
         ):
             raise ValueError("deduction outcomes require distinct typed constructors")
@@ -969,85 +1006,127 @@ class DeductionBooleanOutcomes(QiecModel):
         )
 
 
-def supports_boolean_chart(presentation: RulePresentation) -> bool:
-    """Whether Boolean closure can use just its ground rules and input items.
+class DeductionChart(QiecModel):
+    """The settled chart of a deduction's items, weighted in its semiring.
+
+    The chart holds each derivable item with the sum, over its
+    derivations, of the products of their weights. A deduction with a
+    lexicon reads its input occurrences off a sentence, and one without
+    takes them with their weights. The query answers what `mode` names
+    with whether the iteration's stop certifies the value and how far the
+    last two iterates are apart.
 
     Parameters
     ----------
-    presentation
-        The checked rules and their attachments.
+    mode : str
+        ``"goal"`` for the sum of the goal items' weights, ``"goals"`` for
+        the list of goal items, and ``"items"`` for the list of all items.
+    presentation : RulePresentation
+        The checked rule presentation. Its model base in the annotation
+        keeps the rule checker's dependency on effects acyclic at import;
+        `quivers.qiec._weighted_chart.validate_chart` checks its type.
+    semiring : KernelSemiring
+        The semiring of the weights.
+    lexicon : tuple[tuple[str, tuple[LexicalField, ...]], ...] or None
+        Each lexical entry's token and the ground fields after the
+        endpoints of the span it yields, or ``None`` for a deduction that
+        takes its input occurrences.
+    entry_weights : tuple[tuple[int, ComputationId], ...]
+        The computation of each lexical entry's weight, by the entry's
+        index. An entry not listed has the semiring's unit.
+    rule_weights : tuple[tuple[str, ComputationId, tuple[str, ...]], ...]
+        For each weighted rule, by name, the computation of its weight and
+        the rule variables whose values it takes, in order. A rule not
+        listed has the semiring's unit.
+    productions : int or None
+        The length of the table of production weights the query takes and
+        hands each weight computation last, or ``None`` when it takes none.
+    start : str or None
+        The head of a goal item or the atom a goal span has as its
+        category; ``None`` when every item is a goal.
+    depth : int or None
+        The largest constructor depth of a rule conclusion, when bounded.
+    tolerance : float or None
+        The distance within which two rounded weights agree, when declared.
+    item_type : TypeApplication
+        The generated runtime item family.
+    item_constructors : tuple[tuple[str, ConstructorId], ...]
+        The constructor of each label, items and data alike.
+    data_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family of each data label.
+    facts : tuple[ConstructorId, ConstructorId] or None
+        The empty and the nonempty constructor of the weighted fact list
+        that a listing takes and answers; ``None`` for the goal's weight.
 
-    Returns
-    -------
-    bool
-        Whether every rule uses the unit weight and ordinary premises, and
-        has no side condition, no scope and no view, and no item slot
-        reads its terms by normal form.
+    Raises
+    ------
+    didactic.api.ValidationError
+        If the fact list does not fit the mode, entry weights are given
+        without a lexicon or out of its range, or a weight is given twice.
     """
-    return not (
-        presentation.conditions
-        or presentation.equations
-        or presentation.normal_forms
-        or any(
-            rule.weight is not None
-            or rule.side_condition is not None
-            or rule.scopes
-            or rule.views
-            or rule.values
-            or any(premise.hypotheses for premise in rule.premises)
-            for rule in presentation.rules
-        )
+
+    mode: Literal["goal", "goals", "items"]
+    presentation: QiecModel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    semiring: KernelSemiring = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    lexicon: tuple[tuple[str, tuple[LexicalField, ...]], ...] | None = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
     )
-
-
-class DeductionBooleanChart(QiecModel):
-    """The least Boolean support of a checked lexical chart and extra facts.
-
-    Parameters
-    ----------
-    presentation
-        The checked rule presentation of the chart.
-    words
-        The input word of each lexical entry, in term argument order.
-    start
-        The head of a goal or the atom of a goal span, when specified.
-    depth
-        The maximum constructor depth of a rule conclusion, when specified.
-    item_type
-        The nominal family of chart items.
-    item_constructors
-        Presentation symbols paired with their checked family constructors.
-    empty, entry
-        The empty and nonempty constructors of the Boolean item list.
-    """
-
-    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    words: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry_weights: tuple[tuple[int, ComputationId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    rule_weights: tuple[tuple[str, ComputationId, tuple[str, ...]], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    productions: int | None
     start: str | None
     depth: int | None
+    tolerance: float | None
     item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
-    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    tag: Literal["deduction-boolean-chart"] = "deduction-boolean-chart"
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    facts: tuple[ConstructorId, ConstructorId] | None = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["deduction-chart"] = "deduction-chart"
 
     @dx.model_validator()
     def _validate_record(self) -> None:
-        """Require a checked presentation of ordinary unit rules.
+        """Require the fields to agree with the mode and the lexicon.
 
         Raises
         ------
         ValueError
-            If the closure cannot use just ground rules and input items.
+            If any requirement fails.
         """
-        from quivers.qiec.rules import RulePresentation
-
-        if not isinstance(self.presentation, RulePresentation) or not (
-            supports_boolean_chart(self.presentation)
+        if (self.facts is None) != (self.mode == "goal"):
+            raise ValueError("a chart takes a fact list exactly when it lists items")
+        entries = [index for index, _ in self.entry_weights]
+        count = 0 if self.lexicon is None else len(self.lexicon)
+        if len(set(entries)) != len(entries) or not all(
+            0 <= index < count for index in entries
         ):
-            raise ValueError("indexed Boolean charts require ordinary unit rules")
+            raise ValueError("a chart's entry weights do not match its lexicon")
+        rules = [name for name, _, _ in self.rule_weights]
+        if len(set(rules)) != len(rules):
+            raise ValueError("a chart gives a rule's weight twice")
+
+    @property
+    def weight_computations(self) -> tuple[ComputationId, ...]:
+        """The computations of the entries' and the rules' weights.
+
+        Returns
+        -------
+        tuple of ComputationId
+            Those of the entries, then those of the rules.
+        """
+        return (
+            *(computation for _, computation in self.entry_weights),
+            *(computation for _, computation, _ in self.rule_weights),
+        )
 
 
 class DeductionWitness(QiecModel):
@@ -1105,50 +1184,6 @@ class DeductionWitness(QiecModel):
             Every budget a bounded rule spends, sorted by name.
         """
         return tuple(sorted({name for _, names in self.budgets for name in names}))
-
-
-class DeductionQuotient(QiecModel):
-    """Items of a deduction taken modulo its structural laws.
-
-    ``"canonical"`` answers the item that stands for an item's class.
-    ``"members"`` answers, for a rule's premise and a chart item, one
-    instance of the premise per distinct match against the item's class,
-    in the order `quivers.qiec.rules.judgment_matches` gives.
-
-    Parameters
-    ----------
-    mode : str
-        ``"canonical"`` or ``"members"``.
-    presentation : RulePresentation
-        The checked rule presentation with its laws. Its model base in the
-        annotation keeps the rule checker's dependency on effects acyclic
-        at import; `quivers.qiec._structural_quotient.validate_quotient`
-        checks that it is a presentation with laws.
-    item_type : TypeApplication
-        The generated runtime item family.
-    item_constructors : tuple[tuple[str, ConstructorId], ...]
-        The nominal constructor identity of each source label: the item
-        family's constructors and the data constructors item slots hold.
-    empty, entry
-        The constructors of the item list a ``"members"`` query answers;
-        the canonical query reads neither.
-    data_types : tuple[tuple[str, TypeApplication], ...]
-        The applied family each data label builds; a label not listed
-        builds items.
-    """
-
-    mode: Literal["canonical", "members"]
-    presentation: QiecModel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
-    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
-        default=(), opaque=True, extras=OPAQUE_BY_VALUE
-    )
-    tag: Literal["deduction-quotient"] = "deduction-quotient"
 
 
 class DeductionOutcomeGrouping(QiecModel):
@@ -1278,6 +1313,56 @@ class TextRelationQuery(QiecModel):
             self.tape is not None and not 0 <= self.tape < len(layout.tapes)
         ):
             raise ValueError("a rendering names one tape and a query names none")
+
+
+class JudgmentQuery(QiecModel):
+    """A moded judgment and the complete system its premises can call.
+
+    Parameters
+    ----------
+    signature, forms, rules
+        The checked term signature and the mutually recursive judgments.
+    name, operation
+        The judgment, and whether its output is computed, a derivation is
+        asked for or its absence explained, or a failure is written out.
+    sequence, context
+        The constructors and applied type of a stated context list.
+        Both are absent when the context is empty or the form has none.
+    tag
+        The wire discriminator.
+    """
+
+    signature: Signature = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    forms: tuple[JudgmentForm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    rules: tuple[JudgmentRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    name: str
+    operation: Literal["infer", "check", "explain", "show"]
+    sequence: tuple[ConstructorId, ConstructorId] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    context: TypeApplication | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["judgment-query"] = "judgment-query"
+
+    @dx.model_validator()
+    def _check_records(self) -> None:
+        """Resolve the structural types after the QIEC imports they depend on.
+
+        Raises
+        ------
+        ValueError
+            If the signature, forms or rules have the wrong declaration type.
+        """
+        from quivers.structural.signature import Signature
+        from quivers.structural.theories.judgments import JudgmentForm, JudgmentRule
+
+        if (
+            not isinstance(self.signature, Signature)
+            or any(not isinstance(x, JudgmentForm) for x in self.forms)
+            or any(not isinstance(x, JudgmentRule) for x in self.rules)
+        ):
+            raise ValueError("expected structural judgment declarations")
 
 
 class TapeSymbols(QiecModel):
@@ -1677,12 +1762,12 @@ type ForeignSemantics = (
     | DeductionOutcomes
     | DeductionProofs
     | DeductionBooleanOutcomes
-    | DeductionBooleanChart
+    | DeductionChart
     | DeductionWitness
-    | DeductionQuotient
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
+    | JudgmentQuery
     | TapeSymbols
     | StringGraphQuery
     | StringGraphBeliefQuery
@@ -1691,11 +1776,11 @@ type ForeignSemantics = (
 
 
 __all__ = [
+    "JudgmentQuery",
     "TapeSymbols",
     "TextRelationQuery",
-    "DeductionBooleanChart",
+    "DeductionChart",
     "DeductionWitness",
-    "DeductionQuotient",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

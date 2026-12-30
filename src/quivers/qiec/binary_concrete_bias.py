@@ -319,6 +319,7 @@ def audit_binary_concrete_bias(
         module=module.module,
         source_protocol=module.source_protocol,
         computations=(loss,),
+        erasure=module.erasure,
     )
     try:
         normalized = check_polynomial_law(

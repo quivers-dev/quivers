@@ -11,7 +11,8 @@ The closure records each item with the counts of its derivations that no
 other recorded count of the same item dominates: when ``u <= w`` in every
 component, every consequence of the item at ``w`` is a consequence at
 ``u`` with a count no larger, so the item at ``w`` adds nothing. It pops
-graded items by the sum of their counts. A rule's conclusion counts at
+graded items by the sum of their counts, and items of one sum in the order
+of arrival the query asks for. A rule's conclusion counts at
 least as much as each premise, so no count below one already popped is
 derived afterwards, and a dominated count is never admitted.
 
@@ -37,6 +38,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._boolean_chart import BooleanInference
 from quivers.qiec._models import QiecModel
+from quivers.qiec._search_order import SearchOrder, arrival_rank
 from quivers.qiec.rules import Binding, Item, Rule, evaluate_index
 from quivers.stochastic.indexed import IndexedChart
 
@@ -116,6 +118,8 @@ class GradedClosure:
         Whether to admit a newly inferred conclusion at all.
     spend_step : Callable[[], None]
         Charge a conclusion or agenda step.
+    order : SearchOrder
+        Which of the open items whose counts have the same sum to take next.
     spend_trigger : Callable[[], None] or None
         Optionally charge trying a rule at one premise position.
     """
@@ -128,6 +132,7 @@ class GradedClosure:
         allows: Callable[[Item], bool],
         spend_step: Callable[[], None],
         *,
+        order: SearchOrder,
         spend_trigger: Callable[[], None] | None = None,
     ) -> None:
         self.chart = chart
@@ -141,7 +146,8 @@ class GradedClosure:
         self.pending: dict[Item, list[Grade]] = {}
         self.cuts: list[tuple[Item, Grade]] = []
         self._queue: list[tuple[int, int, Item, Grade]] = []
-        self._order = itertools.count()
+        self._order: SearchOrder = order
+        self._arrivals = itertools.count()
 
     def spends(self, rule: Rule) -> Grade:
         """The units one application of a rule spends of each budget.
@@ -197,7 +203,8 @@ class GradedClosure:
         if self.recorded(item, grade):
             return False
         self.pending.setdefault(item, []).append(grade)
-        heapq.heappush(self._queue, (sum(grade), next(self._order), item, grade))
+        rank = arrival_rank(next(self._arrivals), self._order)
+        heapq.heappush(self._queue, (sum(grade), rank, item, grade))
         return True
 
     def conclude(
@@ -260,13 +267,12 @@ class GradedClosure:
         for item, source in inputs:
             if self.offer(item, zero):
                 sources[(item, zero)] = source
-        for rule in self.chart.presentation.rules:
-            if not rule.premises and self.chart.holds(rule, {}):
-                inference = BooleanInference(rule=rule, binding={}, premises=())
-                for conclusion, grade, chosen in self.conclude(rule, {}, ()):
-                    sources[(conclusion, grade)] = GradedInference(
-                        inference=inference, grades=tuple(chosen)
-                    )
+        for rule, constant in self.chart.constants():
+            inference = BooleanInference(rule=rule, binding=constant, premises=())
+            for conclusion, grade, chosen in self.conclude(rule, constant, ()):
+                sources[(conclusion, grade)] = GradedInference(
+                    inference=inference, grades=tuple(chosen)
+                )
         by_premise = self.chart.presentation.rules_by_premise
         while self._queue:
             self.spend_step()

@@ -20,10 +20,13 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from quivers.packages.manifest import member_workspace_root
+
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
 CACHE_DIRECTORY = Path(".qvr") / "packages"
-"""Where a project's package cache lives, relative to its root package."""
+"""Where a project's package cache lives, relative to its root package or, for a
+workspace member, to the workspace."""
 
 
 class GitError(OSError):
@@ -141,17 +144,27 @@ class GitCache:
     def for_package(cls, root: Path) -> GitCache:
         """The cache of the project whose root package is a directory.
 
+        The members of a workspace share the workspace's cache, so what
+        ``qvr fetch`` reads for a member is there for every later command,
+        whichever directory it starts from.
+
         Parameters
         ----------
         root : Path
-            The root package's directory.
+            The root package's directory, or a workspace's.
 
         Returns
         -------
         GitCache
-            Its cache.
+            The cache under the workspace that lists the package as a member,
+            or under the directory itself when none does.
+
+        Raises
+        ------
+        ManifestError
+            If the workspace manifest at or above the directory is malformed.
         """
-        return cls(root / CACHE_DIRECTORY)
+        return cls((member_workspace_root(root) or root) / CACHE_DIRECTORY)
 
     @staticmethod
     def _key(url: str) -> str:

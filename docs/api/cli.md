@@ -65,6 +65,9 @@ Diagnostic codes:
 - `qiec-malformed`: an input the core accepts from outside the compiler (a
   QIEC module read as JSON, a trace address, a provenance record) is not a
   form the core defines.
+- `qiec-erasure`: a checked module records that its axis names, or the elements of
+  its finite types, are erased, and a declaration, a type or a term in it is not
+  held in that form, or the module is a checking program, which is never erased.
 - `qiec-foreign`: a foreign handler's semantics (a chart, witness, quotient,
   outcome adapter, linear goal, string graph, or text relation) does not
   match the families, constructors, or query signature of the handler it
@@ -348,7 +351,8 @@ Execution failures use stable codes including `qiec-run-computation`,
 `qiec-run-config`, `qiec-run-arity`, `qiec-run-static`, `qiec-run-provider`,
 `qiec-run-validator`, `qiec-run-argument`, `qiec-run-evaluation`,
 `qiec-run-unhandled` (a request on an instance no handler of the run serves),
-`qiec-run-fuel`, and `qiec-run-result`.
+`qiec-run-fuel`, `qiec-run-result`, and `qiec-program-abort` (a run whose program
+[aborts](../reference/qvr/probabilistic-programs.md#step-reference), which has density zero).
 
 ## `qvr test PATHS...`
 

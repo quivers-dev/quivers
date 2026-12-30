@@ -264,6 +264,7 @@ export p
         "$ss",
         program.host_registry,
         program.host_held_types["ss"],
+        torch.float64,
     )
     assert isinstance(held, torch.Tensor)
     assert (held.shape, held.dtype) == (shape, torch.long)

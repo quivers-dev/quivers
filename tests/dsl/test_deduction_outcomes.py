@@ -310,9 +310,18 @@ def test_checked_response_score_and_gradient_equal_enumeration(monkeypatch) -> N
         return build(presentation, kept)
 
     def raw_instead_of_normalized(
-        semantics, tokens, terms, weights, key, normalize, *, context
+        semantics, tokens, terms, weights, key, normalize, *, context, bridge
     ):
-        return chart(semantics, tokens, terms, weights, key, False, context=context)
+        return chart(
+            semantics,
+            tokens,
+            terms,
+            weights,
+            key,
+            False,
+            context=context,
+            bridge=bridge,
+        )
 
     mutants = (
         ("LOG_PROB", MAX_PLUS),
@@ -831,3 +840,45 @@ def test_an_unsupported_rule_policy_is_refused_statically(
     with pytest.raises(QiecDiagnosticError, match=message) as error:
         lower_qvr_to_qiec(parse(grammar + "\n" + QUERY))
     assert error.value.code == "qiec-deduction-outcomes"
+
+
+def test_lexical_outcomes_keep_the_types_of_data_fields() -> None:
+    """Modes are data inside lexical categories and the resulting form."""
+    source = (
+        GRAMMAR.replace(
+            "    atoms span",
+            "    sorts\n        Mode : object\n"
+            "    atoms Free, Restricted : Mode\n"
+            "    constructor Box : Mode, Item -> Item\n"
+            "    atoms span",
+        )
+        .replace("I, K, A, lex", "I, K, Box(Free, A), lex")
+        .replace('"x" : A = lex', '"x" : Box(Free, A) = lex')
+        .replace("S, same", "S, Box(Restricted, same)")
+    )
+    query = QUERY.replace(
+        "            let label : String <- Mix.show(key)\n", ""
+    ).replace(
+        """            if label == "same" then
+                return rest + exp(weight) * a
+            else
+                return rest + exp(weight) * b""",
+        """            case key
+                Mix.Box(Mix.Restricted, Mix.same) =>
+                    return rest + exp(weight) * a
+                _ =>
+                    return rest + exp(weight) * b""",
+    )
+    module = lower_qvr_to_qiec(parse(source + "\n" + query))
+    restored = loads(dumps(module))
+    assert isinstance(restored, QiecModule)
+    validate_module(restored)
+    datum = {"sentence": ("x", "y"), "a": 1.0, "b": 2.0}
+    run = run_program(
+        restored,
+        "raw",
+        data=datum,
+        sites={},
+        parameters={f"Mix.lex.{index}": 0.0 for index in range(3)},
+    )
+    assert float(run.value) == pytest.approx(5.0)

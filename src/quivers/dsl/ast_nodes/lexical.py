@@ -11,14 +11,14 @@ ordinary atoms, rules, and entries before any engine reads the deduction.
 
 from __future__ import annotations
 
-import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 
 
-class CategorySetDecl(dx.Model):
+class CategorySetDecl(SettledModel):
     """``categories Conj = S, N, Bwd(Conj, Arg)``: a regular set of categories.
 
     The set is the least one holding every member, where a member names
@@ -43,7 +43,7 @@ class CategorySetDecl(dx.Model):
     col: int = 0
 
 
-class SemanticClause(dx.Model):
+class SemanticClause(SettledModel):
     """``Fwd(A, B) => Arr(B, A)``: the semantic type of a category shape.
 
     Parameters
@@ -65,7 +65,7 @@ class SemanticClause(dx.Model):
     col: int = 0
 
 
-class SemanticsDecl(dx.Model):
+class SemanticsDecl(SettledModel):
     """``semantics Ty``: the semantic types of the deduction's categories.
 
     Parameters
@@ -87,7 +87,7 @@ class SemanticsDecl(dx.Model):
     col: int = 0
 
 
-class CategoryBinder(dx.Model):
+class CategoryBinder(SettledModel):
     """``X in Conj``: a category variable and the set it ranges over.
 
     Parameters
@@ -108,7 +108,7 @@ class CategoryBinder(dx.Model):
     col: int = 0
 
 
-class LexicalTemplate(dx.Model):
+class LexicalTemplate(SettledModel):
     """``template noun(p) : N = Lam(x, App(p, x))``: a family of entries.
 
     An entry whose category names the template takes the template's
@@ -144,7 +144,7 @@ class LexicalTemplate(dx.Model):
     col: int = 0
 
 
-class LexicalRuleDecl(dx.Model):
+class LexicalRuleDecl(SettledModel):
     """``lexical rule r : premise |- conclusion``: a rule over lexical items.
 
     Parameters
@@ -172,7 +172,7 @@ class LexicalRuleDecl(dx.Model):
     col: int = 0
 
 
-class AtomFeature(dx.Model):
+class AtomFeature(SettledModel):
     """``num : Num``: one feature of an atom and the set its values range over.
 
     Parameters
@@ -193,7 +193,7 @@ class AtomFeature(dx.Model):
     col: int = 0
 
 
-class AtomFeatures(dx.Model):
+class AtomFeatures(SettledModel):
     """``NP[num : Num]``: an atom declared with features.
 
     Parameters
@@ -214,7 +214,7 @@ class AtomFeatures(dx.Model):
     col: int = 0
 
 
-class FixedBinding(dx.Model):
+class FixedBinding(SettledModel):
     """A variable of a rule bound once, when the rule is written.
 
     Parameters
@@ -229,7 +229,7 @@ class FixedBinding(dx.Model):
     value: ObjectExpr
 
 
-class AtomImage(dx.Model):
+class AtomImage(SettledModel):
     """An atom of a refinement and the base atom it forgets to.
 
     Parameters
@@ -244,7 +244,7 @@ class AtomImage(dx.Model):
     image: str
 
 
-class SpecializedWeight(dx.Model):
+class SpecializedWeight(SettledModel):
     """The learned weight of another rule a rule reads.
 
     A rule specialized to a lazily instantiated entry reads its source

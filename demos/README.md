@@ -29,7 +29,7 @@ uv run --locked qvr run demos/calibration/calibration.qvr calibration \
 Each command below emits the source for one target and evaluates the same three coefficient pairs using that target's runtime.
 
 ```bash
-uv run --locked --with 'pyro-ppl==1.9.2' python demos/calibration/check.py --target pyro
+uv run --locked --with 'pyro-ppl==1.9.3' python demos/calibration/check.py --target pyro
 uv run --locked --with 'numpyro==0.21.0' python demos/calibration/check.py --target numpyro
 uv run --locked --with 'cmdstanpy==1.2.5' python demos/calibration/check.py --target stan
 ```

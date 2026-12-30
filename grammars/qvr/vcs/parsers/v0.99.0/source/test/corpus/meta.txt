@@ -1,0 +1,110 @@
+==================
+Meta phase and deriving
+==================
+
+family Term : Type deriving (Eq, Quote[Term via q])
+    constructor Leaf : Int -> Term
+
+meta define q : Morph !{} =
+    return Morph(SeqNil)
+
+static assert square(3) == 9
+
+$gen[Int](1, "x")
+
+deriving (Show, Ord) for Term
+
+object Word : FinSet 3
+
+deduction G : Word -> Word [semiring=LogProb, start=S] deriving (Eq)
+    atoms S, a
+    lexicon
+        "a" : S = a
+
+---
+
+(source_file
+  (indexed_family_decl
+    (identifier)
+    (qiec_type_kind)
+    (deriving_clause
+      (deriving_class
+        (identifier))
+      (deriving_class
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (identifier)))
+    (qiec_constructor_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))))
+  (meta_decl
+    (computation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (let_call
+          (identifier)
+          (let_var
+            (identifier))))))
+  (static_assert_decl
+    (let_binop
+      (let_call
+        (identifier)
+        (let_literal
+          (integer)))
+      (let_literal
+        (integer))))
+  (splice_decl
+    (identifier)
+    (qiec_static_argument
+      (qiec_type_name
+        (identifier)))
+    (let_literal
+      (integer))
+    (let_string
+      (string)))
+  (deriving_decl
+    (deriving_clause
+      (deriving_class
+        (identifier))
+      (deriving_class
+        (identifier)))
+    (identifier))
+  (object_decl
+    (identifier)
+    (discrete_constructor
+      (integer)))
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier))
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deriving_clause
+      (deriving_class
+        (identifier)))
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_lexicon
+      (lexicon_entry
+        (string)
+        (object_atom
+          (identifier))
+        (let_var
+          (identifier))))))

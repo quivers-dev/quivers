@@ -285,12 +285,18 @@ $$
      {\Gamma ; \Phi \vdash \mathsf{let}\ x = e \dashv \Phi, x : T}.
 $$
 
+The element type $T$ of the drawn law may be a family, such as the terms of a
+syntax. A draw then holds one value of $T$ and has no plate.
+
 `let x <- f(args)` checks a call of a computation or a program. The callee's result type, with its
 arguments substituted, becomes the type of `x`, and the effects the callee leaves unhandled join the
 caller's row. It is a different form from the pure `let x = e`.
 
 `score name = e` requires $e$ to be a scalar log weight. It binds the value, which the trace records, and
-performs `Score.add` in the elaborated computation. `return e` is checked against the declared codomain.
+performs `Score.add` in the elaborated computation. `return e` is checked against the declared codomain:
+with plates of extents $n_1, \ldots, n_k$, a program returns at $B$ a table over them of values of $B$, and the
+values of a finite set are its elements ([the returned value and the
+codomain](../reference/qvr/probabilistic-programs.md#the-returned-value-and-the-codomain)).
 The elaborated entry point may also record data inputs that do not appear in the domain.
 
 ### 3.2 Plates, events, and index maps {#32-plates-events-and-fibrations}
@@ -485,7 +491,14 @@ first-order unification over static terms [@pottier2014hindley]. A field is chec
 type once that type is solved, and synthesized otherwise. The solution instantiates the core
 constructor value, which states every static argument, so the core and every target see what an
 explicit application would have produced. An equation that fails is reported with both sides; a
-metavariable left unsolved is reported with a request for an annotation.
+metavariable left unsolved is reported with a request for an annotation or for the static arguments.
+A constructor with no fields states them as `c[T]()` or `c[T]`: brackets after a name that resolves to
+a constructor, and that no local hides, hold static arguments.
+
+On values of a closed family, `==` and `!=` compare constructors and fields, whether or not `Eq` is
+derived for the family. The fields are read at the family's arguments and must be exact: `Bool`, `Int`,
+`String`, `Unit`, or another such family. A family whose recursion applies it at arguments that never repeat, such as a constructor of `Nest[A]`
+with a field `Nest[Option[A]]`, has no finite set of field types to compare and is refused.
 
 A name that several families declare is resolved by the expected type when it is one of those
 families, and is otherwise refused with every candidate listed. Qualification `F.c` and annotation

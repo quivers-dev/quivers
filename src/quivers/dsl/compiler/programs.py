@@ -118,6 +118,7 @@ from quivers.continuous.spaces import (
     LowerTriangular,
     PositiveReals,
     ProductSpace,
+    OpenSimplex,
     Simplex,
     UnitInterval,
 )
@@ -147,6 +148,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl.ast_nodes import (
+    DiscreteConstructor,
     AxisSpec,
     BindStep,
     ContractionDecl,
@@ -170,6 +172,7 @@ from quivers.dsl.ast_nodes import (
     GroupedObserveEntry,
     LetExprBinOp,
     LetExprBool,
+    LetExprCaseValue,
     LetExprCall,
     LetExprIndex,
     LetExprLambda,
@@ -178,9 +181,11 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
     LetExprLiteral,
     LetExprImaginary,
+    LetExprInjection,
     LetExprMethodCall,
     LetExprProjection,
     LetExprNode,
+    LetExprRecord,
     LetExprString,
     LetExprTuple,
     LetExprUnaryOp,
@@ -235,11 +240,11 @@ from quivers.dsl.compiler._deduction_terms import (
     substitute,
 )
 from quivers.dsl.compiler._call_lowering import (
-    _value_type,
     names_elements,
     draws_a_law,
-    draws_a_parameter_law,
+    parameter_law_refusal,
     has_structural_lets,
+    FirstOrderForms,
     lower_calls,
 )
 from quivers.transpile._pure_calls import (
@@ -271,6 +276,7 @@ from quivers.dsl.composite_lets import (
     refuse_standalone_cell,
     scan_let_call,
 )
+from quivers.dsl.emit import let_expr_to_source
 from quivers.dsl.let_expr_traversal import (
     call_binding_name,
     positional_application,
@@ -280,6 +286,11 @@ from quivers.dsl.let_expr_traversal import (
     map_let_expr,
     substitute_let_expr,
     walk_let_expr,
+)
+from quivers.dsl.compiler._axis_layouts import (
+    LawArgument,
+    law_arguments,
+    static_extents,
 )
 from quivers.dsl.compiler._chain_cells import (
     ChainCell,
@@ -362,7 +373,6 @@ from quivers.qiec.terms import (
     EffectRequest,
     LogDensity,
     SiteValue,
-    TensorValue,
     Value,
     Var,
 )
@@ -484,13 +494,35 @@ def _plated(family: ContinuousMorphism, batch: tuple[int, ...]) -> ContinuousMor
     return PlateDraw(math.prod(batch), family, domain=family.domain, index_shape=batch)
 
 
+def _argument_prefix(step: SampleStep | ObserveStep | MarginalizeStep) -> str:
+    """The prefix of the names of a draw's hoisted arguments.
+
+    It holds the name the draw binds, which one program binds once. A program
+    drawn in place binds each of its names under the draw's own, so each
+    instance of a draw has its own prefix.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The draw.
+
+    Returns
+    -------
+    str
+        The prefix, a function of the draw alone. Its ``$`` is in no name a
+        source can write.
+    """
+    bound = step.var if isinstance(step, MarginalizeStep) else step.vars[0]
+    return f"__draw_argument${bound}$"
+
+
 def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
     """Bind the value calls in each draw's arguments to lets before the draw.
 
     A draw argument such as ``loc=[complex(0.0, 1.0), complex(1.0, 0.0)]``
     holds calls of pure builtins, which the inline families read only as
     let-bound values; each such argument becomes a let step named for its
-    draw's position, and the draw reads that name.
+    draw (`_argument_prefix`), and the draw reads that name.
 
     Parameters
     ----------
@@ -506,9 +538,7 @@ def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...
     out: list[ProgramStep] = []
     for step in steps:
         if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
-            lets, step = hoist_value_calls(
-                step, f"__draw_argument_{step.line}_{step.col}_"
-            )
+            lets, step = hoist_value_calls(step, _argument_prefix(step))
             out.extend(lets)
         out.append(step)
     return tuple(out)
@@ -531,7 +561,8 @@ def _hoisted_arguments(
         The let's name, the name the draw binds, and the path from the law
         to the argument: a parameter's name at each distribution and a
         position in each list. A positional argument, which a morphism or
-        a program takes and a family does not, has none.
+        a program takes and a family does not, has none. The path starts at
+        the measure when the draw writes its ``Normalize``.
     """
 
     def places(
@@ -554,14 +585,13 @@ def _hoisted_arguments(
     for step in steps:
         if not isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
             continue
-        lets, drawn = hoist_value_calls(
-            step, f"__draw_argument_{step.line}_{step.col}_"
-        )
+        lets, drawn = hoist_value_calls(step, _argument_prefix(step))
         names = {item.name for item in lets}
         bound = step.var if isinstance(step, MarginalizeStep) else step.vars[0]
+        written = drawn.morphism == "Normalize"
         for argument in drawn.args or ():
             for name, path in places(argument, (), names):
-                yield name, bound, path
+                yield name, bound, path[1:] if written else path
         if isinstance(step, MarginalizeStep):
             yield from _hoisted_arguments(step.scope)
 
@@ -598,47 +628,41 @@ def _checked_laws(
     return found
 
 
-def _law_argument(
-    law: DistributionValue, path: tuple[str | int, ...]
-) -> TypeExpr | None:
-    """The type of the argument at a path into a checked law.
-
-    A step that draws from a measure normalizes it, so its law is a
-    ``Normalize`` the source does not write; the path starts at the measure.
+def _hoisted_argument_extents(
+    steps: tuple[ProgramStep, ...],
+    parts: tuple[tuple[Local, ...] | Computation, ...],
+) -> dict[str, tuple[int, ...]]:
+    """The extents of the computed draw arguments generated lets hold.
 
     Parameters
     ----------
-    law : DistributionValue
-        The law.
-    path : tuple[str | int, ...]
-        A parameter's name at each distribution and a position in each list.
+    steps : tuple[ProgramStep, ...]
+        The surface steps, their draws' arguments as written.
+    parts : tuple[tuple[Local, ...] | Computation, ...]
+        The checked parameter lists and bodies the steps elaborate to.
 
     Returns
     -------
-    TypeExpr | None
-        The argument's type, or ``None`` when the law has none at the path.
+    dict[str, tuple[int, ...]]
+        The extents of each checked draw's argument, by the name of the let
+        `_hoist_value_calls` binds it to. A name is absent when the
+        checked draws leave its extents open or disagree on them.
     """
-    value: Value = law
-    for key in path:
-        if isinstance(key, int):
-            if not isinstance(value, TensorValue) or key >= len(value.items):
-                return None
-            value = value.items[key]
-            continue
-        if isinstance(value, DistributionValue) and value.name == "Normalize":
-            value = value if key == "base" else dict(value.arguments)["base"]
-        if not isinstance(value, DistributionValue):
-            return None
-        # A draw's arguments are written by the family's surface names, which
-        # the checked construction holds in the same order.
-        written = get_inline_param_names(value.name) or ()
-        arguments = dict(value.arguments)
-        if key not in arguments and len(written) == len(arguments):
-            arguments = dict(zip(written, arguments.values(), strict=True))
-        if key not in arguments:
-            return None
-        value = arguments[key]
-    return _value_type(value)
+    hoisted = tuple(_hoisted_arguments(steps))
+    laws = _checked_laws(parts) if hoisted else {}
+    extents: dict[str, tuple[int, ...]] = {}
+    arguments = {
+        bound: [dict(law_arguments(law)) for law in laws.get(bound, ())]
+        for bound in {bound for _, bound, _ in hoisted}
+    }
+    for name, bound, path in hoisted:
+        shapes = {
+            None if path not in held else held[path].shape for held in arguments[bound]
+        }
+        shape = shapes.pop() if len(shapes) == 1 else None
+        if shape is not None:
+            extents[name] = shape
+    return extents
 
 
 def _per_row_parameters(
@@ -789,33 +813,6 @@ def _checked_real_space(name: str, type_: TypeExpr, per_row: bool) -> Euclidean 
     )
 
 
-def _static_extents(type_: TypeExpr) -> tuple[int, ...] | None:
-    """The extents of a checked value whose every extent a literal fixes.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        The value's checked type.
-
-    Returns
-    -------
-    tuple[int, ...] | None
-        ``()`` for a value that is not a tensor, a tensor's extents
-        outermost first, or ``None`` when an extent is not a literal.
-    """
-    split = tensor_shape(type_)
-    if split is None:
-        return ()
-    extents: list[int] = []
-    for dimension in split[1]:
-        if not isinstance(dimension, IndexLiteral) or not isinstance(
-            dimension.value, int
-        ):
-            return None
-        extents.append(dimension.value)
-    return tuple(extents)
-
-
 def _checked_local_extents(
     parts: tuple[tuple[Local, ...] | Computation, ...],
 ) -> dict[str, tuple[int, ...]]:
@@ -854,7 +851,7 @@ def _checked_local_extents(
     for name, bound in types.items():
         if len(bound) != 1:
             continue
-        static = _static_extents(next(iter(bound)))
+        static = static_extents(next(iter(bound)))
         if static is not None:
             extents[name] = static
     return extents
@@ -1386,6 +1383,23 @@ def _uses_checked_tensors(
     )
 
 
+_CHECKED_FORMS = (
+    LetExprRecord,
+    LetExprProjection,
+    LetExprInjection,
+    LetExprCaseValue,
+    LetExprTabulation,
+    LetExprReduction,
+    QiecConstructorValue,
+)
+"""The let expressions evaluated from their checked types alone.
+
+The let compiler has no case for them: their values depend on a record's
+declared field order, a variant's alternatives, or the elements of an axis,
+which the text does not state. Every other variant it evaluates as written.
+"""
+
+
 def _writes_checked_tensors(
     decl: ProgramDecl,
     *,
@@ -1409,14 +1423,29 @@ def _writes_checked_tensors(
     Returns
     -------
     bool
-        True for a tabulation, a reduction over named axes, the element at a
-        position (``from_int``), a selection whose indices read the axes out
-        of their order, or an operation on finite arrows.
+        True for a tabulation, a reduction over named axes, a case, a draw
+        argument read from its checked type, the element at a position
+        (``from_int``), a selection whose indices read the axes out of their
+        order, or an operation on finite arrows.
     """
     for node in _authored_nodes(decl):
         # A local function can be called in a draw argument. The host step
         # interface only passes data, so keep the closure on the machine.
-        if isinstance(node, LetStep) and isinstance(node.value, LetExprLambda):
+        # Hoisting a distribution argument can also produce a record
+        # binding. Only the checked program knows the declared field order.
+        # A case is a function wherever it is written.
+        if isinstance(node, LetExprRecord | LetExprCaseValue) or (
+            isinstance(node, LetStep) and isinstance(node.value, LetExprLambda)
+        ):
+            return True
+        # A let is lowered from its checked form; a draw's argument is not.
+        if isinstance(node, DrawArgValue | DrawArgIndex) and any(
+            isinstance(item, _CHECKED_FORMS)
+            for expression in (
+                node.indices if isinstance(node, DrawArgIndex) else (node.value,)
+            )
+            for item in walk_let_expr(expression)
+        ):
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
@@ -1447,6 +1476,41 @@ def _writes_checked_tensors(
         ):
             return True
     return False
+
+
+def _written_step_names(
+    decl: ProgramDecl, lowered: tuple[ProgramStep, ...]
+) -> dict[str, str]:
+    """What the source calls the binding each generated step computes for.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program as written.
+    lowered : tuple[ProgramStep, ...]
+        Its steps after its calls are lowered. A step a call becomes stands
+        at the position of the call.
+
+    Returns
+    -------
+    dict[str, str]
+        The name written at the position of each step the source does not
+        name, by the step's own name.
+    """
+    named = (CallStep, LetStep, ScoreStep)
+    written = {
+        (node.line, node.col): node.name
+        for node in _authored_nodes(decl)
+        if isinstance(node, named) and node.line
+    }
+    authored = frozenset(written.values())
+    return {
+        node.name: written[node.line, node.col]
+        for node in _authored_nodes(decl.with_(draws=lowered))
+        if isinstance(node, named)
+        and node.name not in authored
+        and (node.line, node.col) in written
+    }
 
 
 def _authored_nodes(decl: ProgramDecl) -> Iterator[dx.Model]:
@@ -2677,34 +2741,11 @@ def _argument_layout(
     return Indexed(name=argument.name, indices=tuple(indices)), shape
 
 
-def _declared_axes(annotation: QiecTypeExpr) -> tuple[str | None, ...]:
-    """The object each axis of an input's declared type names.
-
-    Parameters
-    ----------
-    annotation : QiecTypeExpr
-        The type a program declares for an input.
-
-    Returns
-    -------
-    tuple[str | None, ...]
-        One entry per axis, ``None`` for an extent that is no object's name.
-    """
-    if not isinstance(annotation, QiecTypeApplication):
-        return ()
-    return tuple(
-        argument.extent.name
-        if isinstance(argument, QiecFinType)
-        and isinstance(argument.extent, QiecIndexName)
-        else None
-        for argument in annotation.static_arguments
-    )
-
-
 def _entry_layout(
     source: StepArgument,
     aligned: tuple[int, ...],
     shape: tuple[int, ...],
+    order: tuple[int, ...],
     target: tuple[int, ...],
     rows: int,
     event: tuple[int, ...],
@@ -2720,6 +2761,8 @@ def _entry_layout(
         The extents that broadcast to the target.
     shape : tuple[int, ...]
         The checked extents of its value.
+    order : tuple[int, ...]
+        The value's leading axes in the order the draw has them.
     target : tuple[int, ...]
         The draw's independent axes, then the parameter's own.
     rows : int
@@ -2763,6 +2806,7 @@ def _entry_layout(
                 f"a draw's argument has shape {tuple(value.shape)}, and the checked "
                 f"program gives it {shape}"
             )
+        value = value.reshape(shape).permute(*order, *range(len(order), len(shape)))
         return value.reshape(aligned).broadcast_to(target).reshape(rows, *event)
 
     return laid_out
@@ -3350,6 +3394,23 @@ def _compile_parse_call(
     return _parse
 
 
+def _value_space(space: AnySpace) -> AnySpace | None:
+    """The space a later step reads a drawn value at.
+
+    Parameters
+    ----------
+    space : AnySpace
+        The codomain of the draw.
+
+    Returns
+    -------
+    AnySpace | None
+        The space, or ``None`` for one whose width only the data fix, so
+        that a reader takes the width from the value.
+    """
+    return None if isinstance(space, OpenSimplex) else space
+
+
 class _ProgramsMixin:
     """Mixin: program / contraction / define compilation methods.
 
@@ -3371,14 +3432,17 @@ class _ProgramsMixin:
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
     _qiec_gaps: dict[str, ProgramGapError]
+    _forms: FirstOrderForms | None
     _lowered_site_plates: dict[str, dict[str, PlateShape]]
     _lowered_value_extents: dict[str, dict[str, tuple[int, ...]]]
+    _lowered_step_names: dict[str, dict[str, str]]
+    _step_names_stack: list[dict[str, str]]
     _parameter_space_stack: list[dict[str, AnySpace]]
     _sampleable_context_stack: list[
         dict[tuple[str, str], tuple[ContinuousMorphism, str]]
     ]
     _value_extents_stack: list[dict[str, tuple[int, ...]]]
-    _input_axes_stack: list[dict[str, tuple[str | None, ...]]]
+    _alignment_stack: list[dict[str, dict[tuple[str | int, ...], LawArgument]]]
     _site_plate_stack: list[dict[str, PlateShape]]
     _contractions: dict
     _transformations: dict
@@ -3475,7 +3539,7 @@ class _ProgramsMixin:
         reads: set[str] = set(_arg_names(prior))
         bound = {latent}
         for step in body:
-            if isinstance(step, LetStep):
+            if isinstance(step, LetStep | ScoreStep):
                 reads |= _let_expr_reads(step.value) - bound
                 bound.add(step.name)
             elif isinstance(step, GroupedMarginalizeStep):
@@ -3883,10 +3947,11 @@ class _ProgramsMixin:
                     ungrouped_scope = self._expand_bind_steps(
                         step.scope if step.scope is not None else ()
                     )
-                    # Partition the body: deterministic lets, the
+                    # Partition the body: deterministic lets, scores, the
                     # terminal observe and the blocks nested in the body
                     # drive the marginal score (they are re-evaluated at
-                    # each value of the latent's support), while any inner
+                    # each value of the latent's support, and what they add
+                    # is weighed inside the reduction), while any inner
                     # latent samples that do not participate in the
                     # marginal are emitted into the main IR and scored as
                     # ordinary latents. A nested block that reads nothing
@@ -3898,12 +3963,12 @@ class _ProgramsMixin:
                         *(
                             scoped.name
                             for scoped in ungrouped_scope
-                            if isinstance(scoped, LetStep)
+                            if isinstance(scoped, LetStep | ScoreStep)
                         ),
                     }
                     for scoped in ungrouped_scope:
                         if (
-                            isinstance(scoped, LetStep)
+                            isinstance(scoped, LetStep | ScoreStep)
                             or (isinstance(scoped, DrawStep) and scoped.is_observed)
                             or isinstance(scoped, VectorisedObserveStep)
                             or (
@@ -4580,9 +4645,9 @@ class _ProgramsMixin:
                 call_site.col,
             )
         from quivers.dsl.program_templates import (
-            template_bindings,
-            static_program_parameters,
             TemplateError,
+            static_program_parameters,
+            template_bindings,
         )
 
         actuals = tuple(
@@ -4672,19 +4737,9 @@ class _ProgramsMixin:
                     call_site.line,
                     call_site.col,
                 )
-        # Collect all locally-bound names in the template body (latents
-        # drawn, plate-draws, lets, observe loop-vars). These are
-        # α-renamed to live in the caller's namespace.
-        local_names = self._collect_template_local_names(tmpl)
         # The return variable (if a single identifier) receives the
         # call's binding name directly; other locals are namespaced.
         return_var = tmpl.return_vars[0] if len(tmpl.return_vars) == 1 else None
-        rename: dict[str, str] = {}
-        for nm in local_names:
-            if nm == return_var:
-                rename[nm] = bind_name
-            else:
-                rename[nm] = f"{bind_name}${nm}"
         # Expand the template body's BindStep IR into the
         # compiler's internal step shapes first (so the rename pass
         # operates on a uniform IR).
@@ -4693,6 +4748,18 @@ class _ProgramsMixin:
             _specialize_terms(tmpl.draws, substitution)
         )
         self._refuse_computation_calls(tmpl.name, expanded_body)
+        # The names the body binds (latents drawn, plate draws, lets, observe
+        # loop variables) are α-renamed to live in the caller's namespace. The
+        # lets the expansion adds for computed draw arguments are among them.
+        local_names = self._collect_template_local_names(tmpl) | {
+            step.name for step in expanded_body if isinstance(step, LetStep)
+        }
+        rename: dict[str, str] = {}
+        for nm in local_names:
+            if nm == return_var:
+                rename[nm] = bind_name
+            else:
+                rename[nm] = f"{bind_name}${nm}"
         # Walk the expanded body, applying parameter substitution +
         # α-renaming step by step.
         return tuple(
@@ -4753,20 +4820,39 @@ class _ProgramsMixin:
             )
         ):
             return steps
-        if module is None or module.gap:
+        forms = self._forms
+        if module is None or forms is None or module.gap:
             return steps
         cards = {
             name: obj.cardinality
             for name, obj in self._objects.items()
             if isinstance(obj, FinSet)
         }
+        applied = self._instantiated_program_contracts.get(program)
+        if applied is not None and applied[0].name != program:
+            # A template's application compiles the body lowered when the
+            # template was declared, after `_compile_program_template_call`
+            # refused any call left in it, so no step of it is lowered here.
+            # The checked module has no program of its generated name to
+            # lower one from.
+            raise CompileError(
+                f"the application of program {applied[0].name!r} has a step "
+                "that was not lowered with its declaration",
+                decl.line,
+                decl.col,
+            )
         lowered, refusal, site_plates, extents = lower_calls(
-            program, steps, module, cards, _names_in(steps) | parameters
+            program,
+            steps,
+            forms.of(program),
+            cards,
+            _names_in(steps) | parameters,
         )
         if refusal is not None:
             self._call_refusals[program] = refusal
         self._lowered_site_plates[program] = site_plates
         self._lowered_value_extents[program] = extents
+        self._lowered_step_names[program] = _written_step_names(decl, lowered)
         return lowered
 
     def _draws_at_statics(self, steps: tuple[ProgramStep, ...]) -> bool:
@@ -4802,11 +4888,12 @@ class _ProgramsMixin:
     def _draws_checked_tensors(
         self, steps: tuple[ProgramStep, ...], visited: frozenset[str]
     ) -> bool:
-        """Whether a program these steps draw from writes checked tensors.
+        """Whether a program these steps draw from runs only as checked.
 
         ``let x <- program sub(...)`` runs ``sub``'s body in place, so the
         drawing program runs as its checked computation when ``sub``, or a
-        program ``sub`` draws from, does.
+        program ``sub`` draws from, does: it writes checked tensors, or ends
+        in a computation, which has no compiled step.
 
         Parameters
         ----------
@@ -4837,6 +4924,8 @@ class _ProgramsMixin:
             if callee is None:
                 continue
             name = callee.name
+            if callee.return_computation is not None:
+                return True
             if _writes_checked_tensors(
                 callee,
                 has_finite_arrow_type=self._has_finite_arrow_type,
@@ -5501,8 +5590,8 @@ class _ProgramsMixin:
         """
         tmpl = self._program_templates[name]
         from quivers.dsl.program_templates import (
-            static_program_parameters,
             runtime_program_parameters,
+            static_program_parameters,
         )
 
         static_parameters = static_program_parameters(tmpl)
@@ -5673,8 +5762,8 @@ class _ProgramsMixin:
                 expr.line,
                 expr.col,
             )
-        cached = self._qiec_module
-        self._qiec_module = checked
+        cached = self._forms
+        self._forms = FirstOrderForms(checked, (unique_name,))
         self._instantiated_program_contracts[unique_name] = (
             entry,
             StaticSubstitution(),
@@ -5686,7 +5775,7 @@ class _ProgramsMixin:
                 self._attach_program_contract(target, checked, entry)
         finally:
             self._instantiated_program_contracts.pop(unique_name, None)
-            self._qiec_module = cached
+            self._forms = cached
         return target
 
     def _compile_program_template_call(self, expr: ExprMorphismCall):
@@ -5707,8 +5796,8 @@ class _ProgramsMixin:
         tmpl = self._program_templates[expr.callee]
         from quivers.dsl.program_templates import (
             TemplateError,
-            validate_program_application,
             template_bindings,
+            validate_program_application,
         )
 
         def argument(text: str) -> DrawArg:
@@ -6182,7 +6271,8 @@ class _ProgramsMixin:
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
         # Read before call lowering folds a let that rebinds the parameter.
-        parameter_law = draws_a_parameter_law(
+        parameter_law = parameter_law_refusal(
+            decl.name,
             decl.draws,
             frozenset(parameter.name for parameter in decl.value_parameters),
         )
@@ -6202,6 +6292,15 @@ class _ProgramsMixin:
                 set(decl.params or ()) | {p.name for p in decl.value_parameters},
             )
         )
+        if not step_program and parameter_law is not None:
+            # The reason a user reads is that of the first step with no
+            # compiled form, and at one draw the parameter is the cause.
+            recorded = self._call_refusals.get(decl.name)
+            if recorded is None or (parameter_law.line, parameter_law.col) <= (
+                recorded.line,
+                recorded.col,
+            ):
+                self._call_refusals[decl.name] = parameter_law
         if not step_program and decl.name not in self._call_refusals:
             drawn_refusal = self._drawn_program_refusal(
                 decl.draws, frozenset({decl.name})
@@ -6209,9 +6308,9 @@ class _ProgramsMixin:
             if drawn_refusal is not None:
                 self._call_refusals[decl.name] = drawn_refusal
         if not step_program and (
-            any(_marginal_draw(step) is not None for step in decl.draws)
+            decl.return_computation is not None
+            or any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
-            or parameter_law
             or self._enumerates_jointly(decl.name)
             or ranges_over_open_axis
             or decl.name in self._call_refusals
@@ -6288,18 +6387,14 @@ class _ProgramsMixin:
                     )
         self._parameter_space_stack.append(parameter_spaces)
         self._sampleable_context_stack.append(sampleable_contexts)
+        self._step_names_stack.append(self._lowered_step_names.get(decl.name, {}))
         self._value_extents_stack.append(
             {
                 **self._checked_value_extents(decl.name, decl.draws),
                 **self._lowered_value_extents.get(decl.name, {}),
             }
         )
-        self._input_axes_stack.append(
-            {
-                parameter.name: _declared_axes(parameter.type_expr)
-                for parameter in decl.value_parameters
-            }
-        )
+        self._alignment_stack.append(self._checked_alignments(decl.name))
         checked_plates: dict[str, PlateShape] = {}
         # tooling's recovery pass and a module with a recorded lowering
         # gap have no checked draw sites. Their draws use the runtime's
@@ -6375,8 +6470,8 @@ class _ProgramsMixin:
             for name, extents in checked_extents.items()
         }
         for step in expanded_draws:
-            by_row = not (isinstance(step, DrawStep) and step.is_observed)
             if isinstance(step, PlateDrawStep | VectorisedObserveStep | DrawStep):
+                step = self._stated_by_coordinates(step)
                 step = self._law_draw_step(step, checked_plates)
                 step = self._stated_by_rows(step, checked_plates)
             if isinstance(step, GroupedLatentInitStep):
@@ -6470,6 +6565,7 @@ class _ProgramsMixin:
                         ),
                         bound_vars,
                         idx_space,
+                        steps=steps,
                     )
                     if getattr(family.codomain, "dim", None) != idx_space.size:
                         raise CompileError(
@@ -6482,7 +6578,7 @@ class _ProgramsMixin:
                             step.col,
                         )
                     morph = _plated(family, batch)
-                    bound_vars[step.name] = morph.codomain
+                    bound_vars[step.name] = _value_space(morph.codomain)
                     steps.append(
                         Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
@@ -6509,7 +6605,7 @@ class _ProgramsMixin:
                         col=step.col,
                     )
                     entries = self._entry_arguments(
-                        drawn, batch, bound_vars, steps, step.name, by_row=by_row
+                        drawn, batch, bound_vars, steps, step.name
                     )
                     family, step_args = self._resolve_draw_morphism(
                         drawn if entries is None else entries,
@@ -6523,9 +6619,10 @@ class _ProgramsMixin:
                             else None
                         ),
                         batch_ndims=len(batch) if entries is None else 1,
+                        steps=steps,
                     )
                     morph = _plated(family, batch)
-                    bound_vars[step.name] = morph.codomain
+                    bound_vars[step.name] = _value_space(morph.codomain)
                     steps.append(
                         Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
@@ -6584,9 +6681,11 @@ class _ProgramsMixin:
                     cod_space,
                     plate_rows=idx_space.size if annotation_is_plate else None,
                     batch_ndims=len(batch) if annotation_is_plate else None,
+                    site=step.name,
+                    steps=steps,
                 )
                 morph = _plated(family, batch)
-                bound_vars[step.name] = morph.codomain
+                bound_vars[step.name] = _value_space(morph.codomain)
                 steps.append(Draw(names=(step.name,), morphism=morph, args=step_args))
                 continue
             if isinstance(step, GroupedLatentInitStep):
@@ -6648,12 +6747,17 @@ class _ProgramsMixin:
                     col=step.col,
                 )
                 family, step_args = self._resolve_draw_morphism(
-                    _synth, bound_vars, codomain, plate_rows=idx_space.size
+                    _synth,
+                    bound_vars,
+                    codomain,
+                    plate_rows=idx_space.size,
+                    site=step.response_var,
+                    steps=steps,
                 )
                 # Register the response variable so the runtime can
                 # supply data via the observations dict.
                 if step.response_var not in bound_vars:
-                    bound_vars[step.response_var] = family.codomain
+                    bound_vars[step.response_var] = _value_space(family.codomain)
                 resp_var = step.response_var
                 ll_slot = step.ll_slot or step.latent_name
                 num_rows = int(idx_space.size)
@@ -6839,7 +6943,6 @@ class _ProgramsMixin:
                     bound_vars,
                     steps,
                     step.response_var,
-                    by_row=by_row,
                 )
                 family, step_args = self._resolve_draw_morphism(
                     _synth if entries is None else entries,
@@ -6851,6 +6954,8 @@ class _ProgramsMixin:
                         idx_space.size if entries is None else math.prod(entry_batch)
                     ),
                     batch_ndims=len(entry_batch) if entries is None else 1,
+                    site=step.response_var,
+                    steps=steps,
                 )
                 if step.morphism in self._morphisms and checked_batch:
                     # A declared kernel already consumes its codomain axes.
@@ -6886,7 +6991,9 @@ class _ProgramsMixin:
                     placeholder,
                     array_shape=array_shape,
                     array_batch_ndims=(
-                        max(len(observed_plate.batch) - 1, 0)
+                        len(array_shape)
+                        if self._weighs_entries(step, array_shape)
+                        else max(len(observed_plate.batch) - 1, 0)
                         if checked_batch and observed_plate is not None
                         else 0
                     ),
@@ -6897,7 +7004,7 @@ class _ProgramsMixin:
                 # runtime's observations[response_var] = data flow
                 # automatically clamps the placeholder.
                 if step.response_var not in bound_vars:
-                    bound_vars[step.response_var] = family.codomain
+                    bound_vars[step.response_var] = _value_space(family.codomain)
                 steps.append(
                     Observe(
                         names=(step.response_var,),
@@ -7136,7 +7243,7 @@ class _ProgramsMixin:
                                     globals_=deductions_globals,
                                 ),
                                 "let",
-                                step.name,
+                                self._written_name(step.name),
                                 step.line,
                                 step.col,
                             ),
@@ -7219,7 +7326,7 @@ class _ProgramsMixin:
                                 globals_=deductions_globals,
                             ),
                             "score",
-                            step.name,
+                            self._written_name(step.name),
                             step.line,
                             step.col,
                         ),
@@ -7266,10 +7373,10 @@ class _ProgramsMixin:
                 )
             else:
                 morph, step_args = self._resolve_draw_morphism(
-                    draw, bound_vars, codomain
+                    draw, bound_vars, codomain, steps=steps
                 )
             if len(draw.vars) == 1:
-                bound_vars[draw.vars[0]] = morph.codomain
+                bound_vars[draw.vars[0]] = _value_space(morph.codomain)
             elif isinstance(morph, MonadicProgram) and (not morph._return_is_single):
                 if len(draw.vars) != len(morph._return_vars):
                     raise CompileError(
@@ -7312,9 +7419,10 @@ class _ProgramsMixin:
                 )
         self._parameter_space_stack.pop()
         self._sampleable_context_stack.pop()
+        self._step_names_stack.pop()
         self._value_extents_stack.pop()
         self._site_plate_stack.pop()
-        self._input_axes_stack.pop()
+        self._alignment_stack.pop()
         effect_set = get_program_effects(
             decl.options,
             line=decl.line,
@@ -7912,19 +8020,40 @@ class _ProgramsMixin:
                     frozenset(item.name for item in module.computations),
                 )
                 cell = cell.with_(prefix=tuple(prefix), block=block)
+            parts = (
+                None
+                if row is None or module is None
+                else (row.parameters, row.body, *_program_helpers(module, row.body))
+            )
+            extents = {} if parts is None else _checked_local_extents(parts)
+            if gaussian is None:
+                # The computed arguments of a finite chain's draws are lets of
+                # its cell; a Gaussian chain's are quantities of its filter.
+                if parts is not None:
+                    extents |= _hoisted_argument_extents((cell.block,), parts)
+                *prefix, block = _hoist_value_calls((*cell.prefix, cell.block))
+                assert isinstance(block, MarginalizeStep)
+                cell = cell.with_(
+                    prefix=tuple(
+                        inner
+                        for inner in prefix
+                        if isinstance(inner, LetStep | CallStep)
+                    ),
+                    block=block.with_(scope=_hoist_value_calls(block.scope)),
+                )
             lowered = lower_chain_cell(
                 declaration,
                 cell,
                 gaussian,
                 row,
-                module,
+                (
+                    None
+                    if row is None or module is None or self._forms is None
+                    else self._forms.of(row.program)
+                ),
                 cards,
                 _names_in((*cell.prefix, cell.block)),
-                {}
-                if row is None or module is None
-                else _checked_local_extents(
-                    (row.parameters, row.body, *_program_helpers(module, row.body))
-                ),
+                extents,
             )
             if row is not None and lowered.refusal is None:
                 body = declaration.with_(
@@ -8258,6 +8387,7 @@ class _ProgramsMixin:
                     inner.line,
                     inner.col,
                 )
+            laid_out: list[Step] = []
             family, arguments = self._resolve_draw_morphism(
                 DrawStep(
                     vars=(response,),
@@ -8269,7 +8399,14 @@ class _ProgramsMixin:
                 ),
                 local_bv,
                 None,
+                steps=laid_out,
             )
+            for item in laid_out:
+                assert isinstance(item, Let)
+                body_lets.append((item.name, item.value))
+                declared = reads_of(item.value)
+                assert declared is not None
+                body_reads |= declared
             emissions.append(
                 (family, arguments, response, _shared_vector_parameter(family))
             )
@@ -9068,6 +9205,11 @@ class _ProgramsMixin:
             module,
             decl.name,
             refusal=self._call_refusals.get(decl.name),
+            morphisms={
+                name: morphism
+                for name, morphism in self._morphisms.items()
+                if isinstance(morphism, torch.nn.Module)
+            },
         )
 
     def _open_grouped_block(
@@ -9185,7 +9327,8 @@ class _ProgramsMixin:
         `let` steps are re-evaluated with the latent bound to that
         value and the terminal ``observe`` is scored against the
         clamped response, producing a per-row per-class log-likelihood
-        ``(N, K)`` tensor. Adding the per-class log-prior and reducing
+        ``(N, K)`` tensor. A ``score`` of the body adds its value to the
+        log weight of the value of the latent it is computed at. Adding the per-class log-prior and reducing
         over the class axis (log-sum-exp by default) yields each row's
         marginal log-density; their sum is the block's single
         contribution to the joint. A block nested in the body is
@@ -9239,18 +9382,20 @@ class _ProgramsMixin:
         parameter_spaces[latent_name] = Euclidean(name=f"_{latent_name}", dim=1)
         deductions_globals = self._let_globals()
         body_lets: list[tuple[str, Callable]] = []
+        potentials: list[str] = []
         inner: list[_Enumeration] = []
         observe_step: VectorisedObserveStep | DrawStep | None = None
         plates = self._site_plate_stack[-1] if self._site_plate_stack else {}
         for bstep in body_steps:
             if isinstance(bstep, VectorisedObserveStep | DrawStep):
                 bstep = self._stated_by_rows(bstep, plates)
-            if isinstance(bstep, LetStep):
+            if isinstance(bstep, LetStep | ScoreStep):
+                form = "let" if isinstance(bstep, LetStep) else "score"
                 self._reject_unknown_let_calls(
                     bstep.value,
                     deductions_globals,
                     local_bv,
-                    "let",
+                    form,
                     bstep.name,
                     bstep.line,
                     bstep.col,
@@ -9258,8 +9403,14 @@ class _ProgramsMixin:
                 body_reads = self._let_reads(bstep.value)
                 fn = self._compiled_let(
                     _checked_layout(
-                        self._compile_let_expr(
-                            bstep.value, globals_=deductions_globals
+                        self._locate_let_failure(
+                            self._compile_let_expr(
+                                bstep.value, globals_=deductions_globals
+                            ),
+                            form,
+                            self._written_name(bstep.name),
+                            bstep.line,
+                            bstep.col,
                         ),
                         body_reads,
                         (
@@ -9273,6 +9424,8 @@ class _ProgramsMixin:
                     bstep.value,
                 )
                 body_lets.append((bstep.name, fn))
+                if isinstance(bstep, ScoreStep):
+                    potentials.append(bstep.name)
                 local_bv[bstep.name] = None
                 let_space = _let_space(
                     bstep.value, local_bv, parameter_spaces, self._function_widths()
@@ -9314,7 +9467,7 @@ class _ProgramsMixin:
             else:
                 raise CompileError(
                     f"marginalize {latent_name!r}: an ungrouped marginalize "
-                    f"body admits only `let` bindings and a single `observe` "
+                    f"body admits only `let` bindings, scores and a single `observe` "
                     f"step; got {type(bstep).__name__}",
                     step.line,
                     step.col,
@@ -9344,11 +9497,7 @@ class _ProgramsMixin:
                 local_bv,
                 laid_out,
                 response_var,
-                by_row=False,
                 at_atom=index is not None,
-            )
-            body_lets.extend(
-                (item.name, item.value) for item in laid_out if isinstance(item, Let)
             )
             obs_family, obs_args = self._resolve_draw_morphism(
                 obs_synth if entries is None else entries,
@@ -9364,6 +9513,11 @@ class _ProgramsMixin:
                     else batch[0]
                 ),
                 batch_ndims=1 if entries is not None or not batch else len(batch),
+                site=response_var,
+                steps=laid_out,
+            )
+            body_lets.extend(
+                (item.name, item.value) for item in laid_out if isinstance(item, Let)
             )
 
         # Resolve the prior family so the latent keeps a live, but
@@ -9521,6 +9675,7 @@ class _ProgramsMixin:
             parameterization=prior_parameterization,
             reduction=cast(Reduction, step.reduction or "logsumexp"),
             lets=tuple(body_lets),
+            potentials=tuple(potentials),
             observation=observation,
             body_reads=frozenset(body_reads - body_names),
             inner=tuple(item.block for item in inner),
@@ -9541,7 +9696,13 @@ class _ProgramsMixin:
         bound_vars: dict[str, AnySpace | None],
         codomain: SetObject | ContinuousSpace | None,
     ) -> None:
-        """Compile an ungrouped ``marginalize`` block into one score step.
+        """Compile an ungrouped ``marginalize`` block into its score steps.
+
+        A block without a ``score`` in its body is one step, the
+        observations' likelihood. One with a ``score`` is two whose sum is
+        the block's log weight: what the block weighs without its
+        observations, a potential of the prior, and what the observations
+        change that by, which prior-only inference omits.
 
         The latents, the bodies' deterministic lets and the responses stay
         live, so a forward trace still samples them. A latent is a
@@ -9583,7 +9744,7 @@ class _ProgramsMixin:
         def _enumerated_score(
             env: dict[str, torch.Tensor], _block: EnumeratedBlock = block
         ) -> torch.Tensor:
-            """The block's score.
+            """The block's observations' part of the score.
 
             Parameters
             ----------
@@ -9597,7 +9758,41 @@ class _ProgramsMixin:
             """
             return _block.score(env)
 
+        def _enumerated_potential(
+            env: dict[str, torch.Tensor], _block: EnumeratedBlock = block
+        ) -> torch.Tensor:
+            """The part of the block's score that its scores alone leave.
+
+            Parameters
+            ----------
+            env : dict[str, torch.Tensor]
+                The bindings.
+
+            Returns
+            -------
+            torch.Tensor
+                ``(1,)``.
+            """
+            return _block.potential_weights(env).sum().reshape(1)
+
         parts, shared = enumeration.scored_parts()
+        if block.has_potential:
+            potential_name = f"{marg_name}$potential"
+            bound_vars[potential_name] = None
+            steps.append(
+                Score(
+                    name=potential_name,
+                    role="potential",
+                    score=_compiled_step(
+                        _enumerated_potential,
+                        block.score_reads,
+                        _first_obstacle(*parts),
+                        shared,
+                    ),
+                )
+            )
+        if block.has_potential and not block.responses:
+            return
         steps.append(
             Score(
                 name=marg_name,
@@ -9739,6 +9934,8 @@ class _ProgramsMixin:
         plate_rows: int | None = None,
         batch_ndims: int | None = None,
         coordinates: int | None = None,
+        site: str | None = None,
+        steps: list[Step] | None = None,
     ) -> tuple:
         """Resolve a draw step's morphism, handling both named morphisms
         and inline distribution families.
@@ -9759,6 +9956,12 @@ class _ProgramsMixin:
         batch_ndims : int or None
             Explicit row and independent array rank. None uses one axis
             for a plate and zero for an unplated construction.
+        site : str or None
+            The site the draw fills; the name it binds by default.
+        steps : list[Step] or None
+            The compiled steps, extended with the ones that lay out the
+            arguments of a nested law; ``None`` where no step can precede the
+            draw.
 
         Returns
         -------
@@ -9784,6 +9987,8 @@ class _ProgramsMixin:
                 bound_vars,
                 program_codomain,
                 plate_rows=plate_rows,
+                site=site,
+                steps=steps,
             )
         if draw.morphism in self._morphisms:
             morph = self._morphisms[draw.morphism]
@@ -9846,6 +10051,9 @@ class _ProgramsMixin:
                     draw.line,
                     draw.col,
                 )
+            draw = self._nested_arguments(
+                draw, draw.vars[0] if site is None else site, bound_vars, steps
+            )
             sampleable_references = {}
             draw = draw.with_(
                 args=self._inline_sampleable_references(
@@ -10194,16 +10402,54 @@ class _ProgramsMixin:
             )
             body = substitute_computation(body, substitution)
         parts = (parameters, body, *_program_helpers(module, body))
-        extents = _checked_local_extents(parts)
-        hoisted = tuple(_hoisted_arguments(steps))
-        laws = _checked_laws(parts) if hoisted else {}
-        for name, bound, path in hoisted:
-            types = {_law_argument(law, path) for law in laws.get(bound, ())}
-            type_ = types.pop() if len(types) == 1 else None
-            static = None if type_ is None else _static_extents(type_)
-            if static is not None:
-                extents[name] = static
-        return extents
+        return {
+            **_checked_local_extents(parts),
+            **_hoisted_argument_extents(steps, parts),
+        }
+
+    def _checked_alignments(
+        self, program: str
+    ) -> dict[str, dict[tuple[str | int, ...], LawArgument]]:
+        """The axis of its draw each axis of a parameter is, for every draw.
+
+        The checked program lays each argument of a draw out over the draw's
+        axes, so this reads the pairing the elaborator made and makes none.
+
+        Parameters
+        ----------
+        program : str
+            The program's name.
+
+        Returns
+        -------
+        dict[str, dict[tuple[str | int, ...], LawArgument]]
+            By draw and by path from its law to an argument, the argument.
+
+        Raises
+        ------
+        CompileError
+            If two terms of the checked program lay one draw's arguments out
+            differently.
+        """
+        checked = self._checked_program_body(program)
+        module = self._available_qiec_module()
+        if checked is None or module is None:
+            return {}
+        _, body = checked
+        found: dict[str, dict[tuple[str | int, ...], LawArgument]] = {}
+        for name, laws in _checked_laws(
+            (body, *_program_helpers(module, body))
+        ).items():
+            readings = [dict(law_arguments(law)) for law in laws]
+            if any(reading != readings[0] for reading in readings[1:]):
+                raise CompileError(
+                    f"the checked program reads the parameters of {name!r} over its "
+                    "axes in more than one way",
+                    0,
+                    0,
+                )
+            found[name] = readings[0]
+        return found
 
     def _checked_site_plate(
         self, plates: Mapping[str, PlateShape], name: str, line: int, col: int
@@ -10402,7 +10648,6 @@ class _ProgramsMixin:
                 bound_vars,
                 steps,
                 draw.vars[0],
-                by_row=not draw.is_observed,
             )
             family, step_args = self._resolve_draw_morphism(
                 drawn if entries is None else entries,
@@ -10410,6 +10655,7 @@ class _ProgramsMixin:
                 Euclidean(name=f"_{draw.vars[0]}", dim=1),
                 plate_rows=None if entries is None else math.prod(batch),
                 batch_ndims=None if entries is None else 1,
+                steps=steps,
             )
             return _plated(family, batch), step_args
         law = self._reads_a_law(draw)
@@ -10433,8 +10679,16 @@ class _ProgramsMixin:
                 },
             }
             family, step_args = self._resolve_draw_morphism(
-                draw, typed, codomain, coordinates=width if law else None
+                draw,
+                typed,
+                codomain,
+                coordinates=width if law else None,
+                steps=steps,
             )
+            if not law and typed == bound_vars and family.codomain.dim == 1 != width:
+                # No argument varies over the coordinates the annotation
+                # states: each is one variate at the shared parameters.
+                return _plated(family, batch), step_args
             if getattr(family.codomain, "dim", None) != width:
                 raise CompileError(
                     f"{draw.morphism} draw of {draw.vars[0]!r} is one variate per "
@@ -10455,6 +10709,7 @@ class _ProgramsMixin:
             plate_rows=math.prod(batch) if batch else None,
             # A law with axes of its own is one variate per batch entry.
             batch_ndims=len(batch) if batch and law and law_event else None,
+            steps=steps,
         )
         return _plated(family, batch), step_args
 
@@ -10692,6 +10947,57 @@ class _ProgramsMixin:
         event = over[len(independent) :]
         return tuple(sizes), (axes.with_(over=event, iid_over=()) if event else None)
 
+    def _stated_by_coordinates(
+        self, step: PlateDrawStep | DrawStep | VectorisedObserveStep
+    ) -> PlateDrawStep | DrawStep | VectorisedObserveStep:
+        """State a site annotated with a space of coordinates as one draw.
+
+        The annotation in ``x : Real 3 <- Normal(...)`` states the coordinates
+        of the value. It names no elements to draw a value for, so the draw is
+        the one with no annotation, whose checked site holds the coordinates.
+        An observation with a weight for each coordinate scores each apart, so
+        its coordinates are its rows.
+
+        Parameters
+        ----------
+        step : PlateDrawStep | DrawStep | VectorisedObserveStep
+            A draw or observation.
+
+        Returns
+        -------
+        PlateDrawStep | DrawStep | VectorisedObserveStep
+            The draw with no annotation, the observation whose rows are the
+            coordinates, or the step as it is when its annotation names a
+            finite object, or it reads its rows through an index map.
+        """
+        if isinstance(step, DrawStep):
+            return step
+        observed = isinstance(step, VectorisedObserveStep)
+        annotation = step.index_set if observed else step.index
+        space = self._resolve_any_space(annotation)
+        if (observed and step.index_map_var) or isinstance(space, SetObject):
+            return step
+        if observed and self._weighs_entries(step, (space.dim,), rows=0):
+            return step.with_(
+                index_set=DiscreteConstructor(
+                    constructor="FinSet",
+                    args=(str(space.dim),),
+                    line=step.line,
+                    col=step.col,
+                )
+            )
+        return DrawStep(
+            vars=(step.response_var if observed else step.name,),
+            morphism=step.morphism,
+            args=step.args,
+            is_observed=observed,
+            axes=step.axes,
+            weights=step.weights if observed else None,
+            event=step.event if observed else None,
+            line=step.line,
+            col=step.col,
+        )
+
     def _law_draw_step(
         self,
         step: PlateDrawStep | DrawStep | VectorisedObserveStep,
@@ -10836,6 +11142,33 @@ class _ProgramsMixin:
                 )
             )
         )
+
+    def _weighs_entries(
+        self,
+        step: VectorisedObserveStep,
+        array_shape: tuple[int, ...],
+        rows: int = 1,
+    ) -> bool:
+        """Whether an observation has a weight for each entry of its rows.
+
+        Parameters
+        ----------
+        step : VectorisedObserveStep
+            The observation.
+        array_shape : tuple[int, ...]
+            The extents of each row's independent entries.
+        rows : int
+            How many axes of the weights run over its rows.
+
+        Returns
+        -------
+        bool
+            Whether its weights name a value with those axes after the rows.
+        """
+        if not array_shape or not isinstance(step.weights, str):
+            return False
+        extents = self._value_extents_stack[-1].get(step.weights, ())
+        return extents[rows:] == array_shape
 
     def _stated_by_rows(
         self,
@@ -11078,33 +11411,25 @@ class _ProgramsMixin:
             return None
         return (int(axis.size),), None
 
-    def _is_over_last_axis(self, source: StepArgument, site: str) -> bool:
-        """Whether an argument is declared over a site's last axis.
+    def _coordinate_widths(self, site: str, entries: int) -> tuple[int, ...]:
+        """The extents of the coordinates each entry of a draw keeps.
 
         Parameters
         ----------
-        source : StepArgument
-            What the argument reads.
         site : str
-            The site.
+            The site the draw fills.
+        entries : int
+            How many of the draw's axes index its entries.
 
         Returns
         -------
-        bool
-            Whether the argument is an input or a site whose one axis has the
-            name of the site's last axis. A gathered or computed argument
-            declares no axis.
+        tuple[int, ...]
+            The extents of the axes after those.
         """
-        plates = self._site_plate_stack[-1]
-        if not isinstance(source, str) or site not in plates:
-            return False
-        last = (*plates[site].batch, *plates[site].event)[-1:]
-        if source in plates:
-            held = plates[source]
-            names = tuple(axis.name for axis in (*held.batch, *held.event))
-        else:
-            names = self._input_axes_stack[-1].get(source, ())
-        return tuple(axis.name for axis in last) == names
+        plate = self._site_plate_stack[-1].get(site)
+        if plate is None:
+            return ()
+        return _literal_extents((*plate.batch, *plate.event)[entries:]) or ()
 
     def _entry_arguments(
         self,
@@ -11114,14 +11439,14 @@ class _ProgramsMixin:
         steps: list[Step],
         site: str,
         *,
-        by_row: bool,
         at_atom: bool = False,
     ) -> DrawStep | None:
         """State a draw's tensor arguments one row per independent entry.
 
         A draw over several independent axes reads each argument at the
-        entry's position on the axes the argument has, which are the last
-        of the draw's. An argument with such axes is laid out over all the
+        entry's position on the axes the argument has, which are the ones
+        the checked program pairs them with. An argument with such axes is
+        laid out over all the
         draw's entries, in row-major order, by a step before the draw, so
         that the family is built for one entry and conditioned on one row of
         parameters per entry, as a draw over one plate is. The coordinates of
@@ -11139,10 +11464,6 @@ class _ProgramsMixin:
             The compiled steps, extended with the ones that lay them out.
         site : str
             The site the draw fills.
-        by_row : bool
-            Whether an argument with one axis, whose extent both the rows
-            and the last axis have, gives each row its own value. One that
-            is declared over the last axis is read along that axis.
         at_atom : bool
             Whether the steps run at each atom of a latent the rows have.
 
@@ -11162,21 +11483,30 @@ class _ProgramsMixin:
             or not self._value_extents_stack
         ):
             return None
+        self._note_argument_extents(draw, site)
         extents = self._value_extents_stack[-1]
-        # A scalar family over a real space holds it as coordinates, so each
-        # of its parameters has that axis after the entries' own.
-        coordinates = int(
-            record.event_rank == 0
-            and draw.axes is not None
-            and any(
-                not isinstance(self._objects.get(axis), SetObject)
+        # A scalar family over a real space holds it as coordinates, an axis
+        # of the draw after the entries' own that each entry keeps.
+        spaces = (
+            tuple(
+                axis
                 for axis in draw.axes.over
+                if not isinstance(self._objects.get(axis), SetObject)
             )
+            if record.event_rank == 0 and draw.axes is not None
+            else ()
         )
-        ranks = {
-            parameter.name: parameter.rank + coordinates
-            for parameter in record.parameters
-        }
+        kept = self._coordinate_widths(site, len(batch)) if spaces else ()
+        axes = (*batch, *kept)
+        ranks = {parameter.name: parameter.rank for parameter in record.parameters}
+        # The checked construction holds the arguments in the order of the
+        # family's surface names, under its own.
+        checked = (
+            dict(zip(names, record.parameter_names, strict=True))
+            if len(names) == len(record.parameter_names)
+            else {}
+        )
+        alignments = self._alignment_stack[-1].get(site, {})
         rows = math.prod(batch)
         laid: list[DrawArg] = []
         changed = False
@@ -11191,21 +11521,62 @@ class _ProgramsMixin:
                 else None
             )
             read = _argument_layout(written, extents)
-            rank = None if parameter is None else ranks.get(parameter)
-            if read is None or rank is None or len(read[1]) <= rank:
+            rank = (
+                None
+                if parameter is None
+                else ranks.get(checked.get(parameter, parameter))
+            )
+            if read is None or parameter is None or rank is None:
+                known = alignments.get((checked.get(parameter or "", parameter or ""),))
+                if known is not None and known.layout is not None:
+                    raise CompileError(
+                        f"parameter {parameter!r} of {site!r} varies along some of the "
+                        "draw's axes, and its extents here are open",
+                        draw.line,
+                        draw.col,
+                    )
                 laid.append(argument)
                 continue
             source, shape = read
-            event = shape[len(shape) - rank :]
-            laid_shape = shape
-            if (
-                by_row
-                and len(batch) > 2
-                and len(shape) - rank == 1
-                and batch[0] == batch[-1] == shape[0]
-                and not self._is_over_last_axis(source, site)
-            ):
-                laid_shape = (shape[0], *(1 for _ in batch[1:]), *event)
+            leading = len(shape) - rank
+            # An argument the checked program does not lay out has every axis of
+            # the draw in order, or none.
+            paired = alignments.get((checked.get(parameter, parameter),))
+            layout = (
+                paired.layout
+                if paired is not None and paired.layout is not None
+                else (None,) * len(axes)
+                if leading == 0
+                else tuple(range(leading))
+                if leading == len(axes)
+                else None
+            )
+            if layout is None:
+                raise CompileError(
+                    f"parameter {parameter!r} of {site!r} has {leading} of the draw's "
+                    f"{len(axes)} axes, and the checked program does not say which",
+                    draw.line,
+                    draw.col,
+                )
+            held = {
+                place: axis for place, axis in enumerate(layout) if axis is not None
+            }
+            if not any(place < len(batch) for place in held):
+                # Every entry reads the whole argument.
+                laid.append(argument)
+                continue
+            if len(held) != leading:
+                raise CompileError(
+                    f"parameter {parameter!r} of {site!r} has {leading} axes here, "
+                    f"and the checked program pairs {len(held)}",
+                    draw.line,
+                    draw.col,
+                )
+            event = (*kept, *shape[leading:])
+            laid_shape = (
+                *(1 if axis is None else shape[axis] for axis in layout),
+                *shape[leading:],
+            )
             name = f"{draw.vars[0]}$entries${parameter}"
             reads = (
                 (source,) if isinstance(source, str) else (source.name, *source.indices)
@@ -11218,10 +11589,11 @@ class _ProgramsMixin:
                             source,
                             laid_shape,
                             shape,
+                            tuple(held.values()),
                             (*batch, *event),
                             rows,
                             event,
-                            at_atom and shape[:1] == batch[:1],
+                            at_atom and 0 in held,
                         ),
                         reads,
                     ),
@@ -11235,6 +11607,243 @@ class _ProgramsMixin:
             laid.append(argument.with_(value=value) if named else value)
             changed = True
         return draw.with_(args=tuple(laid)) if changed else None
+
+    def _note_argument_extents(self, draw: DrawStep, site: str) -> None:
+        """Record the extents of each binding a draw's checked law gives them.
+
+        A binding the program's inlined steps introduce, such as an argument
+        computed at a call, has no checked local of its own name. It is the
+        value of the checked law's argument, whose extents it has.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw, from an inline family.
+        site : str
+            The site it fills.
+        """
+        if not self._alignment_stack or not self._value_extents_stack:
+            return
+        held = self._alignment_stack[-1].get(site, {})
+        extents = self._value_extents_stack[-1]
+
+        def note(argument: DrawArg, path: tuple[str | int, ...]) -> None:
+            """Record the binding an argument at a path reads."""
+            if isinstance(argument, DrawArgList):
+                for position, item in enumerate(argument.items):
+                    note(item, (*path, position))
+            elif isinstance(argument, DrawArgDist):
+                within(argument.family, argument.args, path)
+            elif isinstance(argument, DrawArgName) and argument.text not in extents:
+                shape = held[path].shape if path in held else None
+                if shape is not None:
+                    extents[argument.text] = shape
+
+        def within(
+            family: str,
+            arguments: tuple[DrawArg, ...],
+            path: tuple[str | int, ...] | None,
+        ) -> None:
+            """Record the bindings a law's arguments read."""
+            for argument, inner, _ in self._law_parameters(family, arguments, path):
+                note(
+                    argument.value if isinstance(argument, DrawArgNamed) else argument,
+                    inner,
+                )
+
+        within(draw.morphism, tuple(draw.args or ()), None)
+
+    def _law_parameters(
+        self,
+        family: str,
+        arguments: tuple[DrawArg, ...],
+        path: tuple[str | int, ...] | None,
+    ) -> Iterator[tuple[DrawArg, tuple[str | int, ...], int]]:
+        """Each argument of a law, its path from the measure, and its rank.
+
+        Parameters
+        ----------
+        family : str
+            The law's family.
+        arguments : tuple[DrawArg, ...]
+            Its arguments, as written.
+        path : tuple[str | int, ...] or None
+            The path to the law, or ``None`` for the draw's own, whose
+            ``Normalize``, when written, is not on a path.
+
+        Yields
+        ------
+        tuple[DrawArg, tuple[str | int, ...], int]
+            The argument, its path, and the rank of its parameter. Nothing for
+            a family whose surface and checked parameters differ in number.
+        """
+        names = get_inline_param_names(family, self._family_catalog)
+        record = self._distribution_families.get(family)
+        if names is None or record is None or len(record.parameters) != len(names):
+            return
+        for position, argument in enumerate(arguments):
+            place = (
+                names.index(argument.parameter)
+                if isinstance(argument, DrawArgNamed) and argument.parameter in names
+                else position
+            )
+            if place >= len(names):
+                continue
+            # The checked law holds the arguments under the record's names, in
+            # the order of the surface ones.
+            parameter = record.parameters[place]
+            if path is None:
+                inner = () if family == "Normalize" else (parameter.name,)
+            else:
+                inner = (*path, parameter.name)
+            yield argument, inner, parameter.rank
+
+    def _nested_arguments(
+        self,
+        draw: DrawStep,
+        site: str,
+        bound_vars: dict[str, AnySpace | None],
+        steps: list[Step] | None,
+    ) -> DrawStep:
+        """Lay the arguments of a draw's nested laws out over their laws' axes.
+
+        An argument the checked program pairs with some axes of its law is
+        read, as one with every axis is, from a value over the enclosing plate
+        and all the law's axes, which a step before the draw holds.
+
+        Parameters
+        ----------
+        draw : DrawStep
+            The draw, from an inline family.
+        site : str
+            The site it fills.
+        bound_vars : dict[str, AnySpace | None]
+            The variables bound so far, extended with the laid-out arguments.
+        steps : list[Step] or None
+            The compiled steps, extended with the ones that lay them out.
+
+        Returns
+        -------
+        DrawStep
+            The draw reading the laid-out arguments.
+
+        Raises
+        ------
+        CompileError
+            If a paired argument's axes are not those the checked program
+            gives it, one of its law's extents is open, or no step can precede
+            the draw.
+        """
+        self._note_argument_extents(draw, site)
+        layouts = {
+            path: layout
+            for path, layout in (
+                self._alignment_stack[-1].get(site, {}).items()
+                if self._alignment_stack
+                else ()
+            )
+            if layout.layout is not None
+            # A written normalization is not on a path, so its measure's
+            # parameters are at the paths of a draw's own.
+            and (len(path) > 1 or draw.morphism == "Normalize")
+        }
+        if not layouts or not self._value_extents_stack or draw.args is None:
+            return draw
+        extents = self._value_extents_stack[-1]
+
+        def refuse(message: str) -> CompileError:
+            """A located refusal of the draw."""
+            return CompileError(message, draw.line, draw.col)
+
+        def laid(argument: DrawArg, path: tuple[str | int, ...], rank: int) -> DrawArg:
+            """An argument at a path, reading the laid-out values."""
+            if isinstance(argument, DrawArgNamed):
+                return argument.with_(value=laid(argument.value, path, rank))
+            if isinstance(argument, DrawArgDist):
+                return argument.with_(args=within(argument.family, argument.args, path))
+            if isinstance(argument, DrawArgList) and path not in layouts:
+                return argument.with_(
+                    items=tuple(
+                        laid(item, (*path, position), rank)
+                        for position, item in enumerate(argument.items)
+                    )
+                )
+            if path not in layouts:
+                return argument
+            where = ".".join(str(key) for key in path)
+            layout = layouts[path]
+            assert layout.layout is not None
+            read = _argument_layout(argument, extents)
+            sizes = tuple(
+                size.value for size in layout.sizes if isinstance(size, IndexLiteral)
+            )
+            order = tuple(axis for axis in layout.layout if axis is not None)
+            if len(sizes) != len(layout.sizes):
+                raise refuse(f"the law {where!r} of {site!r} is in has an open extent")
+            if read is None or len(read[1]) != len(order) + rank:
+                raise refuse(
+                    f"parameter {where!r} of {site!r} has other axes here than the "
+                    f"{len(order)} the checked program pairs"
+                )
+            if steps is None:
+                raise refuse(
+                    f"parameter {where!r} of {site!r} varies along some of its law's "
+                    "axes, and no step can precede the draw to lay it out"
+                )
+            source, shape = read
+            own = shape[len(order) :]
+            # The draw has one row for each element of its plate.
+            rows = math.prod(sizes[: layout.outer]) if layout.outer else sizes[0]
+            entry = (*sizes[max(layout.outer, 1) :], *own)
+            name = f"{site}$law${where}"
+            steps.append(
+                Let(
+                    name=name,
+                    value=_compiled_step(
+                        _entry_layout(
+                            source,
+                            (
+                                *(
+                                    1 if axis is None else shape[axis]
+                                    for axis in layout.layout
+                                ),
+                                *own,
+                            ),
+                            shape,
+                            order,
+                            (*sizes, *own),
+                            rows,
+                            entry,
+                        ),
+                        (source,)
+                        if isinstance(source, str)
+                        else (source.name, *source.indices),
+                    ),
+                )
+            )
+            extents[name] = (rows, *entry)
+            bound_vars[name] = Euclidean(
+                name=f"_{name}",
+                dim=rows * math.prod(entry),
+                plate_rows=rows if layout.outer else None,
+            )
+            return DrawArgName(text=name, line=draw.line, col=draw.col)
+
+        def within(
+            family: str,
+            arguments: tuple[DrawArg, ...],
+            path: tuple[str | int, ...] | None,
+        ) -> tuple[DrawArg, ...]:
+            """A law's arguments, reading the laid-out values."""
+            replaced = {
+                id(argument): laid(argument, inner, rank)
+                for argument, inner, rank in self._law_parameters(
+                    family, arguments, path
+                )
+            }
+            return tuple(replaced.get(id(argument), argument) for argument in arguments)
+
+        return draw.with_(args=within(draw.morphism, tuple(draw.args), None))
 
     def _axes_codomain(self, axes):
         """Translate an `AxisSpec`'s ``over`` clause into a
@@ -11526,9 +12135,7 @@ class _ProgramsMixin:
             when present. A scalar-per-draw family paired with an
             event axis of cardinality ``K`` draws a ``K``-vector of
             independent variates per plate row, so its per-row codomain
-            becomes ``K``-dimensional rather than scalar. Families
-            whose event dimension already flows from
-            ``program_codomain`` (Dirichlet's simplex) ignore this.
+            becomes ``K``-dimensional rather than scalar.
         line : int
             Source line of the draw step, for diagnostics.
         col : int
@@ -11557,8 +12164,6 @@ class _ProgramsMixin:
                 self._axis_event_shape(event_axis)
                 if event_axis is not None
                 else checked_event
-                if checked_event is not None
-                else self._axis_event_shape(program_codomain)
             )
             square_support = family == "InverseWishart" or (
                 matrix_spec is not None
@@ -11590,7 +12195,7 @@ class _ProgramsMixin:
             # A matrix-valued family takes its ``K x K`` shape from the
             # width in scope: the ``[over=...]`` axis when one is
             # written, else the extents the checked program gives the
-            # draw, otherwise the object the draw is annotated with.
+            # draw.
             # None is optional, since the underlying distribution needs
             # ``K`` at construction and a scalar codomain would build it
             # at ``K = 1``.
@@ -11611,7 +12216,7 @@ class _ProgramsMixin:
         if family == "InverseWishart":
             # An inverse Wishart draws a K x K positive-definite matrix:
             # K is the ``[over=...]`` axis's size, else the extent the
-            # checked program gives the draw, else the codomain's width.
+            # checked program gives the draw.
             matrix_dim = matrix_shape[-1] if matrix_shape else None
             if matrix_dim is None or matrix_dim < 2:
                 raise CompileError(
@@ -11692,6 +12297,21 @@ class _ProgramsMixin:
             if width is None:
                 # A checked program that fails to lower says why first.
                 _ = self.qiec_module
+                unsized = [
+                    argument.text
+                    for source in record.event_sources
+                    if isinstance(argument := argument_by_name.get(source), DrawArgName)
+                ]
+                if unsized:
+                    raise CompileError(
+                        f"{family} draw of {var_names[0]!r} fixes no event size the "
+                        "compiled runtime can build it at: the size of "
+                        f"{' and '.join(map(repr, unsized))} is left to the data; "
+                        "declare its type among the program's parameters, as "
+                        f"`{unsized[0]} : Real[Fin 3]`",
+                        line,
+                        col,
+                    )
                 raise CompileError(
                     f"{family} draw of {var_names[0]!r} fixes no event size the "
                     f"compiled runtime can build it at: name its axis with "
@@ -11706,13 +12326,11 @@ class _ProgramsMixin:
         if (
             record is not None
             and record.event_rank == 1
-            and not record.event_sources
             and record.support == "simplex"
         ):
-            # A simplex family whose parameters fix no width draws a point
-            # of the simplex over its event axis: the ``[over=...]`` axis
-            # when one is written, else the extent the checked program
-            # gives the draw.
+            # A simplex family draws a point of the simplex over its event
+            # axis: the ``[over=...]`` axis when one is written, else the
+            # extent the checked program gives the parameter or the draw.
             width = (
                 event_size
                 if event_size is not None
@@ -11720,11 +12338,19 @@ class _ProgramsMixin:
                 if checked_event is not None
                 else None
             )
+            if width is None and any(
+                isinstance(argument_by_name.get(source), DrawArgName)
+                for source in record.event_sources
+            ):
+                # The parameter's length is the data's, and the draw's with it.
+                return OpenSimplex(name=f"_{var_names[0]}")
             if width is None:
                 raise CompileError(
                     f"{family} draw of {var_names[0]!r} fixes no simplex "
-                    f"dimension: name its axis with ``[over=K]`` or annotate "
-                    f"it (``{var_names[0]} : K <- {family}(...)``)",
+                    f"dimension: name its axis with ``[over=K]``, annotate "
+                    f"it (``{var_names[0]} : K <- {family}(...)``), or give its "
+                    f"{' or '.join(map(repr, record.event_sources or record.parameter_names))}"
+                    " a fixed size",
                     line,
                     col,
                 )
@@ -11781,60 +12407,6 @@ class _ProgramsMixin:
             "Gamma",
         ):
             return PositiveReals(name=f"_{var_names[0]}", dim=1)
-        elif family == "Dirichlet":
-            # Inline Dirichlet's simplex dimension:
-            #
-            # * the ``[over=K]`` axis, when one is written;
-            # * else the extent the checked program gives the
-            #   concentration or the draw, so a concentration of fixed
-            #   width fixes the simplex;
-            # * ``Dirichlet([a_1, …, a_K])`` (parser flattens the
-            #   bracketed numeric sequence into K positional literal
-            #   floats) → K-simplex.
-            # * ``Dirichlet(alpha)`` with a single scalar literal →
-            #   simplex dimension comes from the program's declared
-            #   codomain (``dim`` for a ContinuousSpace,
-            #   ``cardinality`` for a SetObject) of at least one; a
-            #   draw that fixes none is refused.
-            sim_dim: int | None = (
-                event_size
-                if event_size is not None
-                else checked_event[-1]
-                if checked_event is not None
-                else None
-            )
-            n_literals = sum(
-                1
-                for a in args
-                if isinstance(a, (int, float)) or isinstance(a, DrawArgScalar)
-            )
-            if sim_dim is None and n_literals >= 2:
-                sim_dim = n_literals
-            if sim_dim is None:
-                for a in args:
-                    if isinstance(a, DrawArgList) and a.items:
-                        sim_dim = len(a.items)
-                        break
-                    if isinstance(a, (list, tuple)) and len(a) > 0:
-                        sim_dim = len(a)
-                        break
-            if sim_dim is None and isinstance(program_codomain, ContinuousSpace):
-                sim_dim = getattr(program_codomain, "dim", None)
-            if sim_dim is None and isinstance(program_codomain, SetObject):
-                # A discrete codomain of cardinality `k` indexes a
-                # k-simplex of class probabilities.
-                sim_dim = getattr(program_codomain, "cardinality", None)
-            if sim_dim is None or sim_dim < 1:
-                raise CompileError(
-                    f"Dirichlet draw of {var_names[0]!r} fixes no simplex "
-                    f"dimension: give the concentration as a list, annotate "
-                    f"the draw with the simplex's object "
-                    f"(``{var_names[0]} : K <- Dirichlet(...)``), or name it "
-                    f"with ``[over=K]``",
-                    line,
-                    col,
-                )
-            return Simplex(name=f"_{var_names[0]}", dim=sim_dim)
         elif family == "OneHotCategorical" or (
             family == "Multinomial" and event_size is not None
         ):
@@ -11928,6 +12500,24 @@ class _ProgramsMixin:
         if own is not None and len(own) >= rank:
             return tuple(own[len(own) - rank :])
         return None
+
+    def _written_name(self, step: str) -> str:
+        """What the source calls the binding a step computes for.
+
+        Parameters
+        ----------
+        step : str
+            The step's name.
+
+        Returns
+        -------
+        str
+            The name written at the step's position, where the step is one a
+            call was lowered to; otherwise its own.
+        """
+        if not self._step_names_stack:
+            return step
+        return self._step_names_stack[-1].get(step, step)
 
     @staticmethod
     def _locate_let_failure(
@@ -12227,6 +12817,11 @@ class _ProgramsMixin:
         * `LetExprCall`: built-in or constructor mode.
         * `LetExprIndex`: tensor gather.
         * `QiecAnnotatedValue`: the value at its annotated type.
+
+        A record, a field of one, an injection, a case, a tabulation, a
+        reduction over named axes and a constructor are lowered from their
+        checked forms before a program's step is compiled here. In a body
+        that has none they are refused where they are written.
         """
         if isinstance(node, LetExprLiteral):
             # An integral literal is an integer tensor, so integer
@@ -12668,9 +13263,27 @@ class _ProgramsMixin:
                 ) -> StructureValue:
                     return cast(StructureValue, run(argument, *held))
 
+                forms = compiled.at
+                assert forms is not None, "a compiled function has a parameter"
+
+                def _function_at(
+                    precision: torch.dtype, uniform: bool
+                ) -> Callable[
+                    [tuple[torch.Tensor, ...], StructureValue], StructureValue
+                ]:
+                    fixed = forms(precision, uniform)
+
+                    def _fixed_function(
+                        held: tuple[torch.Tensor, ...], argument: StructureValue
+                    ) -> StructureValue:
+                        return cast(StructureValue, fixed(argument, *held))
+
+                    return _fixed_function
+
                 def _function(env: dict) -> CapturingFunction:
                     return CapturingFunction(
                         body=_compiled_function,
+                        at=_function_at,
                         held=tuple(cast(torch.Tensor, read(env)) for read in captured),
                         affine_parameters=compiled.affine_parameters,
                         scalar_program=compiled.scalar_program,
@@ -13139,6 +13752,13 @@ class _ProgramsMixin:
                 return tensor[long_idx]
 
             return _index
+        if isinstance(node, _CHECKED_FORMS):
+            raise CompileError(
+                f"`{let_expr_to_source(node)}` is evaluated from its checked type, "
+                "which a step of a program has and this expression does not",
+                node.line,
+                node.col,
+            )
         raise CompileError(f"unknown let expression node: {type(node).__name__}")
 
     def _compile_define(self, decl: DefineDecl) -> None:

@@ -9,6 +9,7 @@ imports `quivers.transpile` while initializing.
 from __future__ import annotations
 
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.ast_nodes import (
     LetStep,
@@ -81,7 +82,11 @@ def transpile(module: Module, *, target: str) -> bytes:
     Parameters
     ----------
     module
-        The parsed [`Module`][quivers.dsl.ast_nodes.Module] AST.
+        The parsed [`Module`][quivers.dsl.ast_nodes.Module] AST. One that
+        declares modules, functors, signatures or type names is interpreted
+        first; one that imports another is not enough on its own, and the
+        flat program's module takes its place:
+        ``interpret_file(path).module``.
     target
         A registered backend key. See
         [`available_targets`][quivers.transpile.available_targets].
@@ -97,6 +102,8 @@ def transpile(module: Module, *, target: str) -> bytes:
         If ``target`` is not registered, or if the module contains
         constructs the chosen renderer cannot lower (e.g. a
         non-finite-support marginalize on Stan).
+    CompileError
+        If the module imports another, or interpretation refuses it.
     """
     return _emit_target(_prepare_target(module, target), target)
 
@@ -153,6 +160,7 @@ def _prepare_target_with_qiec(
             [f"target:unknown:{target}:{','.join(sorted(_RENDERERS))}"],
         )
     _, _, support_tier = _RENDERERS[target]
+    module = interpret_parsed(module)
     try:
         # A composed deduction is the monolithic deduction it stands for,
         # so every target sees, renders, or refuses exactly that.

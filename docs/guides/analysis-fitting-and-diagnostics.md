@@ -262,7 +262,11 @@ places, and `"none"` preserves full numeric precision. The
 [`loo` wrapper](../api/diagnostics/comparison.md#quivers.diagnostics.comparison.loo)
 delegates PSIS to [`arviz.loo`](https://python.arviz.org/en/stable/api/generated/arviz.loo.html);
 with `pointwise=True`, its `elpd_i` and `pareto_k` arrays contain
-one value per observation without filtering nonfinite Pareto estimates.
+one value per observation without filtering nonfinite Pareto estimates. Every
+criterion refuses a log likelihood of `nan`, `inf` or `-inf` at a posterior
+draw and names the observations. An observation with zero likelihood at a draw
+has an infinite importance ratio, so it has no importance weights; its exact
+term comes from a [refit without it](model-refits.md) through `reloo`.
 [`posterior_predictive_check`](../api/diagnostics/predictive_checks.md#quivers.diagnostics.predictive_checks.posterior_predictive_check)
 computes the posterior predictive p-value for a chosen
 [test statistic](../api/diagnostics/predictive_checks.md),
@@ -420,7 +424,7 @@ from quivers.dsl import loads
 program = loads("""
 object Obs : FinSet 8
 
-program normal_mean : Obs -> Obs
+program normal_mean : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return y
@@ -650,6 +654,9 @@ with brms's estimates table and pointwise terms.
 its log density at the posterior mean (`"plpd"`, brms's default), only the
 subsample is scored at every draw, and the difference estimator corrects the
 approximation. The estimate reports the subsampling standard error separately.
+`loo_compare` accepts subsampled estimates. `loo_model_weights` accepts them for
+pseudo-BMA without the bootstrap only, whose weights depend on the total ELPDs;
+the other weights need the pointwise term of every row.
 The posterior mean is taken in the sampler's unconstrained coordinates, which
 gives a valid point for correlation and simplex sites. brms averages
 constrained draws instead. The estimator stays unbiased for either point.

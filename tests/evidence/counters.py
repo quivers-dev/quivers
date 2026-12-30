@@ -350,6 +350,9 @@ class CallCounter:
         )
         for code in self._names:
             monitoring.set_local_events(self._tool, code, monitoring.events.PY_START)
+        # An observer that disabled an event at a function leaves it disabled
+        # for the next tool of its number, so a call would go uncounted.
+        monitoring.restart_events()
         return self
 
     def __exit__(self, *exception: type | BaseException | None) -> None:

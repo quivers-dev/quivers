@@ -745,6 +745,9 @@ branch by branch. Its branches carry a join frame. Branches that arrive at one j
 frames, up to handler parameters, are brought together there, and any others are followed
 separately.
 
+The result holds an element of a finite family or sum as itself unless it is asked for positions
+(`elements=True`), so its entries take and give the host values the source's entries do.
+
 The pass runs once per compilation or target request, and every reader takes its result:
 
 | Reader | What it reads |
@@ -793,7 +796,9 @@ broadcast of a primitive, a plate's size) keeps axis names without a rule of its
 ([`check_axes`][quivers.qiec.axes.check_axes]). Tabulations, reductions, and selection by value
 elaborate to `Comprehension`, `Reduction`, and `Gather` ([Finite axes](../semantics/finite-axes.md)),
 and [`first_order_module`][quivers.qiec.elimination.first_order_module] erases every name before
-elimination, so the compiled runtime and the targets read positional shapes.
+elimination, so the compiled runtime and the targets read positional shapes. An erased module says
+so in its [`erasure`][quivers.qiec.module.QiecModule] record, and a module without a record is a
+source module, whose terms are checked by the source rules.
 
 ### Effects, instances, and handlers
 
@@ -1159,7 +1164,8 @@ This search bounds every derivation when the following hold:
 
 A span-shaped search likewise needs no premise over its conclusion's whole span beside other
 premises. When a search does not bound a lexical system, the system is computed by its chart, which
-reads its axioms off the sentence through the lexicon (see the charts below). Goal spans cover the
+reads its axioms off the sentence through the lexicon (see the charts below). So is one whose
+program names `<name>.goals` or `<name>.closure`, since a listing holds every derived item. Goal spans cover the
 whole sentence, as the agenda algorithm's do.
 
 **The lexical run entry.** `<name>.run` handles the weight instance with the collecting handler
@@ -1182,20 +1188,24 @@ counterpart of the chart's fixed-point iteration, which repeats until weights st
 through `<name>.depth`, the measure the agenda algorithm uses, and never the length of a
 derivation.
 
-**Charts.** A system without a lexicon takes an axiom tensor and a weight tensor.
-A lexical system without search bounds takes the sentence. At each position,
-`<name>.chart_lexicon` adds the span of each entry for that token at the entry's weight. Its `<name>.Chart`
-family stores one weight and one count of derivations per item. `<name>.chart_first` holds the
-axioms and the conclusions of the premise-free rules. Each later round, `<name>.chart_step`, adds
-the derivations one higher than the last round's: at each premise position of each rule, it reads
-that premise from what the last round added, the premises before it from the chart before that
-round, and those after it from the chart after it, so each derivation is found once. The weights
-are the semiring products of the premise and rule weights. A round that adds nothing certifies
-the value. In exact arithmetic, a round that changes no weight also certifies the value. In rounded
-arithmetic, weight agreement, within `tolerance` when one is declared, stops the iteration only
-once more rounds have passed than the chart has items, which shows a cycle. The settlement handler
-applies the policy described for unary chains. `<name>.run` then sums the goal entries, which for a
-lexical system are the spans that cover the sentence and goal items of every other form.
+**Charts.** A system without a lexicon takes an axiom tensor and a weight tensor, and a lexical
+system without search bounds takes the sentence. `<name>.run` performs one query, whose handler
+is a [`DeductionChart`](../api/qiec/foreign.md#quivers.qiec.foreign.DeductionChart): the rule
+presentation, the lexicon, and the semiring as a
+[`KernelSemiring`](../api/qiec/foreign.md#quivers.qiec.foreign.KernelSemiring). The weights that
+are not the semiring's unit stay computations of the module, which the query calls. The first
+round holds the input occurrences and the conclusions of the premise-free rules. Each later round
+adds the derivations one higher than the last round's: at each premise position of each rule
+instance, it reads that premise from what the last round added, the premises before it from the
+chart before that round, and those after it from the chart after it, so each derivation is found
+once. A rule instance is found once, by index, when the last of its premises enters the chart, and
+a round computes the semiring products and sums of the instances it visits as whole tensors. A
+round that adds nothing certifies the value. In exact arithmetic, a round that changes no weight
+also certifies the value. In rounded arithmetic, weight agreement, within `tolerance` when one is
+declared, stops the iteration only once more rounds have passed than the chart has items, which
+shows a cycle. The settlement handler applies the policy described for unary chains. The value is
+the sum of the goal items' weights, which for a lexical system are the spans that cover the
+sentence and goal items of every other form.
 
 This iteration imposes no proof-height limit. Constructor depth can bound the reachable items,
 but convergence also depends on the weights and cycles in the rules. Passing `fuel` to

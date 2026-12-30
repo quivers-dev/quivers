@@ -5,7 +5,8 @@ directory, a member named unlike its directory, a sibling declared by short
 name or by another publisher, an unsatisfied sibling minimum, a cycle, an
 understated workspace version, a member tag or another version's tag on the
 release, a bootstrap path naming another package, an unused pin, and a
-required-job set missing one member or one system. The release functions
+required-job set missing one member or one system. A source check divided
+among jobs is shown to test what the undivided one tests. The release functions
 run against an in-memory record repository; nothing reaches the network.
 """
 
@@ -14,12 +15,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 
+from quivers.cli import main
 from quivers.packages import atindex, ci
+from quivers.packages._pin_reads import PinRead, PinReads, PinRequest
 from quivers.packages.atnames import (
     COLLECTION,
     ENTRY_COLLECTION,
@@ -30,9 +34,11 @@ from quivers.packages.atnames import (
 from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement
-from quivers.packages.lockfile import LockedModule
+from quivers.packages.lockfile import LockedModule, LockedPackage, read_lockfile
 from quivers.packages.release import content_entry, record_pin
+from quivers.packages.surface import SurfaceError, running_surface
 from quivers.packages.versions import Version
+from quivers.packages.workspace import Workspace
 
 from tests.packages._support import commit_all, git, isolate_git
 
@@ -741,11 +747,12 @@ def test_stage_links_siblings_and_path_qualified_pins(
     staged = (packages["ccg"] / "qvr.toml").read_text()
     assert 'grammar = {path = "../grammar"}' in staged
     assert 'categorial = {path = "../categorial"}' in staged
-    worlds = (packages["grammar"] / "qvr.toml").read_text()
-    assert "worlds = {path = " in worlds
-    assert (packages["worlds"] / "qvr.toml").read_text().count(
-        'logic = {path = "../logic"}'
-    ) == 1
+    checkout = (stage / "pins" / "0").resolve()
+    for dependent, pinned in (("grammar", "worlds"), ("worlds", "logic")):
+        revision = git(checkout, "rev-parse", pinned)
+        assert (packages[dependent] / "qvr.toml").read_text().count(
+            f'{pinned} = {{git = "{checkout.as_uri()}", rev = "{revision}"}}'
+        ) == 1
     assert not (stage / "source" / ".git").exists()
 
 
@@ -829,6 +836,243 @@ def test_source_runs_the_package_procedure(
         ci.source(grammars, _config(grammars), "ccg; rm -rf /")
     with pytest.raises(ci.CiError, match="not a source check"):
         ci.source(grammars, _config(grammars), "mg")
+
+
+# A source check divided among jobs -----------------------------------------
+
+
+def _parts(*tests: int) -> tuple[ci.CheckPart, ...]:
+    return tuple(
+        ci.CheckPart(path=f"part{index}", tests=count)
+        for index, count in enumerate(tests)
+    )
+
+
+@pytest.fixture
+def divided(grammars: Path) -> Path:
+    """The workspace, committed, with a member of four modules and checks."""
+    package = grammars / "packages" / "ccg"
+    for name, count in (("many", 5), ("some", 2), ("none", 0)):
+        declared = "".join(
+            f'\ntest "case {index}" =\n    expect 1.0 == 1.0 exactly\n'
+            for index in range(count)
+        )
+        (package / "ccg" / f"{name}.qvr.md").write_text(
+            f"# {name}\n\n```qvr\nexport define unit() : Real !{{}} =\n"
+            f"    return 1.0\n{declared}```\n"
+        )
+    manifest = package / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'modules = ["ccg"]',
+            'modules = ["ccg", "ccg.many", "ccg.none", "ccg.some"]',
+        )
+    )
+    (package / "checks").mkdir()
+    (package / "checks" / "test_ccg.py").write_text(
+        "def test_one():\n    pass\n\n\nclass TestMore:\n"
+        "    def test_two(self):\n        pass\n\n\ndef helper():\n    pass\n"
+    )
+    commit_all(grammars, "grammars")
+    return grammars
+
+
+@pytest.fixture
+def tested(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the test commands were given; no command runs."""
+    given: list[str] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if arguments[2:5] == ["quivers.cli", "test", "--no-cache"]:
+            assert arguments[5:]
+            given.extend(arguments[5:])
+        elif arguments[2:4] == ["pytest", "-q"]:
+            given.extend(arguments[4:])
+
+    monkeypatch.setattr(ci, "run_command", record)
+    return given
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 9])
+def test_shares_together_test_what_the_undivided_check_tests(
+    divided: Path, tested: list[str], count: int
+) -> None:
+    config = _config(divided)
+    ci.source(divided, config, "ccg")
+    whole = sorted(tested)
+    assert whole == [
+        "ccg.qvr.md",
+        "ccg/many.qvr.md",
+        "ccg/none.qvr.md",
+        "ccg/some.qvr.md",
+        "checks",
+    ]
+    tested.clear()
+    for number in range(1, count + 1):
+        ci.source(divided, config, "ccg", share=ci.Share(number=number, count=count))
+    assert sorted(tested) == whole
+
+
+def test_parts_state_the_tests_they_declare(divided: Path) -> None:
+    parts = ci.check_parts(divided / "packages" / "ccg")
+    assert {part.path: part.tests for part in parts} == {
+        "ccg.qvr.md": 0,
+        "ccg/many.qvr.md": 5,
+        "ccg/none.qvr.md": 0,
+        "ccg/some.qvr.md": 2,
+        "checks": 2,
+    }
+
+
+def test_shares_are_balanced_by_declared_tests() -> None:
+    parts = _parts(1, 9, 1, 8, 1, 0)
+    shares = [
+        ci.parts_of_share(parts, ci.Share(number=number, count=2)) for number in (1, 2)
+    ]
+    assert [sum(part.tests for part in share) for share in shares] == [10, 10]
+    assert [[part.path for part in share] for share in shares] == [
+        [part.path for part in parts if part in share] for share in shares
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tests", "count"),
+    [
+        ((), 1),
+        ((0, 0, 0), 1),
+        ((12,), 1),
+        ((13,), 1),
+        ((12, 1), 2),
+        ((30, 0, 0, 0), 3),
+        ((200, 0), 2),
+    ],
+)
+def test_the_number_of_shares_leaves_none_empty(
+    tests: tuple[int, ...], count: int
+) -> None:
+    parts = _parts(*tests)
+    assert ci.share_count(parts) == count
+    if parts:
+        assert all(
+            ci.parts_of_share(parts, ci.Share(number=number, count=count))
+            for number in range(1, count + 1)
+        )
+
+
+@pytest.mark.parametrize("text", ["0/3", "4/3", "1/0", "-1/3", "1", "1/3/5", "a/b", ""])
+def test_a_share_out_of_range_is_refused(text: str) -> None:
+    with pytest.raises(ci.CiError, match="is not a share"):
+        ci.parse_share(text)
+
+
+def test_a_prepared_directory_is_of_one_commit_member_and_version(
+    divided: Path, tmp_path: Path, tested: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(divided)
+    directory = tmp_path / "prepared"
+    assert ci.prepare_source(divided, config, "ccg", directory) == ("1/1",)
+    assert tested == []
+    whole = ci.check_prepared(divided, config, "ccg", directory)
+    assert sorted(tested) == sorted(whole) and len(whole) == 5
+    tested.clear()
+
+    with pytest.raises(ci.CiError, match="is not an empty directory"):
+        ci.prepare_source(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="for the member ccg, and .* of grammar"):
+        ci.check_prepared(divided, config, "grammar", directory)
+    with monkeypatch.context() as patch:
+        patch.setattr(ci, "__version__", "0.0.1")
+        with pytest.raises(ci.CiError, match="for the Quivers version .* of 0.0.1"):
+            ci.check_prepared(divided, config, "ccg", directory)
+    readme = divided / "packages" / "ccg" / "README.md"
+    readme.write_text("changed\n")
+    with pytest.raises(ci.CiError, match="tracked files differ"):
+        ci.check_prepared(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="tracked files differ"):
+        ci.prepare_source(divided, config, "ccg", tmp_path / "second")
+    commit_all(divided, "later")
+    with pytest.raises(ci.CiError, match="was prepared for the commit"):
+        ci.check_prepared(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="inside the repository"):
+        ci.prepare_source(divided, config, "ccg", divided / "prepared")
+    assert tested == []
+
+
+def test_an_unfinished_preparation_is_refused(
+    divided: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if "build" in arguments:
+            raise ci.CiError("the build failed")
+
+    monkeypatch.setattr(ci, "run_command", fail)
+    config = _config(divided)
+    with pytest.raises(ci.CiError, match="the build failed"):
+        ci.prepare_source(divided, config, "ccg", tmp_path / "prepared")
+    with pytest.raises(ci.CiError, match="did not finish"):
+        ci.check_prepared(divided, config, "ccg", tmp_path / "prepared")
+
+
+def test_the_divided_check_on_the_command_line(
+    divided: Path,
+    tmp_path: Path,
+    tested: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(ci, "TESTS_PER_SHARE", 4)
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    directory = str(tmp_path / "prepared")
+    command = ["ci", "source", "--root", str(divided)]
+    member = [*command, "--member", "ccg"]
+    assert main([*member, "--prepare", directory]) == 0
+    assert output.read_text() == 'shares=["1/3", "2/3", "3/3"]\n'
+    assert capsys.readouterr().out.splitlines()[-1] == '["1/3", "2/3", "3/3"]'
+    for share in json.loads(output.read_text().removeprefix("shares=")):
+        assert main([*member, "--prepared", directory, "--share", share]) == 0
+    assert len(tested) == len(set(tested)) == 5
+    tested.clear()
+
+    assert main([*member, "--share", "4/3"]) == 1
+    assert main([*command, "--share", "1/3"]) == 2
+    assert main(["ci", "layout", "--root", str(divided), "--prepare", directory]) == 2
+    assert main([*member, "--prepare", directory, "--prepared", directory]) == 2
+    assert main([*member, "--prepare", directory, "--share", "1/3"]) == 2
+    assert tested == []
+
+
+def test_a_release_accepts_the_result_job_of_a_called_workflow(grammars: Path) -> None:
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text() + "\n[checks]\n"
+        'source_job = "Check {member} ({system}) / Result"\n'
+        'source_step = "Require every share"\n'
+    )
+    config = _config(grammars)
+    checks = ci.source_checks(grammars, config)
+    commit = "f" * 40
+    jobs = _jobs(config, checks, commit)
+
+    def api(path: str) -> JsonObject:
+        if path == f"repos/{SLUG}":
+            return {"private": False}
+        if "/workflows/" in path:
+            return {"workflow_runs": [_run(commit)]}
+        return {"jobs": jobs}
+
+    identity = _identity(config, commit)
+    ci.require_main_ci(identity, config, checks, api)
+    for job in jobs:
+        assert isinstance(job, dict)
+        if job["name"] == "Check ccg (ubuntu-latest) / Result":
+            job["name"] = "Check ccg (ubuntu-latest) / Share 1/2"
+    with pytest.raises(ci.CiError, match=r"missing: Check ccg \(ubuntu-latest\) / Res"):
+        ci.require_main_ci(identity, config, checks, api)
 
 
 # A package at the workspace root -------------------------------------------
@@ -949,6 +1193,424 @@ def test_root_package_is_locked_as_itself(
     }
 
 
+# The surface a pin is read at ------------------------------------------------
+
+EARLIER = "v0.97.0"
+
+PAIRS = """export family Pair : Type
+    constructor Both : Real * Real -> Pair
+
+export define total(p : Pair) : Real !{} =
+    case p motive => Real
+        Both(x, y) =>
+            return x + y
+"""
+"""A module whose constructor states its arity with a product, as `EARLIER` reads it."""
+
+PAIRS_NOW = PAIRS.replace("Real * Real", "Real, Real")
+
+WRAP = """import pairs as P
+
+export family Wrapped : Type
+    constructor Wrap : P.Pair * Real -> Wrapped
+
+export define unwrap(w : Wrapped) : Real !{} =
+    case w motive => Real
+        Wrap(p, z) =>
+            let t <- P.total(p)
+            return t + z
+"""
+
+APP = """import pairs as P
+import wrap as W
+
+export define main() : Real !{} =
+    let t <- W.unwrap(W.Wrap(P.Both(1.0, 2.0), 4.0))
+    return t
+"""
+
+
+def _module(
+    root: Path,
+    name: str,
+    source: str,
+    dependencies: Mapping[str, str] | None = None,
+    *,
+    quivers: str = ">=0.97",
+    directory: str = "",
+) -> Path:
+    """A member with one literate module, valid from the release ``quivers`` names."""
+    path = _member(root, name, "1.0.0", dependencies, directory=directory)
+    (path / f"{name}.qvr.md").write_text(f"# {name}\n\n```qvr\n{source}```\n")
+    manifest = path / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'quivers = "{quivers}"\nmodules =', 1
+        )
+    )
+    return path
+
+
+def _locked(directory: Path) -> dict[str, LockedPackage]:
+    locked = read_lockfile(directory)
+    assert locked is not None
+    return {package.name: package for package in locked.packages}
+
+
+@pytest.fixture
+def user_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A private store of migrated copies, for this process and its children."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user-cache"))
+    return tmp_path / "user-cache" / "quivers" / "surfaces"
+
+
+def _application(
+    tmp_path: Path, dependencies: Mapping[str, str], source: str = APP
+) -> Path:
+    """A workspace whose one member, ``app``, has these dependencies."""
+    root = _workspace(tmp_path / "grammars", {"app": {}})
+    _module(root, "app", source, dependencies)
+    return root
+
+
+def test_a_pin_is_locked_and_checked_as_the_same_package_fetched_by_git(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    """Pins written at an earlier surface, one importing the other, go through the
+    whole source check, and its lock states what a git dependency's states."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    _module(upstream, "wrap", WRAP, {"pairs": '"1.0.0"'})
+    commit = commit_all(upstream, "upstream")
+    root = _application(tmp_path, {"pairs": '"1.0.0"', "wrap": '"1.0.0"'})
+    _add_pins(
+        root,
+        upstream.resolve().as_uri(),
+        commit,
+        {"pairs": "packages/pairs", "wrap": "packages/wrap"},
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert ci.source(root, _config(root), stage=stage) == ("app",)
+    staged = _locked(stage / "source" / "packages" / "app")
+
+    links: dict[str, str] = {}
+    for name, source in (("pairs", PAIRS), ("wrap", WRAP)):
+        alone = _module(
+            tmp_path, name, source, dict(links) or None, directory=f"alone/{name}"
+        )
+        revision = commit_all(alone, name)
+        links[name] = f'{{ git = "{alone.resolve().as_uri()}", rev = "{revision}" }}'
+    consumer = _module(tmp_path, "app", APP, links, directory="consumer")
+    Workspace(consumer).lock()
+    fetched = _locked(consumer)
+
+    for name in ("pairs", "wrap"):
+        assert (staged[name].language, staged[name].surface) == (
+            EARLIER,
+            running_surface(),
+        )
+        # Where the package was fetched from is all the two locks differ in.
+        place = {"location": "", "commit": "", "revision": ""}
+        assert staged[name].with_(**place) == fetched[name].with_(**place)
+    held = (stage / "pins" / "0" / "packages" / "pairs" / "pairs.qvr.md").read_text()
+    assert PAIRS in held
+
+
+def test_a_prepared_directory_is_tested_on_another_machine(
+    tmp_path: Path, user_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The directory is moved, the pinned repository and the first machine's
+    caches and signing key are gone, and the shares still run from the lock."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path,
+        {"pairs": '"1.0.0"'},
+        "import pairs as P\n\nexport define main() : Real !{} =\n"
+        "    let t <- P.total(P.Both(1.0, 2.0))\n    return t\n\n"
+        'test "sum" =\n    expect main() == 3.0 exactly\n',
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    checks = root / "packages" / "app" / "checks"
+    checks.mkdir()
+    (checks / "test_app.py").write_text(
+        "import json\nimport os\nimport subprocess\nimport sys\n"
+        "from pathlib import Path\n\n\n"
+        "def test_the_packages_are_here():\n"
+        '    packages = json.loads(os.environ["QVR_CI_PACKAGES"])\n'
+        '    assert Path(packages["app"]) == Path.cwd()\n'
+        '    assert Path(packages["pairs"], "qvr.toml").is_file()\n'
+        "    roots = [part for path in packages.values() for part in"
+        ' ("--root", path)]\n'
+        '    command = [sys.executable, "-m", "quivers.cli", "run", "--json"]\n'
+        '    ran = subprocess.run([*command, *roots, "app.qvr.md", "main"],\n'
+        "                         capture_output=True, text=True)\n"
+        "    assert ran.returncode == 0, ran.stdout + ran.stderr\n"
+        '    assert json.loads(ran.stdout)["value"] == 3.0\n'
+        '    source = Path(os.environ["QVR_CI_SOURCE_ROOT"])\n'
+        '    assert (source / "qvr-workspace.toml").is_file()\n'
+    )
+    commit_all(root, "app")
+    config = _config(root)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "first-configuration"))
+    ci.prepare_source(root, config, "app", tmp_path / "prepared")
+    lock = Path("source") / "packages" / "app" / "qvr.lock"
+    locked = (tmp_path / "prepared" / lock).read_bytes()
+    assert _locked((tmp_path / "prepared" / lock).parent)["pairs"].language == EARLIER
+    assert not user_cache.exists()
+
+    moved = tmp_path / "elsewhere" / "prepared"
+    moved.parent.mkdir()
+    (tmp_path / "prepared").rename(moved)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", str(root), str(clone))
+    for gone in (upstream, root, tmp_path / "first-configuration"):
+        shutil.rmtree(gone)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "second-configuration"))
+    ran = [
+        ci.check_prepared(clone, config, "app", moved, ci.Share(number=number, count=2))
+        for number in (1, 2)
+    ]
+    assert sorted(ran) == [("app.qvr.md",), ("checks",)]
+    assert (moved / lock).read_bytes() == locked
+    assert not user_cache.exists()
+
+
+def test_a_check_finds_a_pin_where_its_build_reads_it(
+    tmp_path: Path, user_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`QVR_CI_PACKAGES` names the directory that the member's own build reads
+    each pin from, whether or not the pin is migrated, and the staged directory
+    of a sibling."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    _module(upstream, "wrap", WRAP, {"pairs": '"1.0.0"'})
+    current = _module(
+        upstream, "units", "export define one() : Real !{} =\n    return 1.0\n"
+    )
+    manifest = current / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'language = "{running_surface()}"\nmodules =', 1
+        )
+    )
+    commit = commit_all(upstream, "upstream")
+    names = ("pairs", "wrap", "units")
+    root = _application(tmp_path, {name: '"1.0.0"' for name in names})
+    _add_pins(
+        root,
+        upstream.resolve().as_uri(),
+        commit,
+        {name: f"packages/{name}" for name in names},
+    )
+    given: list[dict[str, str]] = []
+    run = ci.run_command
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if ci.PACKAGES_VARIABLE in (env or {}):
+            given.append(json.loads((env or {})[ci.PACKAGES_VARIABLE]))
+        else:
+            run(arguments, cwd, env)
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    ci.source(root, _config(root), stage=stage)
+    assert len(given) == 4 and all(packages == given[0] for packages in given)
+    found = {name: Path(directory) for name, directory in given[0].items()}
+    app = (stage / "source" / "packages" / "app").resolve()
+    assert found.pop("app") == app
+    assert set(found) == set(names)
+
+    copies = set(user_cache.glob("*/tree"))
+    workspace = Workspace(app)
+    build = workspace.resolve()
+    for name in ("pairs", "wrap"):
+        package = build.package(name)
+        assert package is not None
+        assert found[name] == Path(workspace.read_package(package, build).directory)
+    assert copies == {found["pairs"], found["wrap"]}
+    assert set(user_cache.glob("*/tree")) == copies
+    assert "Real, Real" in (found["pairs"] / "pairs.qvr.md").read_text()
+    assert (found["units"] / "units.qvr.md").read_bytes() == (
+        current / "units.qvr.md"
+    ).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("source", "quivers", "message"),
+    [
+        (PAIRS, "<1", "does not say which QVR surface it is written at"),
+        ("export define one( : Real\n", ">=0.97", "does not parse there"),
+    ],
+)
+def test_a_pin_that_a_build_refuses_is_refused_before_the_check(
+    tmp_path: Path,
+    user_cache: Path,
+    capfd: pytest.CaptureFixture[str],
+    source: str,
+    quivers: str,
+    message: str,
+) -> None:
+    """The refusal is the one that `qvr lock` gives, of each pin the repository
+    reaches, also when the member under test does not."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", source, quivers=quivers)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path, {}, "export define main() : Real !{} =\n    return 1.0\n"
+    )
+    _module(root, "other", APP, {"pairs": '"1.0.0"'})
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/app", "packages/other"]\n'
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="_pin_reads"):
+        ci.source(root, _config(root), "app", stage=stage)
+    printed = capfd.readouterr().err
+    assert message in printed and "Traceback" not in printed
+    other = Workspace(stage / "source" / "packages" / "other")
+    with pytest.raises(SurfaceError, match=message) as refused:
+        other.lock()
+    assert message in str(refused.value)
+    assert not (stage / "source" / "packages" / "app" / "qvr.lock").exists()
+
+
+def test_a_sibling_at_an_earlier_surface_is_read_as_written(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    linked = {name: _sibling(name, "1.0.0") for name in ("pairs", "wrap")}
+    root = _application(tmp_path, linked)
+    sibling = _module(root, "pairs", PAIRS)
+    _module(root, "wrap", WRAP, {"pairs": linked["pairs"]})
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/pairs", "packages/wrap", "packages/app"]\n'
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(root, _config(root), stage)
+    with pytest.raises(ValueError, match="branch 'Both' binds 2 fields; expected 1"):
+        Workspace(packages["app"]).lock()
+    module = "pairs.qvr.md"
+    assert (packages["pairs"] / module).read_bytes() == (sibling / module).read_bytes()
+    assert not user_cache.exists()
+
+
+def test_a_pin_at_the_running_surface_is_read_unchanged(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    upstream = tmp_path / "upstream"
+    pairs = _module(upstream, "pairs", PAIRS_NOW)
+    manifest = pairs / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'language = "{running_surface()}"\nmodules =', 1
+        )
+    )
+    script = pairs / "run.sh"
+    script.write_bytes(b"#!/bin/sh\r\nexit 0\n")
+    script.chmod(0o755)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path,
+        {"pairs": '"1.0.0"'},
+        "import pairs as P\n\nexport define main() : Real !{} =\n"
+        "    let t <- P.total(P.Both(1.0, 2.0))\n    return t\n",
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(root, _config(root), stage)
+    workspace = Workspace(packages["app"])
+    workspace.lock()
+    pinned = _locked(packages["app"])["pairs"]
+    assert (pinned.language, pinned.surface) == (running_surface(), "")
+    assert not user_cache.exists()
+
+    build = workspace.resolve()
+    package = build.package("pairs")
+    assert package is not None
+    read = Path(workspace.read_package(package, build).directory)
+    assert (read / "pairs.qvr.md").read_bytes() == (pairs / "pairs.qvr.md").read_bytes()
+
+    def files(directory: Path, tree: str) -> set[str]:
+        listed = git(directory, "ls-tree", "-r", tree).splitlines()
+        return {line for line in listed if not line.endswith("\tqvr.toml")}
+
+    authored = files(upstream, f"{commit}:packages/pairs")
+    assert any(line.startswith("100755") for line in authored)
+    assert files(stage / "pins" / "0", pinned.commit) == authored
+
+
+def test_a_pinned_repository_that_is_a_workspace_member_of_itself(
+    grammars: Path, tmp_path: Path
+) -> None:
+    """The staged commit of a package at its repository's top has the relinked
+    manifest and a workspace manifest that asks for no published workspace."""
+    url, commit = _pinned_workspace_repository(tmp_path)
+    study = tmp_path / "study"
+    _member(study, "study", directory=".")
+    (study / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["."]\n' + _requirement()
+    )
+    study_commit = commit_all(study, "study")
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'study = "0.1.0"\n')
+    _pin_workspace(grammars, url, commit)
+    _add_pins(grammars, study.resolve().as_uri(), study_commit, {"study": "."})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(grammars, _config(grammars), stage)
+    build = Workspace(packages["grammar"]).resolve()
+    assert build.workspaces == ()
+    assert build.dependencies_of("grammar") == ("std", "study")
+    assert build.dependencies_of("study") == ("clocks", "observation", "std")
+    assert {
+        package.name: package.source
+        for package in build.packages
+        if package.name != "std"
+    } == {"clocks": "git", "observation": "git", "study": "git"}
+
+
+@pytest.mark.parametrize(
+    ("dependency", "message"),
+    [
+        (
+            "grammar",
+            r"logic, which \[bootstrap.logic\] pins, depends on grammar, a package "
+            "this repository holds; pin a release of logic that does not depend on "
+            "this repository's workspace",
+        ),
+        ("worlds", "the pinned packages depend on each other: .*logic"),
+    ],
+)
+def test_a_pin_depends_only_on_pins_that_do_not_depend_on_it(
+    grammars: Path, tmp_path: Path, dependency: str, message: str
+) -> None:
+    upstream = tmp_path / "upstream"
+    _member(upstream, "logic", "0.2.0", {dependency: '"0.1.0"'})
+    _member(upstream, "worlds", "0.1.0", {"logic": '"0.2.0"'})
+    commit = commit_all(upstream, "upstream")
+    manifest = grammars / "packages" / "ccg" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'worlds = "0.1.0"\n')
+    _add_pins(
+        grammars,
+        upstream.resolve().as_uri(),
+        commit,
+        {"logic": "packages/logic", "worlds": "packages/worlds"},
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match=message):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
 # Workspace pins ------------------------------------------------------------
 
 
@@ -1031,12 +1693,40 @@ def test_workspace_pin_links_every_member(grammars: Path, tmp_path: Path) -> Non
     for package in ("examples", "grammar", "ccg"):
         staged = (packages[package] / "qvr.toml").read_text()
         assert "[workspaces]" not in staged
-        assert "clocks = {path = " in staged and "observation = {path = " in staged
-    assert (
-        'clocks = {path = "../clocks"}'
-        in (packages["observation"] / "qvr.toml").read_text()
-    )
+        assert "clocks = {git = " in staged and "observation = {git = " in staged
+    assert "clocks = {git = " in (packages["observation"] / "qvr.toml").read_text()
     assert "[workspaces]" not in (stage / "source" / "qvr-workspace.toml").read_text()
+
+
+def test_a_check_finds_the_pinned_members_the_repository_depends_on(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'clocks = "0.3.0"\n')
+    _pin_workspace(grammars, url, commit)
+    given: list[dict[str, str]] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if ci.PACKAGES_VARIABLE in (env or {}):
+            given.append(json.loads((env or {})[ci.PACKAGES_VARIABLE]))
+            return
+        request = PinRequest.model_validate_json(Path(arguments[3]).read_text())
+        assert [pin.name for pin in request.pins] == ["clocks"]
+        reads = PinReads(packages=(PinRead(name="clocks", directory="/read/clocks"),))
+        Path(arguments[4]).write_text(reads.model_dump_json())
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    ci.source(grammars, _config(grammars), "ccg", stage=stage)
+    staged = (stage / "source" / "packages").resolve()
+    assert given[-1] == {
+        "clocks": "/read/clocks",
+        **{name: str(staged / name) for name in ("grammar", "categorial", "ccg")},
+    }
 
 
 def test_pinned_members_inherit_their_workspace_requirements(

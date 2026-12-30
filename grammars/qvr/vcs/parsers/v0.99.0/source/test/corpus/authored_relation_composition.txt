@@ -1,0 +1,22 @@
+=======================
+Binary relation composition
+=======================
+
+#! Preserves operand order.
+relation channel = compose(source, target)
+define score : LogWeight = pair_weight(channel)
+
+---
+
+(source_file
+  (relation_compose_decl
+    (doc_comment_group
+      (doc_comment))
+    (identifier)
+    (identifier)
+    (identifier))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name (identifier))
+    (relation_score_operation)
+    (identifier)))

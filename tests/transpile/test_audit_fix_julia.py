@@ -69,7 +69,7 @@ _LKJ_QVR = (
 
 _NEGBIN_QVR = (
     "object Obs : FinSet 8\n"
-    "program nb : Obs -> Obs\n"
+    "program nb : Obs -> Int\n"
     "    let y <- sample NegativeBinomial(total_count=10.0, probs=0.3)\n"
     "    return y\n"
     "export nb\n"

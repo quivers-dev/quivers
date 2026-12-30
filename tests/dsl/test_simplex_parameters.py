@@ -78,7 +78,7 @@ import std.weights as Weights
 
 object Trial : FinSet 1
 
-program half[s : Nat](law : Real[Fin s], seen : Fin 2) : Trial -> Trial
+program half[s : Nat](law : Real[Fin s], seen : Fin 2) : Trial -> Int
     let position = int(seen)
     marginalize z : s <- Categorical(probs=law)
         let outcome = for r : Fin 2. select(r == seen, 1.0, 0.0)

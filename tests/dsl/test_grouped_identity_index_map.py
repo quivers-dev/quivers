@@ -35,7 +35,7 @@ object Other : FinSet 3
 object Subj : FinSet 2
 object Cell : Item * Subj
 object Resp : FinSet 4
-program prog : Resp -> Resp
+program prog : Resp -> Real 1
     let probs <- sample Dirichlet(concentration=1.0) [over=Component]
     let mu : Component <- sample Normal(loc=0.0, scale=5.0)
     marginalize cls : Component <- Categorical(probs=probs) [over=GROUP, reduction=logsumexp]
@@ -226,7 +226,7 @@ def test_the_runtimes_agree_with_the_enumerated_joint(case: str) -> None:
 _PER_ELEMENT = """\
 object Item : FinSet 3
 object Other : FinSet 3
-program prog : Item -> Item
+program prog : Item -> Real 1
     let p : Item <- sample Beta(concentration1=2.0, concentration0=2.0)
     marginalize z : Item <- Bernoulli(probs=p)
         observe r : PLATE <- Normal(loc=real(z), scale=1.0)

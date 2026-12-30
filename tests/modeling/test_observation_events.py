@@ -193,7 +193,7 @@ def test_independent_array_event_metadata_follows_values_and_selected_rows():
 def test_a_censoring_endpoint_of_another_type_is_refused_by_its_type():
     source = """object Row : FinSet 4
 object One : FinSet 1
-program p : One -> Row
+program p : One -> Real 1
     observe y : Row <- Normal(loc=0.0, scale=1.0) [cens=c, cens_upper=c]
     return y
 """

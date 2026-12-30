@@ -201,7 +201,7 @@ def test_the_command_weaves_and_its_check_exits_nonzero_when_stale(
 FITS = """object Obs : FinSet 1
 object Row : FinSet _
 
-export program by_row(ys : Real[Fin Row]) : Row -> Obs
+export program by_row(ys : Real[Fin Row]) : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=10.0)
     observe ys : Row <- Normal(loc=mu, scale=0.5)
     return mu

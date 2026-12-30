@@ -1,0 +1,135 @@
+==================
+Semiring instance realized by an algebra
+==================
+
+semiring LogProb : Semiring = algebra LogProb on LogWeight
+
+---
+
+(source_file
+  (semiring_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier)))
+
+==================
+Semiring instance with assumed laws
+==================
+
+export semiring Tropical : SR.OmegaContinuousSemiring = algebra Tropical on Real
+    assume sum_star, product_star
+
+---
+
+(source_file
+  (exported_decl
+    (semiring_decl
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (view_assumption
+        (identifier)
+        (identifier)))))
+
+==================
+Deduction over a fixed semiring instance
+==================
+
+deduction G[S = std.semiring.Viterbi] : Term -> Term [start=S]
+    atoms S, span
+    rule unary : span(I, J, S) |- span(I, J, S)
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (deduction_semiring
+      (identifier)
+      (identifier))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))))
+
+==================
+Deduction generic over a semiring theory
+==================
+
+deduction G[W : std.semiring.Semiring] : Term -> Term
+    atoms S, span
+    rule unary : span(I, J, S) |- span(I, J, S)
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (deduction_semiring
+      (identifier)
+      (identifier))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))))
+
+==================
+Semiring as an exported name
+==================
+
+export semiring
+
+---
+
+(source_file
+  (export_decl
+    (expr_ident
+      (identifier))))

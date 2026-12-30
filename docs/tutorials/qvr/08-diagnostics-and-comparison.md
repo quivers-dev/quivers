@@ -20,7 +20,7 @@ from quivers.diagnostics import to_datatree
 REGRESSION_SRC = """
 object Item : FinSet 100
 
-program regression : Item -> Item
+program regression : Item -> Real 1
     let sigma <- sample HalfNormal(scale=1.0)
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)

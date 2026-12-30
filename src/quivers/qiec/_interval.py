@@ -8,7 +8,8 @@ from quivers.qiec._beta_tails import log_beta_interval_mass
 from quivers.qiec._gamma_tails import _gamma_interval_log_mass
 from quivers._quadrature_constants import _NODES_8, _WEIGHTS_8
 from quivers.qiec.hosted_laws import HostedLaw, TailedLaw
-from quivers.qiec.primitives import _log1mexp, _log_ndtr
+from quivers.qiec._normal_tails import log_normal_interval_mass
+from quivers.qiec.primitives import _log1mexp
 from quivers.qiec.reference_support import DistributionError
 
 
@@ -329,27 +330,7 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
     if family == "Normal":
         scale = rf._positive_parameter(arguments, "scale", family)
         loc = rf.real_parameter(arguments, "loc", family)
-        a, b = (lower - loc) / scale, (upper - loc) / scale
-        width = upper - lower
-        if (
-            math.isfinite(a)
-            and math.isfinite(b)
-            and 0 < width / scale < 0.01 / (1 + max(abs(a), abs(b)))
-        ):
-            local = _local_interval(
-                base,
-                lower,
-                upper,
-                width / scale * max(abs(a), abs(b)),
-                maximum=0.01,
-            )
-            assert local is not None
-            return local
-        return (
-            _difference(_log_ndtr(-a), _log_ndtr(-b))
-            if a > 0
-            else _difference(_log_ndtr(b), _log_ndtr(a))
-        )
+        return log_normal_interval_mass(loc, scale, lower, upper)
     if family in {"ExGaussian", "InverseGaussian"}:
         from quivers.qiec._response_time import (
             log_response_time_tails,

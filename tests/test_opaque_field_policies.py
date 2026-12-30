@@ -29,6 +29,9 @@ import pytest
 
 import quivers
 from quivers._values import ValueModel, opaque_policy
+from quivers.dsl.compiler._axis_layouts import LawArgument
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral
 
 _SRC = Path(quivers.__file__).resolve().parent
 _POLICIES = {"OPAQUE_BY_VALUE", "OPAQUE_BY_IDENTITY", "opaque_by_value"}
@@ -211,3 +214,20 @@ def test_migration_hop_equality_tracks_its_callable_identity():
     assert hash(upper) == hash(same)
     assert upper != lower
     assert (upper.migrate(b"x"), lower.migrate(b"X")) == (b"X", b"x")
+
+
+def test_layouts_of_one_shape_over_axes_of_other_sizes_differ():
+    def layout(size: int) -> LawArgument:
+        return LawArgument(
+            shape=(2,),
+            layout=(0, None),
+            sizes=(
+                IndexLiteral(value=2, sort=NAT),
+                IndexLiteral(value=size, sort=NAT),
+            ),
+            outer=1,
+        )
+
+    assert layout(3) == layout(3)
+    assert hash(layout(3)) == hash(layout(3))
+    assert layout(3) != layout(4)

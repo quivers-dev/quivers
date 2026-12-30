@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from quivers.testing import run_module
+from quivers.testing import run_module, terms
+from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.testing.runner import ModuleReport, TestResult
 
 _PARTS = """record Parts {left : Real, right : Real}
@@ -55,6 +56,38 @@ def _report(tmp_path: Path, body: str) -> dict[str, TestResult]:
     report: ModuleReport = run_module(path)
     assert not report.error, report.error
     return {result.name: result for result in report.results}
+
+
+def test_checked_values_and_the_full_module_take_the_same_number_domain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both routes check the record projection and the sum at each precision."""
+    body = """
+test "exact" =
+    let p = skewed(1)
+    expect p.right + p.left == 3 exactly
+
+test "approximate" [numbers=float64] =
+    let p = skewed(1.5)
+    expect p.right + p.left == 4.5 within 1e-10
+"""
+    accepted = []
+    check = terms._check_expression
+
+    def counted(module: QiecModule, term: NamedComputation) -> bool:
+        result = check(module, term)
+        accepted.append(result)
+        return result
+
+    monkeypatch.setattr(terms, "_check_expression", counted)
+    results = _report(tmp_path, body)
+    assert accepted and all(accepted)
+    assert all(r.status == "passed" for r in results.values()), results
+    monkeypatch.setattr(terms, "_check_expression", lambda module, term: False)
+    fallback = _report(tmp_path, body)
+    assert [(r.status, r.numbers) for r in results.values()] == [
+        (r.status, r.numbers) for r in fallback.values()
+    ]
 
 
 def test_the_parts_sum_to_the_whole(tmp_path: Path) -> None:

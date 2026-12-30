@@ -34,7 +34,10 @@ from typing import NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import torch
+from quivers.effects._input_components import split_components
 from quivers.effects.host_layout import (
+    check_input,
+    input_refusal,
     nested_arrays,
     numbers_tensor,
     structured_element,
@@ -44,9 +47,11 @@ from torch import nn
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import Distribution, constraints
 
-from quivers._positions import demand, depends_on_position, evaluating, map_positions
+from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
+from quivers.continuous._components import component_widths
 from quivers.continuous.declared_laws import declared_support
+from quivers.continuous.param_source import learned_parameter_names
 from quivers.continuous.inline import (
     RESTRICTING_FAMILIES,
     family_support,
@@ -85,7 +90,7 @@ from quivers.qiec.builtins import (
     param_handler,
     score_handler,
 )
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import ABORT, tensor_shape
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.distributions import RuntimeDistribution
@@ -96,7 +101,12 @@ from quivers.qiec.effects import (
     instantiate_effect,
 )
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments, RuntimeRequest
-from quivers.qiec.execution import CoreRuntimeProvider, host_argument
+from quivers.qiec.execution import (
+    CoreRuntimeProvider,
+    ProgramAborted,
+    host_argument,
+    program_abort_handler,
+)
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import (
     NamedComputation,
@@ -395,9 +405,15 @@ class CheckedProgram(MonadicProgram):
         Whether the program drops the scores of its observations, which
         leaves its prior; otherwise each observation with a law is a site,
         conditioned when it is given and drawn when it is not.
+    morphisms : Mapping[str, torch.nn.Module] or None
+        The module's compiled morphisms, by name. A parameter of the checked
+        computation that is one's learned tensor is given that tensor.
 
     Attributes
     ----------
+    learned : torch.nn.ModuleDict
+        The morphisms that hold such a parameter, registered so an optimizer
+        sees them.
     weights : torch.nn.ParameterDict
         The learned weights the program's ``Param`` instance answers, by
         name, registered so an optimizer sees them. A name it does not
@@ -420,6 +436,7 @@ class CheckedProgram(MonadicProgram):
         refusal: Exception | None = None,
         *,
         prior: bool = False,
+        morphisms: Mapping[str, nn.Module] | None = None,
     ) -> None:
         super().__init__(domain, codomain, (), (name,))
         self._module = module
@@ -429,6 +446,26 @@ class CheckedProgram(MonadicProgram):
         self._refusal = refusal
         self.input_contract = self._entry
         self.weights = nn.ParameterDict()
+        # The compiled morphisms whose learned tensors are parameters of the
+        # checked computation, held as submodules so an optimizer sees them.
+        self.learned = nn.ModuleDict()
+        self._learned: dict[str, tuple[str, str]] = {}
+        declared = {parameter.name for parameter in self._entry.parameters}
+        for morphism, module_ in (morphisms or {}).items():
+            named = {
+                parameter: path
+                for path, parameter in learned_parameter_names(
+                    module_, morphism
+                ).items()
+                if parameter in declared
+            }
+            if not named:
+                continue
+            key = "_morphism_" + morphism.replace(".", "$")
+            self.learned[key] = module_
+            self._learned |= {
+                parameter: (key, path) for parameter, path in named.items()
+            }
         random = _instance(module, "Random")
         score = _instance(module, "Score")
         if random is None or score is None:
@@ -437,6 +474,12 @@ class CheckedProgram(MonadicProgram):
             )
         self._random = random
         self._score = score
+        self._aborts = tuple(
+            instance
+            for instance in module.instances
+            if instance.entry.effect.id == ABORT.id
+            and self._computation.type.effects.contains(instance.entry.instance)
+        )
         self._prior = prior
         # Each observation scored at the top of the body under a law of its
         # own becomes a draw of that law at its site, or, for the prior,
@@ -659,7 +702,7 @@ class CheckedProgram(MonadicProgram):
         support = self._law_support(base, site)
         if law.name == "Independent":
             return support
-        return restricted_support(law.name, support, _literals(law))
+        return restricted_support(support, _literals(law))
 
     @property
     def module(self) -> QiecModule:
@@ -721,6 +764,8 @@ class CheckedProgram(MonadicProgram):
             prior=True,
         )
         prior.weights = self.weights
+        prior.learned = self.learned
+        prior._learned = self._learned
         return prior
 
     @property
@@ -847,30 +892,14 @@ class CheckedProgram(MonadicProgram):
         domain = [p for p in self._entry.parameters if p.role == "domain"]
         parts: tuple[torch.Tensor, ...] = (x_row,) if domain else ()
         if len(domain) > 1:
-            widths = self._compute_component_dims(self.domain)
-            if len(widths) != len(domain) or x_row.shape[-1] != sum(widths):
-                raise ValueError(
-                    f"program {self._name!r} expects {len(domain)} domain factors "
-                    f"of widths {widths}, got input shape {tuple(x_row.shape)}"
-                )
-            parts = torch.split(x_row, widths, dim=-1)
+            parts = split_components(
+                x_row,
+                self.domain,
+                [parameter.name for parameter in domain],
+                f"program {self._name!r}",
+                partial(input_refusal, self),
+            )
         for parameter, part in zip(domain, parts, strict=True):
-            # Packing an index next to real features promotes it to their
-            # dtype. Recover only exact integers. The checked computation
-            # still enforces the bound of each finite type.
-            if (
-                len(domain) > 1
-                and part.is_floating_point()
-                and number_kind(parameter.type) == "integer"
-            ):
-                integer = part.to(torch.int64)
-                demand(
-                    integer.to(part.dtype) == part,
-                    lambda name=parameter.name: ValueError(
-                        f"program {self._name!r} expects integer positions for {name!r}"
-                    ),
-                )
-                part = integer
             scalar = number_kind(parameter.type) is not None and not _dimensions(
                 parameter.type
             )
@@ -1165,7 +1194,19 @@ class CheckedProgram(MonadicProgram):
         installations: list[Installation] = []
         # Mirror Handle's row rule from the body outward. For instance, a
         # replay handler can introduce Score in a program that only drew.
-        for installation in reversed([*scores, *randoms, *params]):
+        aborts = [
+            Installation(
+                instance=instance,
+                runtime=program_abort_handler(
+                    self._module,
+                    cast(TypeExpr, instance.entry.effect.arguments[0]),
+                    result_type,
+                    instance.name,
+                ),
+            )
+            for instance in self._aborts
+        ]
+        for installation in reversed([*aborts, *scores, *randoms, *params]):
             instance = installation.instance.entry.instance
             if not row.contains(instance):
                 continue
@@ -1231,6 +1272,7 @@ class CheckedProgram(MonadicProgram):
             kernel=self._kernel_at(statics),
             validator=machine_value_admitted,
             observations=dict(sites),
+            literal_dtype=numbers.real_dtype,
             run_index=row,
             runs=runs,
             select_run=partial(_at_run, row=row, runs=runs),
@@ -1284,6 +1326,10 @@ class CheckedProgram(MonadicProgram):
         active.clear()
         try:
             output = evaluator.evaluate_validated(wrapper.body, registry, environment)
+        except ProgramAborted:
+            if joint:
+                return numbers.zero().new_full((), -math.inf)
+            raise
         finally:
             active.extend(entered)
         for handler in stack:
@@ -1336,7 +1382,9 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         runs = int(x.shape[0]) if x.dim() >= 1 else 1
-        given = self.laid_out(given, runs if x.dim() >= 1 else None)
+        given = self.laid_out(
+            {**self._learned_values(), **given}, runs if x.dim() >= 1 else None
+        )
         rows = x if x.dim() >= 1 else x.reshape(1)
         if (
             apart is None
@@ -1402,6 +1450,21 @@ class CheckedProgram(MonadicProgram):
         ]
         self._report(passes=runs, obstacle=obstacle)
         return torch.stack(outputs)
+
+    def _learned_values(self) -> dict[str, GivenValue]:
+        """The learned tensors of the program's morphisms, as its data.
+
+        Returns
+        -------
+        dict[str, GivenValue]
+            Each parameter of the checked computation that is a learned tensor
+            of a compiled morphism, with that tensor, so a score's gradient
+            reaches it.
+        """
+        return {
+            name: self.learned.get_submodule(key).get_parameter(path)
+            for name, (key, path) in self._learned.items()
+        }
 
     def laid_out(
         self, given: Mapping[str, GivenValue], runs: int | None
@@ -1516,6 +1579,24 @@ class CheckedProgram(MonadicProgram):
         )
         self.vectorization_obstacle = obstacle
 
+    @property
+    def input_names(self) -> tuple[str, ...] | None:
+        """The domain parameters of the checked computation, one per factor.
+
+        Returns
+        -------
+        tuple[str, ...] or None
+            The names; ``None`` for a computation that takes no input, or
+            takes a product whole under one name.
+        """
+        names = tuple(
+            parameter.name
+            for parameter in self._entry.parameters
+            if parameter.role == "domain"
+        )
+        whole = len(names) == 1 and len(component_widths(self.domain)) > 1
+        return None if whole or not names else names
+
     def rsample(  # type: ignore[override]
         self,
         x: torch.Tensor,
@@ -1548,6 +1629,7 @@ class CheckedProgram(MonadicProgram):
         TypeError
             If the program returns a value that is not a tensor.
         """
+        check_input(self, x)
         given = host_observations(observations)
         if not sample_shape:
             replayed = self._pure_forward(x, given)
@@ -1589,6 +1671,7 @@ class CheckedProgram(MonadicProgram):
             or (x.ndim != 0 and x.shape[0] != 1)
             or _handler_stack()
             or self.weights
+            or self._learned
             or self._foreign.options.get("handlers")
             or evaluating()
             or torch.compiler.is_compiling()
@@ -1714,12 +1797,14 @@ class CheckedProgram(MonadicProgram):
         KeyError
             If a site a run reaches is given no value.
         """
+        check_input(self, x)
         stack = _handler_stack()
         if not stack:
             given = self._at_names(intermediates)
             if (
                 (x.ndim == 0 or x.shape[0] == 1)
                 and not self.weights
+                and not self._learned
                 and not self._foreign.options.get("handlers")
                 and not evaluating()
                 and not torch.is_inference_mode_enabled()

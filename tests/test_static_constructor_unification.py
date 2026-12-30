@@ -22,7 +22,7 @@ def test_static_nested_count_family_matches_dynamic_and_independent_probability(
     def compile(probability):
         header = "(p:Real)" if probability == "p" else ""
         return loads(f"""object Row:FinSet {rows}
-program model{header}:Row->Row
+program model{header}:Row->Int
     observe y:Row <- Normalize(base=Restrict(base=ZeroInflatedBinomial(zero_prob=0.2,total_count=4,probs={probability}),low=0,high=2))
     return y
 export model
@@ -57,7 +57,7 @@ def test_static_nested_response_time_family_retains_each_row_density(rows):
     from quivers.continuous._response_time import ExGaussian
 
     source = loads(f"""object Row:FinSet {rows}
-program model:Row->Row
+program model:Row->Real 1
     observe y:Row <- Restrict(base=ExGaussian(loc=0.1,scale=0.7,rate=1.2),low=-1.0,high=2.0)
     return y
 export model

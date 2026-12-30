@@ -1,0 +1,9 @@
+["draw.qvr"]
+shifted = "value"
+rescored = "score"
+
+["equal_sizes.qvr"]
+crossed = "score"
+["nested_axes.qvr"]
+nested = "score"
+

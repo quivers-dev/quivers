@@ -263,7 +263,7 @@ class TestGroupedMarginalizeSurface:
         object Resp : FinSet 10
         object Class : FinSet 3
 
-        program demo : Item -> Item
+        program demo : Item -> Real 1
             let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls <- Categorical(probs=probs) [over=Item]
                 let inner : Resp <- sample HalfNormal(scale=1.0)

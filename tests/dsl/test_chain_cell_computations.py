@@ -31,11 +31,12 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     QiecComputationDecl,
 )
-from quivers.dsl.compiler._call_lowering import lower_calls
+from quivers.dsl.compiler._call_lowering import FirstOrderForms, lower_calls
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec import sample_program
 from quivers.qiec.substitution import StaticSubstitution
 from quivers.qiec.types import NAT, IndexLiteral
 from quivers.testing.runner import run_module
@@ -358,18 +359,18 @@ object Row : FinSet 1
 define scaled[n : Nat](xs : Real[Fin n]) : Real !{} =
     return sum(xs)
 
-program law[n : Nat](xs : Real[Fin n]) : Row -> Row
+program law[n : Nat](xs : Real[Fin n]) : Row -> Real 1
     let mean <- scaled[n](xs)
     observe y <- Normal(loc=mean, scale=1.0)
     return y
 """
     module = parse(source)
     (program,) = [item for item in module.statements if isinstance(item, ProgramDecl)]
-    checked = lower_qvr_to_qiec(module)
+    forms = FirstOrderForms(lower_qvr_to_qiec(module), ("law",)).of("law")
     given = StaticSubstitution(indices=(("n", IndexLiteral(value=3, sort=NAT)),))
     for statics, lowers in ((StaticSubstitution(), False), (given, True)):
         steps, refusal, _, _ = lower_calls(
-            "law", program.draws, checked, {}, {"xs", "mean", "y"}, statics
+            "law", program.draws, forms, {}, {"xs", "mean", "y"}, statics
         )
         assert (refusal is None) is lowers
         assert any(isinstance(step, CallStep) for step in steps) is not lowers
@@ -563,3 +564,135 @@ def test_a_finite_chain_reads_its_rows_through_a_call(
     for value in (float(run.log_joint), float(compiled[0])):
         assert value == pytest.approx(expected, abs=_TOLERANCE)
         assert value != pytest.approx(transposed, abs=_TOLERANCE)
+
+
+COMPUTED_ARGUMENTS = """\
+object State : FinSet 2
+object Symbol : FinSet 3
+object Start : Real 2
+
+program cell(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs={TRANSITION})
+        observe symbol <- Categorical(probs={EMISSION})
+    return z
+
+define chain = scan(cell, init=start)
+
+program law : Symbol -> Start
+    let start <- sample Dirichlet(concentration=1.0) [over=State]
+    let moves : State <- sample Gamma(concentration=2.0, rate=1.0) [over=State, iid_over=State]
+    let shown : State <- sample Gamma(concentration=2.0, rate=1.0) [over=Symbol, iid_over=State]
+    let path <- apply chain [moves, shown, start]
+    return start
+
+export law
+"""
+
+_START = torch.tensor([0.3, 0.7], dtype=_F64)
+_MOVES = torch.tensor([[0.2, 1.8], [0.6, 0.9]], dtype=_F64)
+_SHOWN = torch.tensor([[0.1, 0.7, 0.4], [0.5, 1.3, 0.2]], dtype=_F64)
+_SYMBOLS = (0, 2, 1)
+
+
+def _finite_joint(transition: torch.Tensor, emission: torch.Tensor) -> float:
+    """The joint of the finite chain's parameters and symbols.
+
+    Parameters
+    ----------
+    transition : torch.Tensor
+        The probability of each next state (column) after each state (row).
+    emission : torch.Tensor
+        The probability of each symbol (column) at each state (row).
+
+    Returns
+    -------
+    float
+        The priors' log densities and the log of the sum over every path of
+        states, taken forward one state at a time.
+    """
+    priors = (
+        D.Dirichlet(torch.ones(2, dtype=_F64)).log_prob(_START)
+        # The density of `Gamma(2, 1)` at `v` is `v * exp(-v)`.
+        + (_MOVES.log() - _MOVES).sum()
+        + (_SHOWN.log() - _SHOWN).sum()
+    )
+    weights = _START
+    for symbol in _SYMBOLS:
+        weights = (weights @ transition) * emission[:, symbol]
+    return float(priors + weights.sum().log())
+
+
+@pytest.mark.parametrize(
+    ("transition", "emission", "moves", "shows"),
+    [
+        (
+            "normalize(moves[previous])",
+            "normalize(shown[z])",
+            _MOVES / _MOVES.sum(-1, keepdim=True),
+            _SHOWN / _SHOWN.sum(-1, keepdim=True),
+        ),
+        (
+            "softmax(moves[previous])",
+            "normalize(shown[z])",
+            _MOVES.exp() / _MOVES.exp().sum(-1, keepdim=True),
+            _SHOWN / _SHOWN.sum(-1, keepdim=True),
+        ),
+        (
+            "softmax(2.0 * moves[previous])",
+            "[shown[z, 0] / (shown[z, 0] + 2.0), "
+            "1.0 / (shown[z, 0] + 2.0), 1.0 / (shown[z, 0] + 2.0)]",
+            (2.0 * _MOVES).exp() / (2.0 * _MOVES).exp().sum(-1, keepdim=True),
+            torch.stack(
+                [_SHOWN[:, 0], torch.ones(2, dtype=_F64), torch.ones(2, dtype=_F64)],
+                dim=-1,
+            )
+            / (_SHOWN[:, :1] + 2.0),
+        ),
+    ],
+    ids=["normalized", "softmax", "arithmetic"],
+)
+def test_a_finite_chain_reads_a_computed_draw_argument(
+    transition: str, emission: str, moves: torch.Tensor, shows: torch.Tensor
+) -> None:
+    program = loads(
+        COMPUTED_ARGUMENTS.replace("{TRANSITION}", transition).replace(
+            "{EMISSION}", emission
+        )
+    )
+    sites = {"start": _START, "moves": _MOVES, "shown": _SHOWN}
+    symbols = torch.tensor(_SYMBOLS)
+    expected = _finite_joint(moves, shows)
+    machine = sample_program(program.qiec, "law", data={"symbol": symbols}, sites=sites)
+    assert float(machine.log_joint) == pytest.approx(expected, abs=_TOLERANCE)
+    compiled = program.morphism
+    assert isinstance(compiled, MonadicProgram)
+    # A row of the program's input is one sequence of symbols.
+    (scored,) = compiled.log_joint(symbols[None], sites).tolist()
+    assert scored == pytest.approx(expected, abs=_TOLERANCE)
+    # Reading the weights without the operation is another chain.
+    assert abs(expected - _finite_joint(_MOVES, _SHOWN)) > 1e-2
+
+
+def test_a_computed_draw_argument_scores_as_the_let_it_abbreviates() -> None:
+    written = (
+        COMPUTED_ARGUMENTS.replace("{TRANSITION}", "moved")
+        .replace("{EMISSION}", "seen")
+        .replace(
+            "    marginalize z",
+            "    let moved = normalize(moves[previous])\n    marginalize z",
+        )
+        .replace(
+            "        observe symbol",
+            "        let seen = normalize(shown[z])\n        observe symbol",
+        )
+    )
+    direct = COMPUTED_ARGUMENTS.replace(
+        "{TRANSITION}", "normalize(moves[previous])"
+    ).replace("{EMISSION}", "normalize(shown[z])")
+    sites = {"start": _START, "moves": _MOVES, "shown": _SHOWN}
+    scores = []
+    for source in (written, direct):
+        compiled = loads(source).morphism
+        assert isinstance(compiled, MonadicProgram)
+        scores.append(float(compiled.log_joint(torch.tensor([_SYMBOLS]), sites).sum()))
+    assert scores[0] == scores[1]

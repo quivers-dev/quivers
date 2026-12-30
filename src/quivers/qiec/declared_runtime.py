@@ -425,7 +425,10 @@ class DeclaredFamilyBackend:
         """
         if distribution.numbers.is_exact:
             return False
-        return bool((*distribution.batch, *distribution.event))
+        return bool((*distribution.batch, *distribution.event)) and all(
+            parameter.structured_type is None
+            for parameter in self.family.contract.parameters
+        )
 
     def _mapped(
         self,

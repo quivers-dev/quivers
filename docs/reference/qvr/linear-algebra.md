@@ -177,7 +177,7 @@ A target renders a builtin only if the target's library computes it exactly, wit
 
 Stan computes `qr` and `slogdet` through a Householder factorization that reflects each column as LAPACK's `geqrf` does, so the factors of `qr` have the runtime's signs and `slogdet` reads the sign of the determinant from the reflections and the diagonal of $r$ without forming a product that can overflow. Stan's `svd` with `full=true` completes $u$ and $v$ to orthonormal bases of the whole space from the orthogonal complement of the reduced factors.
 
-Several spellings are exact only on operands without batch axes: PyTensor's `trace`, `kron`, `diag` and `matrix_power` and its solves, and every Stan and Turing helper. Such a spelling states the rank each operand must have (the bracketed ranks in the table; the Stan and Turing helpers take matrices, vectors for `diag`, `outer` and `vector_norm` and for the right-hand side of the solves and `lstsq`, and numbers for tolerances and exponents), and a call passing an operand of another rank is refused with the rank it passes.
+Several spellings are exact only on operands without batch axes: PyTensor's `kron`, `diag` and `matrix_power` and its solves, and every Stan and Turing helper. Such a spelling states the rank each operand must have (the bracketed ranks in the table; the Stan and Turing helpers take matrices, vectors for `diag`, `outer` and `vector_norm` and for the right-hand side of the solves and `lstsq`, and numbers for tolerances and exponents), and a call passing an operand of another rank is refused with the rank it passes.
 
 Stan reads an elementwise expression one entry at a time, and Turing broadcasts its calls, so on these two targets every builtin call is computed as the whole value of a binding. A call written inside an expression, or as the operand of another call, is bound to a generated name first (`m_det` for a `det` call inside the binding `m`), inner calls before the calls that read them, and the expression reads the name. On every target, an operand of a function that states its operands' ranks is bound to a name first when it is another builtin call or a field of a record, so its rank is the one its type states. A builtin call written as a distribution's argument is bound to a name on every target (`y_loc` for the `loc` of the site `y`), and the distribution reads the name.
 
@@ -189,7 +189,7 @@ The singular vectors of `svd` and the eigenvectors of `eigh` are fixed only up t
 | `transpose` |  | `jnp.matrix_transpose` | `tf.linalg.matrix_transpose` | `pt.matrix_transpose` | `qvr_transpose` | `qvr_transpose` |
 | `diag` | `torch.diag_embed` |  | `tf.linalg.diag` | `pt.diag` (1) | `qvr_diag` | `qvr_diag` |
 | `diagonal` |  |  | `tf.linalg.diag_part` | `pt.diagonal` | `qvr_diagonal` | `qvr_diagonal` |
-| `trace` |  |  | `tf.linalg.trace` | `pt.linalg.trace` (2) | `qvr_trace` | `qvr_trace` |
+| `trace` |  |  | `tf.linalg.trace` | `pt.trace` | `qvr_trace` | `qvr_trace` |
 | `outer` |  |  |  | `_qvr_linalg_outer` | `qvr_outer` | `qvr_outer` |
 | `kron` |  |  |  | `pt.linalg.kron` (2, 2) | `qvr_kron` | `qvr_kron` |
 | `cholesky` | `torch.linalg.cholesky` | `jnp.linalg.cholesky` | `tf.linalg.cholesky` | `pt.linalg.cholesky` | `qvr_cholesky` | `qvr_cholesky` |

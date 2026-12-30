@@ -1,9 +1,12 @@
 """Points of the probability simplex, decided in the run's numbers.
 
 A parameter whose registry constraint is ``simplex`` (the ``probs`` of
-``Categorical``, ``Multinomial``, ``OneHotCategorical`` and
-``RelaxedOneHotCategorical``) takes a point of the probability simplex:
-finite nonnegative entries whose sum is one. A vector off the simplex is
+``Categorical``, ``Multinomial`` and ``OneHotCategorical``) takes a point of
+the probability simplex: finite nonnegative entries whose sum is one. One
+whose constraint is ``simplex_open`` (the ``probs`` of
+``RelaxedOneHotCategorical``) takes a point of the simplex's interior, whose
+entries are all positive: with a zero entry the law has no density. The sum
+is held to one bound in both. A vector off the simplex is
 refused; it is never divided by its sum. Unnormalized weights are given
 as ``logits`` or normalized by the program.
 
@@ -59,6 +62,18 @@ import torch
 from quivers._domain_errors import ParameterDomainError
 from quivers._positions import demand, depends_on_position
 from quivers.core.exact import RationalTensor
+
+SIMPLEX_SETS = {
+    "simplex": "nonnegative",
+    "simplex_open": "positive",
+}
+"""What each set of probability vectors asks of an entry, by the set's name."""
+
+SIMPLEX_DESCRIPTIONS = {
+    "simplex": "a point of the probability simplex",
+    "simplex_open": "a point of the probability simplex with no zero entry",
+}
+"""What a member of each set is, for a diagnostic."""
 
 _FLOAT64_ROUNDOFF = Fraction(1, 2**53)
 """The unit roundoff of the ``float64`` sum the check computes."""
@@ -147,7 +162,11 @@ def simplex_sum_bound(count: int, roundoff: Fraction) -> Fraction:
 
 
 def _off_simplex(
-    family: str, parameter: str, total: Fraction | float | None, bound: str
+    family: str,
+    parameter: str,
+    constraint: str,
+    total: Fraction | float | None,
+    bound: str,
 ) -> ParameterDomainError:
     """The refusal of a vector off the simplex.
 
@@ -157,6 +176,8 @@ def _off_simplex(
         The family.
     parameter : str
         The parameter.
+    constraint : str
+        The set, a name of `SIMPLEX_SETS`.
     total : Fraction or float or None
         The sum of the row furthest from one, or ``None`` for a check made
         once for every position of an evaluation at many, whose rows have
@@ -175,7 +196,7 @@ def _off_simplex(
         else f"its entries sum to {total}, which"
     )
     return ParameterDomainError(
-        f"{family} {parameter} must be a point of the probability simplex: "
+        f"{family} {parameter} must be {SIMPLEX_DESCRIPTIONS[constraint]}: "
         f"{summed} differs from one by more than {bound}; "
         f"pass unnormalized weights as logits, or divide them by their sum"
     )
@@ -207,11 +228,12 @@ def demand_simplex(
     family: str,
     parameter: str,
     precision: torch.dtype | None = None,
+    constraint: str = "simplex",
 ) -> None:
     """Refuse a parameter that is not a point of the simplex on its last axis.
 
-    Every row along the trailing axis must hold finite nonnegative entries
-    whose sum is one: exactly for exact rationals, within
+    Every row along the trailing axis must hold finite entries of the sign
+    the set asks for, whose sum is one: exactly for exact rationals, within
     `simplex_sum_bound` of the value's dtype for floating numbers.
 
     Parameters
@@ -226,37 +248,42 @@ def demand_simplex(
     precision : torch.dtype or None
         The floating dtype the vector was computed in, when a caller has
         since widened it; ``None`` reads the value's own dtype.
+    constraint : str
+        The set, a name of `SIMPLEX_SETS`.
 
     Raises
     ------
     ValueError
         If the value has no entries on a trailing axis, an entry is not a
-        finite nonnegative number, or a row's sum is off the simplex.
+        finite number of the sign the set asks for, or a row's sum is off the
+        simplex.
     """
     if value.ndim < 1 or value.shape[-1] == 0:
         raise ParameterDomainError(
             f"{family} {parameter} needs a nonempty trailing axis"
         )
+    sign = SIMPLEX_SETS[constraint]
+    interior = sign == "positive"
     if isinstance(value, RationalTensor):
         entries = value.entries
         rows = entries.reshape(-1, entries.shape[-1])
         for row in rows:
             points: list[Fraction] = [Fraction(item) for item in row]
-            if any(item < 0 for item in points):
+            if any(item < 0 or (interior and item == 0) for item in points):
                 raise ParameterDomainError(
-                    f"{family} {parameter} must have nonnegative entries"
+                    f"{family} {parameter} must have {sign} entries"
                 )
             total = sum(points, Fraction(0))
             if total != 1:
-                raise _off_simplex(family, parameter, total, "zero")
+                raise _off_simplex(family, parameter, constraint, total, "zero")
         return
     with torch.no_grad():
         detached = value.detach()
         demand(
-            torch.isfinite(detached) & (detached >= 0),
+            torch.isfinite(detached) & (detached > 0 if interior else detached >= 0),
             lambda: ParameterDomainError(
-                f"{family} {parameter} must be a point of the probability "
-                "simplex, and has an entry that is not a finite nonnegative number"
+                f"{family} {parameter} must be {SIMPLEX_DESCRIPTIONS[constraint]}, "
+                f"and has an entry that is not a finite {sign} number"
             ),
         )
         bound = simplex_sum_bound(
@@ -272,6 +299,7 @@ def demand_simplex(
             lambda: _off_simplex(
                 family,
                 parameter,
+                constraint,
                 None
                 if depends_on_position(totals)
                 else float(totals.reshape(-1)[int(distance.reshape(-1).argmax())]),

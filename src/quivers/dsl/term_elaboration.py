@@ -13,6 +13,7 @@ from quivers.dsl import ast_nodes as surface
 from quivers.dsl._string_graph_members import refuse_ambiguous_word_text
 from quivers.dsl._text_relation_scores import refuse_ambiguous_tape_text
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
+from quivers.qiec._judgment_query import stated_contexts
 from quivers.qiec.checking import CheckContext, infer_computation
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.identifiers import ComputationId
@@ -62,6 +63,7 @@ def checked_elaborator(
         (item.name, elaborator.registry.computation(item.id))
         for item in module.computations
     )
+    elaborator._explicit_judgments.update(stated_contexts(module.computations))
     elaborator._read_signatures()
     refuse_ambiguous_tape_text(elaborator)
     refuse_ambiguous_word_text(elaborator)

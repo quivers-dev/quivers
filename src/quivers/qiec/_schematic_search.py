@@ -8,7 +8,7 @@ on admitted items by most general unification of each premise pattern
 with an item, standardized apart and with the occurs check; its
 conclusion is the conclusion pattern under the unifier; and an item is new
 when no admitted item is a variant of it, that is, equal to it up to a
-renaming of metavariables. The agenda is first in, first out.
+renaming of metavariables. The query states which open item is taken next.
 
 The lifting lemma for hyperresolution makes the closure complete: every
 ground item the rules derive from the inputs is an instance of an admitted
@@ -42,6 +42,7 @@ from quivers.qiec import _ground_binding
 from quivers.qiec._boolean_chart import BooleanInference
 from quivers.qiec._ground_values import ground_text, text_ground
 from quivers.qiec._deduction_terms import TERM_FORM, DeductionTerms
+from quivers.qiec._search_order import SearchOrder, take_open
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.kinds import IndexBinder, BinderDepths, UserIndexSort
 from quivers.qiec.rules import (
@@ -1174,6 +1175,8 @@ class SchematicSearch:
         Its structural laws, if any.
     charge : Callable[[], None]
         Charge one unit of work; raises to cut the search off.
+    order : SearchOrder
+        Which open item to take next.
     """
 
     def __init__(
@@ -1182,11 +1185,13 @@ class SchematicSearch:
         sorts: SchematicSorts,
         quotient: StructuralQuotient | None,
         charge: Callable[[], None],
+        order: SearchOrder,
     ) -> None:
         self.presentation = presentation
         self.sorts = sorts
         self.quotient = quotient
         self.charge = charge
+        self.order: SearchOrder = order
         self.admitted: list[Entry] = []
         self.by_family: dict[FamilyId, list[Entry]] = {}
         self.keys: set[tuple[Item, tuple[MetaScopes, ...]]] = set()
@@ -1218,7 +1223,7 @@ class SchematicSearch:
     def discoveries(
         self, inputs: Iterable[tuple[Item, tuple[str, tuple[int, ...]]]]
     ) -> Iterator[Entry]:
-        """Admit items in first-in, first-out order, yielding each once.
+        """Admit items in the order of the search, yielding each once.
 
         Parameters
         ----------
@@ -1240,7 +1245,7 @@ class SchematicSearch:
         by_premise = self.presentation.rules_by_premise
         while self.agenda:
             self.charge()
-            entry = self.agenda.popleft()
+            entry = take_open(self.agenda, self.order)
             entry.index = len(self.admitted)
             self.admitted.append(entry)
             self.by_family.setdefault(entry.item.family, []).append(entry)

@@ -34,6 +34,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl._judgment_failures import declare_failures
 from quivers.dsl._object_languages import check_object_languages, compile_theory
 from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
@@ -418,7 +419,7 @@ class _StructuralElaboration:
         if not declarations:
             return
         try:
-            check_object_languages(
+            self._judgment_systems = check_object_languages(
                 declarations,
                 self.statements,
                 {
@@ -433,6 +434,7 @@ class _StructuralElaboration:
             )
         except CompileError as error:
             self._fail(error, error.message, code=error.code)
+        declare_failures(self, self._judgment_systems)
 
     def _declare_term_signature(
         self: _Elaborator, declaration: surface.SyntaxDecl
@@ -491,10 +493,6 @@ class _StructuralElaboration:
             ),
             spellings={entry.flat: entry.written for entry in self.source.spellings},
         )
-        # The rule normalizer is generated for the rule sets its matching
-        # covers (`SignatureNormalizer`); the host theory decides the rest,
-        # and their syntax declares no `normalize` computation.
-        normalizer: SignatureNormalizer | None = None
         theory: SignatureTheory | None = None
         try:
             theory = compile_theory(declaration, runtime)
@@ -502,23 +500,7 @@ class _StructuralElaboration:
             self._fail(
                 error if error.line else declaration, error.message, code=error.code
             )
-        normalizer_refusal = ""
-        if theory is not None:
-            if not theory.rules.rules:
-                normalizer_refusal = "none of its equations is oriented with `~>`"
-            elif not operations.comparable:
-                normalizer_refusal = "the terms of one of its sorts cannot be compared"
-            else:
-                try:
-                    normalizer = SignatureNormalizer(operations, theory)
-                except NormalizerRefusal as refusal:
-                    normalizer_refusal = str(refusal)
-        if normalizer is not None:
-            for sort in operations.sorts:
-                step = normalizer.step_family(sort)
-                self.families[step.name] = step
-                for constructor in normalizer.step_constructors(sort):
-                    self.constructors[constructor.name] = constructor
+        normalizer, normalizer_refusal = self._rule_normalizer(operations, theory)
         if operations.printable:
             names = operations.names_family
             if names.name in self.families:
@@ -542,6 +524,68 @@ class _StructuralElaboration:
             normalizer_refusal=normalizer_refusal,
             theory=theory,
         )
+
+    def _rule_normalizer(
+        self: _Elaborator,
+        operations: SignatureOperations,
+        theory: SignatureTheory | None,
+    ) -> tuple[SignatureNormalizer | None, str]:
+        """Declare the normalizer of a syntax's rules, where it has one.
+
+        The normalizer is generated for the rule sets its matching covers
+        (`SignatureNormalizer`). The host theory decides the rest, and their
+        syntax declares no ``normalize`` computation.
+
+        Parameters
+        ----------
+        operations : SignatureOperations
+            The syntax's operations.
+        theory : SignatureTheory or None
+            The theory of its equations.
+
+        Returns
+        -------
+        tuple[SignatureNormalizer or None, str]
+            The normalizer with its step families declared, or ``None`` with
+            the reason there is none.
+        """
+        if theory is None:
+            return None, ""
+        if not theory.rules.rules:
+            return None, "none of its equations is oriented with `~>`"
+        if not operations.comparable:
+            return None, "the terms of one of its sorts cannot be compared"
+        try:
+            normalizer = SignatureNormalizer(operations, theory)
+        except NormalizerRefusal as refusal:
+            return None, str(refusal)
+        for sort in operations.sorts:
+            step = normalizer.step_family(sort)
+            self.families[step.name] = step
+            for constructor in normalizer.step_constructors(sort):
+                self.constructors[constructor.name] = constructor
+        return normalizer, ""
+
+    def _declare_registered_normalizers(self: _Elaborator) -> None:
+        """Declare the normalizers that wait for a constant's constructors.
+
+        A syntax is declared before the constructors of the module's families,
+        so a constant compared by its constructors and fields has no equality
+        there. The registry holds the constructors, and the syntax's rules
+        get their normalizer from it.
+        """
+        declared = False
+        for name, structural in self._structural_signatures.items():
+            operations = structural.operations
+            if operations is None or structural.normalizer is not None:
+                continue
+            normalizer, refusal = self._rule_normalizer(operations, structural.theory)
+            declared = declared or normalizer is not None
+            self._structural_signatures[name] = structural.with_(
+                normalizer=normalizer, normalizer_refusal=refusal
+            )
+        if declared:
+            self._build_registry()
 
     def _signature_families(
         self: _Elaborator, declaration: surface.SyntaxDecl
@@ -832,24 +876,13 @@ class _StructuralElaboration:
         The generated term operations of each term signature are
         registered first, then the encoder, decoder, and loss components.
         """
-        for structural in getattr(self, "_structural_signatures", {}).values():
-            operations = structural.operations
-            if operations is None:
-                continue
-            if not self.source.phase_one:
-                self._check_constant_equality(structural.declaration, operations)
-            operations.declare_all()
-            if structural.normalizer is not None:
-                structural.normalizer.declare_all()
-            for signature in operations.signatures.values():
-                if signature.name in self.computation_signatures:
-                    self._fail(
-                        structural.declaration,
-                        f"generated operation {signature.name!r} is already declared",
-                        code="qiec-duplicate",
-                    )
-                self.registry.register_computation(signature)
-                self.computation_signatures[signature.name] = signature
+        _declare_term_operations(self)
+        for structural in self._structural_signatures.values():
+            if structural.operations is not None:
+                structural.operations.declare_scope_checks()
+                _register_term_operations(
+                    self, structural.declaration, structural.operations
+                )
 
         for component in getattr(self, "_structural_components", {}).values():
             signature = ComputationSignature(
@@ -939,7 +972,11 @@ class _StructuralElaboration:
     ) -> tuple[NamedComputation, ...]:
         """Build the structural component and loss bodies."""
 
-        computations: list[NamedComputation] = []
+        from quivers.dsl._judgment_queries import judgment_queries
+
+        computations = list(
+            judgment_queries(self, getattr(self, "_judgment_systems", {}))
+        )
         for structural in getattr(self, "_structural_signatures", {}).values():
             if structural.operations is not None:
                 computations.extend(structural.operations.bodies())
@@ -1046,6 +1083,68 @@ class _StructuralElaboration:
                 )
             )
         return tuple(computations)
+
+
+def _declare_term_operations(elaborator: _Elaborator) -> None:
+    """Register the operations and the normalizer of each term signature, once.
+
+    A computation a rule evaluates may call them, so they are declared
+    before the first such computation is lowered.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, whose term signatures are declared.
+    """
+    if elaborator._term_operations_declared:
+        return
+    elaborator._term_operations_declared = True
+    for structural in elaborator._structural_signatures.values():
+        operations = structural.operations
+        if operations is None:
+            continue
+        if not elaborator.source.phase_one:
+            elaborator._check_constant_equality(structural.declaration, operations)
+        operations.declare_all()
+        if structural.normalizer is not None:
+            structural.normalizer.declare_all()
+        _register_term_operations(elaborator, structural.declaration, operations)
+
+
+def _register_term_operations(
+    elaborator: _Elaborator,
+    declaration: surface.SyntaxDecl,
+    operations: SignatureOperations,
+) -> None:
+    """Register the declared operations of a signature not yet registered.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    declaration : surface.SyntaxDecl
+        The signature's source declaration.
+    operations : SignatureOperations
+        Its operations.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-duplicate`` if another computation has the name
+        of one.
+    """
+    for signature in operations.signatures.values():
+        known = elaborator.computation_signatures.get(signature.name)
+        if known is signature:
+            continue
+        if known is not None:
+            elaborator._fail(
+                declaration,
+                f"generated operation {signature.name!r} is already declared",
+                code="qiec-duplicate",
+            )
+        elaborator.registry.register_computation(signature)
+        elaborator.computation_signatures[signature.name] = signature
 
 
 __all__ = []

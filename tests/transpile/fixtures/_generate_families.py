@@ -177,14 +177,14 @@ export model
 """,
     "Multinomial": """object Row : FinSet 3
 object Category : FinSet 3
-program model : Row -> Row
+program model : Row -> Int
     observe y : Row <- Multinomial(total_count=5, probs=[0.2, 0.3, 0.5]) [over=Category]
     return y
 export model
 """,
     "DirichletMultinomial": """object Row : FinSet 3
 object Category : FinSet 3
-program model : Row -> Row
+program model : Row -> Int
     observe y : Row <- DirichletMultinomial(total_count=5, concentration=[1.0, 2.0, 3.0]) [over=Category]
     return y
 export model
@@ -246,7 +246,7 @@ export logisticnormal_fixture
     "OneHotCategorical": """# The class axis is a vector event, not an observation plate.
 object Obs : FinSet 3
 object Dim : FinSet 3
-program onehotcategorical_fixture : Obs -> Obs
+program onehotcategorical_fixture : Obs -> Int
     observe y : Obs <- OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=Dim]
     return y
 export onehotcategorical_fixture
@@ -452,7 +452,7 @@ _MORPHISM_KERNEL_DEFAULT_ARGS: dict[str, str] = {
     "Kumaraswamy": "concentration1=2.0, concentration0=2.0",
     "Laplace": "loc=0.0, scale=1.0",
     "Pareto": "scale=1.0, alpha=2.0",
-    "RelaxedBernoulli": "temperature=0.5, probs=1.0",
+    "RelaxedBernoulli": "temperature=0.5, probs=0.5",
     "StudentT": "df=5.0, loc=0.0, scale=1.0",
     "Weibull": "scale=1.5, concentration=1.0",
     "GeneralizedPareto": "loc=0.0, scale=1.0, concentration=0.5",
@@ -535,7 +535,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Col : FinSet 4\n"
         "program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], "
         "m_row_covariance : Real[Fin Row, Fin Row], "
-        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col\n"
+        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Real 1\n"
         "    let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, "
         "col_covariance=m_col_covariance) [over=[Row, Col]]\n"
         "    return m\n"

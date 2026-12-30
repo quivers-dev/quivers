@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 import torch
 
@@ -47,6 +49,30 @@ def test_counted_run_is_bitwise_equal(name: str) -> None:
         The executor.
     """
     assert same_bits(RUNS[name](), counted(name))
+
+
+def test_a_call_is_counted_after_another_observer_disabled_it() -> None:
+    """Require the first count of a function an earlier observer ignored."""
+
+    def watched() -> None:
+        """Do nothing, to be counted."""
+
+    monitoring = sys.monitoring
+    tool = next(item for item in range(6) if monitoring.get_tool(item) is None)
+    monitoring.use_tool_id(tool, "ignores every call")
+    monitoring.register_callback(
+        tool, monitoring.events.PY_START, lambda code, offset: monitoring.DISABLE
+    )
+    monitoring.set_events(tool, monitoring.events.PY_START)
+    try:
+        watched()
+    finally:
+        monitoring.set_events(tool, monitoring.events.NO_EVENTS)
+        monitoring.free_tool_id(tool)
+    with CallCounter({"watched": watched}) as calls:
+        watched()
+        watched()
+    assert calls.counts["watched"] == 2
 
 
 def forwarded(semiring: ChartSemiring) -> Result:

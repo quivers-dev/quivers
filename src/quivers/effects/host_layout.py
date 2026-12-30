@@ -12,17 +12,21 @@ of a compiled program decide a datum's layout here.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from weakref import WeakKeyDictionary
 
 import torch
 
 from quivers.continuous.programs import GivenValue, HostDatum, MonadicProgram
+from quivers.effects._input_components import check_components
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.execution import (
     ExecutionFailure,
     host_argument,
+    host_value_failure,
     refuse_host_argument,
 )
+from quivers.qiec.host_values import HostValueError
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import KernelRegistry, NamedComputation
 from quivers.qiec.numbers import NumberDomain, number_kind
@@ -71,6 +75,81 @@ def host_entry(
             "computation to read its data at"
         )
     return entry, registry
+
+
+def input_refusal(
+    program: MonadicProgram, name: str, error: HostValueError
+) -> Exception:
+    """The error of an input entry that is no element of its parameter's set.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    name : str
+        The parameter.
+    error : HostValueError
+        What did not read.
+
+    Returns
+    -------
+    Exception
+        The located failure the program's checked computation raises for the
+        same argument; ``error`` itself for a program built without one.
+    """
+    if program.host_entry is None:
+        return error
+    declared = next(
+        parameter.type
+        for parameter in program.host_entry.parameters
+        if parameter.name == name
+    )
+    return host_value_failure(program.host_entry, name, declared, error, "program")
+
+
+def check_input(program: MonadicProgram, x: torch.Tensor) -> None:
+    """Refuse a call's input that is no element of the program's domain.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The call's whole input, one row per run.
+
+    Raises
+    ------
+    ValueError
+        If the input's width is not the domain's.
+    ExecutionFailure
+        If an entry of a named finite parameter is none of its positions.
+    """
+    names = program.input_names
+    if names is not None:
+        check_components(
+            x,
+            program.domain,
+            names,
+            input_owner(program),
+            partial(input_refusal, program),
+        )
+
+
+def input_owner(program: MonadicProgram) -> str:
+    """What a refusal of a program's input calls the program.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+
+    Returns
+    -------
+    str
+        The program by its name, if it has one.
+    """
+    contract = program.input_contract
+    return "the program" if contract is None else f"program {contract.name!r}"
 
 
 def structured_layout(

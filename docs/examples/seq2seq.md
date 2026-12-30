@@ -51,7 +51,7 @@ object SrcPos : FinSet 5
 object TgtPos : FinSet 4
 object Emb : FinSet 4
 
-program seq2seq : TgtPos -> TgtPos
+program seq2seq : TgtPos -> Int
     let E : Token <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
     let P_src : SrcPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=SrcPos]
     let P_tgt : TgtPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=TgtPos]
@@ -119,7 +119,7 @@ Every weight carries a prior, `Normal(0, 1)` for the embeddings and positions an
 - `int(source[p])` reads the token at source position `p` from the data and indexes the embedding with it. `previous` and `target` are data in the same way.
 - `softmax` acts along the last axis, so `softmax(S_enc)` normalizes each query position's scores over the key positions.
 - `mask` is 1 exactly when `j <= i`, from the integer clamp `min(1, max(0, i - j + 1))`.
-- `observe target : TgtPos <- Categorical(logits=logits)` scores the target token at every target position. Each entry of `target` is an element of `Fin 6`, a token, and `return int(target)` gives the tokens' positions.
+- `observe target : TgtPos <- Categorical(logits=logits)` scores the target token at every target position. Each entry of `target` is an element of `Fin 6`, a token, and `return int(target)` gives the tokens' positions, integers, so the program's codomain is `Int`.
 - The [support matrix](../transpile-support.md) records backend coverage for the attention and observation operations.
 
 ## Try it
@@ -272,4 +272,4 @@ assert not torch.isclose(lp_a[2], lp_b[2], atol=1e-6) and not torch.isclose(lp_a
 
 A [probability kernel](https://en.wikipedia.org/wiki/Markov_kernel) assigns a distribution to each input. Composing kernels by integration is composition in the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the Giry monad [@giry1982categorical]. Here the weight prior composes with a [kernel](https://en.wikipedia.org/wiki/Markov_kernel) from weights, source tokens, and target prefixes to target tokens. The comprehensions inside this kernel are deterministic maps between finite-dimensional vector spaces indexed by the declared objects. The attention layers differ in which tables they read and in their masks.
 
-The causal mask makes each token distribution depend only on the source and the target prefix, giving an autoregressive product of conditionals. Scoring observed targets weights the prior by that product, so the complete scored program denotes an unnormalized measure [@staton2017commutative]. The output tensor contains token indices. `TgtPos` in the declared signature names the target-position index, not the six-token vocabulary.
+The causal mask makes each token distribution depend only on the source and the target prefix, giving an autoregressive product of conditionals. Scoring observed targets weights the prior by that product, so the complete scored program denotes an unnormalized measure [@staton2017commutative]. The output tensor contains the positions of the target tokens in the six-token vocabulary, one integer for each element of the domain `TgtPos`.

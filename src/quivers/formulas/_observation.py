@@ -17,11 +17,13 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
+    ContinuousConstructor,
     DrawArgDist,
     DrawArgList,
     DrawArgName,
     DrawArgNamed,
     LetExprNode,
+    ObjectExpr,
     ObserveStep,
     OptionEntry,
     OptionName,
@@ -31,12 +33,18 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.program_templates import draw_argument_expression
 from quivers.family_catalog import FamilyCatalog
 from quivers.formulas._ast import _draw
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import TypeApplication
 
 WEIGHTS = "formula_weights"
 """Binding of the row weights of a response."""
 
 _TRUNCATION = frozenset({"trunc_lower", "trunc_upper"})
 """Recorded-event options that truncate the law rather than censor a row."""
+
+
+REAL_NUMBERS: ObjectExpr = ContinuousConstructor(constructor="Real", args=("1",))
+"""The space of one real number."""
 
 
 class Observation(ValueModel):
@@ -91,6 +99,31 @@ class Observation(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     factorized: bool = True
+
+    @property
+    def space(self) -> ObjectExpr:
+        """The object holding one value of the site.
+
+        Returns
+        -------
+        ObjectExpr
+            The classes of a finite response; for a mixture of laws, the
+            space of its components; otherwise the space of the law's sample
+            elements, a vector response being a row of them.
+        """
+        if self.support is not None:
+            return TypeName(name=self.support)
+        if self.components:
+            return self.components[0].space
+        families = FAMILIES if self.catalog is None else self.catalog
+        element = families[self.kernel].element
+        assert isinstance(element, TypeApplication)
+        name = element.constructor.name
+        return (
+            ContinuousConstructor(constructor=name, args=("1",))
+            if name in ("Real", "Complex")
+            else TypeName(name=name)
+        )
 
     @property
     def arguments(self) -> tuple[tuple[str, str | int | float], ...]:

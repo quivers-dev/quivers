@@ -16,19 +16,20 @@ RUN_NAMESPACE = "experiment-run"
 def retain_run(store: ArtifactStore, record: JsonValue) -> RunRef:
     """Publish the record before installing or updating a reusable cache entry."""
     ref = RunRef.of(record)
-    if store.get(RUN_NAMESPACE, ref.record) is None:
+    if store.get(RUN_NAMESPACE, ref.record, immutable=True) is None:
         store.put(
             RUN_NAMESPACE,
             ref.record,
             canonical({"record": record, "outputs_digest": outputs_digest(record)}),
             label=f"immutable run {ref.point}",
+            immutable=True,
         )
     return ref
 
 
 def read_run(store: ArtifactStore, identity: str) -> tuple[JsonValue, RunRef]:
     """Load and verify the exact nominated record."""
-    payload = store.get(RUN_NAMESPACE, identity)
+    payload = store.get(RUN_NAMESPACE, identity, immutable=True)
     if payload is None:
         raise ExperimentError(
             "evidence-missing", f"immutable run {identity} is missing"

@@ -229,7 +229,7 @@ def test_every_tied_extent_is_fixed_and_left_out_of_the_telescope() -> None:
 
 _UNSIZED = (
     "object One : FinSet 1\n"
-    "program p : One -> One\n"
+    "program p : One -> Real 1\n"
     "    let mu <- sample MultivariateNormal(loc=m0, scale_tril=L)\n"
     "    return mu\n"
     "export p\n"

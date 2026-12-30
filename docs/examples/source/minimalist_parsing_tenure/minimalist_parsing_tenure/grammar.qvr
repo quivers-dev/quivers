@@ -26,11 +26,14 @@ export define proof() : T.Tree !{} =
     let tense = T.Attract(0, Pending, clause)
     return T.Attract(0, Pending, T.Join(Pending, T.Leaf(0), tense))
 
+export define rules() : M.Rules !{} =
+    return {order = Structural, locality = UniqueAtMove, specifiers = Transparent, heads = false, covert = false, rightward = false}
+
 export define sentence() : D.Option[String] !{} =
     let entries <- lexicon()
     let tree <- proof()
-    let rules <- standard()
-    T.realize(rules, entries, "c", tree)
+    let profile <- rules()
+    T.realize(profile, entries, "c", tree)
 
 test "the MG proof realizes the wh question in Figure 1" =
     expect sentence() == D.Some("who do the Gems love")

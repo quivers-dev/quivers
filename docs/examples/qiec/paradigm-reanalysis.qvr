@@ -94,7 +94,7 @@ define retained_weights(channel : Real[Fin 2, Fin 2, Fin 2], hist : Int[Fin 3, F
     let proposal = map(positions, table -> map(bits, seat -> table_log_mass[table] + seat_prior[table, seat] + slot_likelihood[table, seat]))
     return map([0, 1, 2, 3, 4, 5], cell -> select(available[joint_index[cell]], proposal[joint_index[cell], slot_index[cell]], minus_inf))
 
-program reassign(words : Int[Fin Token], tables : Int[Fin Token], seats : Int[Fin Token], held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Table * Seat * Logits * Result * Cell
+program reassign(words : Int[Fin Token], tables : Int[Fin Token], seats : Int[Fin Token], held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Int * Int * Logits * Result * Cell
     let channel <- spellings()
     let candidates <- placement_weights(channel, words, tables, seats, held, table_concentration, seat_concentration)
     let marginal = logsumexp(candidates)

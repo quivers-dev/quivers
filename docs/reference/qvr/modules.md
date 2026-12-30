@@ -46,6 +46,12 @@ such imports that bring in *different* declarations under one name make that nam
 use of it is refused (`name-ambiguous`) with both sources, and `hiding` or a qualified path
 removes the ambiguity. Two imports that bring in the *same* declaration never clash.
 
+Types, effect instances, and what is applied to values are named apart. Where a type is written, a
+bare name reads no constructor of a value, and where a function, a distribution, or a constructor is
+applied, it reads no family, so a constructor `Unit` leaves the type `Unit` as it is and a family
+`Normal` leaves the distribution. A constructor of an `index` is a term a type takes as an argument,
+and is read there.
+
 A module may not import itself, directly or through other modules. A cycle is refused at the
 import that closes it, with the whole path (`module-cycle`):
 

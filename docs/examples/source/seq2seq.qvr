@@ -30,7 +30,7 @@ object SrcPos : FinSet 5
 object TgtPos : FinSet 4
 object Emb : FinSet 4
 
-program seq2seq : TgtPos -> TgtPos
+program seq2seq : TgtPos -> Int
     let E : Token <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
     let P_src : SrcPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=SrcPos]
     let P_tgt : TgtPos <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=TgtPos]

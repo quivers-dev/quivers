@@ -27,6 +27,8 @@ from typing import cast
 from quivers.dsl.ast_nodes import (
     CallStep,
     AxisSpec,
+    RunArgument,
+    RunAxes,
     DefineDecl,
     DrawArg,
     DrawArgDist,
@@ -58,6 +60,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
     LetExprIndex,
+    LetExprLambda,
     LetExprLiteral,
     LetExprNode,
     LetExprTuple,
@@ -66,6 +69,10 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes import QiecFinType, QiecIndexName
 from quivers.dsl.ast_nodes.qiec import (
+    QiecComputation,
+    QiecComputationDecl,
+    QiecConstructorValue,
+    QiecDistributionDecl,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeApplication,
@@ -85,7 +92,7 @@ from quivers.dsl.program_templates import (
     runtime_program_parameters,
     static_program_parameters,
 )
-from quivers.dsl.step_resolution import StepResolutionError
+from quivers.dsl.step_resolution import StepResolutionError, _draw_arg_value_names
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.names import member_name
 
@@ -101,13 +108,19 @@ _ARITHMETIC: frozenset[str] = frozenset({"+", "-", "*", "/"})
 class PlatedDrawError(StepResolutionError):
     """A site of a program drawn over a plate cannot take the plate's axis."""
 
-    def __init__(self, site: ProgramStep, name: str, program: str, reason: str) -> None:
+    def __init__(
+        self,
+        site: ProgramStep | QiecComputation,
+        name: str,
+        program: str,
+        reason: str,
+    ) -> None:
         """Locate the refusal at the site.
 
         Parameters
         ----------
-        site : ProgramStep
-            The step of the drawn program.
+        site : ProgramStep or QiecComputation
+            The step of the drawn program, or its final computation.
         name : str
             The name the step binds.
         program : str
@@ -216,13 +229,15 @@ class _Plating:
         self.tuples: set[str] = set()
         self.steps: list[ProgramStep] = []
 
-    def refuse(self, step: ProgramStep, name: str, reason: str) -> PlatedDrawError:
+    def refuse(
+        self, step: ProgramStep | QiecComputation, name: str, reason: str
+    ) -> PlatedDrawError:
         """The refusal of one site.
 
         Parameters
         ----------
-        step : ProgramStep
-            The site.
+        step : ProgramStep or QiecComputation
+            The site, or the program's final computation.
         name : str
             The name it binds.
         reason : str
@@ -321,17 +336,13 @@ class _Plating:
             return False
         return self.rank(expression) in ranks
 
-    def lifted(
-        self, expression: LetExprNode, extra: tuple[ObjectExpr, ...] = ()
-    ) -> LetExprNode:
+    def lifted(self, expression: LetExprNode) -> LetExprNode:
         """An expression's value at every run.
 
         Parameters
         ----------
         expression : LetExprNode
             The expression at one run.
-        extra : tuple[ObjectExpr, ...]
-            Further axes the value is repeated over, after the plate's.
 
         Returns
         -------
@@ -339,12 +350,10 @@ class _Plating:
             The expression over the plate.
         """
         if isinstance(expression, LetExprVar) and expression.name in self.varying:
-            if not extra:
-                return expression
-        elif not extra and self.reads_run(expression) and self.entrywise(expression):
+            return expression
+        if self.reads_run(expression) and self.entrywise(expression):
             return expression
         reads = tuple(LetExprVar(name=run) for run in self.runs)
-        names = (*self.runs, *(f"run$own{n}" for n in range(len(extra))))
         return LetExprTabulation(
             binders=tuple(
                 LetAxisBinder(
@@ -353,8 +362,7 @@ class _Plating:
                     line=expression.line,
                     col=expression.col,
                 )
-                for name, axis in zip(names, (*self.plate, *extra), strict=True)
-                if isinstance(axis, TypeName)
+                for name, axis in zip(self.runs, self.plate, strict=True)
             ),
             body=substitute_let_expr(
                 expression,
@@ -403,12 +411,8 @@ class _Plating:
                 )
 
     def argument(
-        self,
-        step: SampleStep | ObserveStep,
-        position: int,
-        argument: DrawArg,
-        own: tuple[ObjectExpr, ...],
-    ) -> DrawArg:
+        self, step: SampleStep | ObserveStep, position: int, argument: DrawArg
+    ) -> tuple[DrawArg, tuple[int, ...] | None]:
         """A family argument over the plate.
 
         Parameters
@@ -419,22 +423,27 @@ class _Plating:
             The argument's position.
         argument : DrawArg
             The argument at one run.
-        own : tuple[ObjectExpr, ...]
-            The site's own axes.
 
         Returns
         -------
-        DrawArg
-            The argument, or the name of a step computing it at every run.
+        tuple[DrawArg, tuple[int, ...] | None]
+            The argument, or the name of a step computing it at every run,
+            and the site's run axes it has in front: ``None`` for a law that
+            reads a value of the run.
 
         Raises
         ------
         PlatedDrawError
-            If the argument varies and is no value, or its axes beside the
-            site's own cannot be read off the source.
+            If the argument varies and is no value.
         """
         name = step.vars[0]
         written = argument.value if isinstance(argument, DrawArgNamed) else argument
+        varies = bool(_draw_arg_value_names(written) & self.varying.keys())
+        # The runs of a plate inside this one follow this plate's.
+        held: tuple[int, ...] | None = ()
+        if step.runs is not None and isinstance(argument, DrawArgNamed):
+            held = step.runs.of(argument.parameter)
+        shared = None if held is None else tuple(axis + 1 for axis in held)
         if isinstance(written, DrawArgDist):
             names = {
                 read
@@ -446,32 +455,16 @@ class _Plating:
                 raise self.refuse(
                     step, name, "its distribution argument varies with the run"
                 )
-            return argument
+            return argument, None if varies else shared
         try:
             expression = draw_argument_expression(written)
         except TemplateError:
-            return argument
+            return argument, None if varies else shared
         if not self.reads_run(expression):
-            return argument
-        extra: tuple[ObjectExpr, ...] = ()
-        if own:
-            rank, natural = (
-                self.rank(expression),
-                self._natural(step, position, argument),
-            )
-            if rank is None or natural is None:
-                raise self.refuse(
-                    step,
-                    name,
-                    "an argument varies with the run, and whether it is one value "
-                    "or one for each position of the site's own axes is not stated; "
-                    "write it as a step that tabulates it over those axes",
-                )
-            missing = len(own) + natural - rank
-            if rank >= natural and missing > 0:
-                extra = own[:missing]
-        if isinstance(written, DrawArgName) and not extra:
-            return argument
+            return argument, shared
+        front = None if shared is None else (0, *shared)
+        if isinstance(written, DrawArgName):
+            return argument, front
         self.pure(step, name, expression)
         label = (
             argument.parameter if isinstance(argument, DrawArgNamed) else str(position)
@@ -480,46 +473,49 @@ class _Plating:
         self.steps.append(
             LetStep(
                 name=bound,
-                value=self.lifted(expression, extra),
+                value=self.lifted(expression),
                 line=step.line,
                 col=step.col,
             )
         )
         value = DrawArgName(text=bound)
         if isinstance(argument, DrawArgNamed):
-            return argument.with_(value=value)
-        return value
+            return argument.with_(value=value), front
+        return value, front
 
-    def _natural(
-        self, step: SampleStep | ObserveStep, position: int, argument: DrawArg
-    ) -> int | None:
-        """The rank of one draw's value of a family parameter.
+    @staticmethod
+    def _runs(
+        step: SampleStep | ObserveStep,
+        arguments: tuple[tuple[DrawArg, tuple[int, ...] | None], ...],
+        index: int,
+    ) -> RunAxes:
+        """The run axes of a site's copy.
 
         Parameters
         ----------
         step : SampleStep | ObserveStep
-            The site.
-        position : int
-            The argument's position.
-        argument : DrawArg
-            The argument.
+            The site, whose own run axes, of a plate inside this one, follow
+            this plate's.
+        arguments : tuple[tuple[DrawArg, tuple[int, ...] | None], ...]
+            Its arguments over the plate, each with the run axes it has.
+        index : int
+            How many of the site's axes in one run its annotation adds to
+            its clause's.
 
         Returns
         -------
-        int | None
-            The rank, or ``None`` for a kernel that is no registered family.
+        RunAxes
+            The axes, and those each argument varies along.
         """
-        record = FAMILIES.get(step.morphism)
-        if record is None:
-            return None
-        if isinstance(argument, DrawArgNamed):
-            for parameter in record.parameters:
-                if parameter.name == argument.parameter:
-                    return parameter.rank
-            return None
-        if position < len(record.parameters):
-            return record.parameters[position].rank
-        return None
+        return RunAxes(
+            count=1 if step.runs is None else step.runs.count + 1,
+            index=index if step.runs is None else step.runs.index,
+            arguments=tuple(
+                RunArgument(parameter=argument.parameter, axes=axes)
+                for argument, axes in arguments
+                if isinstance(argument, DrawArgNamed) and axes is not None
+            ),
+        )
 
     def site(self, step: SampleStep | ObserveStep) -> None:
         """Give one site the plate's axes.
@@ -559,20 +555,31 @@ class _Plating:
             raise self.refuse(
                 step, name, "it observes a parameter, one value every run shares"
             )
+        clause = 0 if step.axes is None else len(step.axes.over)
         own, axes = self._axes(step, own)
-        arguments = (
-            None
-            if step.args is None
-            else tuple(
-                self.argument(step, position, argument, own)
-                for position, argument in enumerate(step.args)
+        annotated = 0 if axes is None else len(axes.over) - clause
+        arguments = tuple(
+            self.argument(step, position, argument)
+            for position, argument in enumerate(step.args or ())
+        )
+        index: ObjectExpr | None = _product(self.plate)
+        if isinstance(index, TypeName) and axes is not None and index.name in axes.over:
+            # An annotation naming an existing axis normally restates
+            # that axis. Here the two positions vary independently.
+            axes = axes.with_(over=(index.name, *axes.over))
+            index = None
+        self.steps.append(
+            step.with_(
+                args=None
+                if step.args is None
+                else tuple(argument for argument, _ in arguments),
+                index=index,
+                axes=axes,
+                runs=self._runs(step, arguments, annotated),
             )
         )
-        self.steps.append(
-            step.with_(args=arguments, index=_product(self.plate), axes=axes)
-        )
-        record = FAMILIES.get(step.morphism)
-        self.varying[name] = None if record is None else len(own) + record.event_rank
+        rank = self.copies.event_rank(step.morphism)
+        self.varying[name] = None if rank is None else len(own) + rank
 
     def _axes(
         self, step: SampleStep | ObserveStep, own: tuple[ObjectExpr, ...]
@@ -602,21 +609,18 @@ class _Plating:
             If the source does not name the axes of the site's value.
         """
         name = step.vars[0]
-        record = FAMILIES.get(step.morphism)
+        rank = self.copies.event_rank(step.morphism)
         over = () if step.axes is None else tuple(step.axes.over)
         if step.axes is not None and step.axes.iid_over:
             raise self.refuse(step, name, "its `iid over` axes repeat it already")
         labels = tuple(axis.name for axis in own if isinstance(axis, TypeName))
-        if record is None:
+        if rank is None:
             if own or over:
                 raise self.refuse(
                     step, name, "it draws through a kernel over axes of its own"
                 )
             return (), None
-        rank = record.event_rank
-        if rank == 0:
-            named = over if set(labels) <= set(over) else (*labels, *over)
-        elif over:
+        if rank == 0 or over:
             named = over if set(labels) <= set(over) else (*labels, *over)
         elif own:
             # The annotation of a vector or matrix draw is its event axis.
@@ -698,6 +702,67 @@ class _Plating:
         if len(step.vars) == 1 and len(returns) != 1:
             self.tuples.add(name)
 
+    def call(self, step: CallStep) -> None:
+        """Traverse the run indices with a pure computation.
+
+        Parameters
+        ----------
+        step : CallStep
+            The computation at one position of the plate.
+
+        Raises
+        ------
+        PlatedDrawError
+            When the step needs effects, program inputs or more than one
+            run index.
+        """
+        call = step.call
+        if (
+            call.callee not in self.copies.pure_calls
+            or step.bindings
+            or step.forwards_inputs
+        ):
+            raise self.refuse(
+                step,
+                step.name,
+                "only calls to computations with a closed, empty "
+                "effect row can run independently",
+            )
+        if not any(self.reads_run(arg) for arg in call.arguments):
+            self.steps.append(step)
+            self.shared[step.name] = None
+            self.varying.pop(step.name, None)
+            return
+        if len(self.plate) != 1:
+            raise self.refuse(
+                step, step.name, "a traversal of a computation takes one run axis"
+            )
+        # Use exactly the indices and per-run substitutions of a let.
+        # `traverse` binds the result of the computation at each index.
+        applied = QiecConstructorValue(
+            constructor=call.callee,
+            static_arguments=call.static_arguments,
+            fields=call.arguments,
+            line=call.line,
+            col=call.col,
+        )
+        self.pure(step, step.name, applied)
+        each = self.lifted(applied)
+        assert isinstance(each, LetExprTabulation)
+        run = LetExprVar(name=self.runs[0], line=call.line, col=call.col)
+        indices = each.with_(
+            binders=(each.binders[0].with_(axis=self.copies.positions(self.plate[0])),),
+            body=run,
+        )
+        function = LetExprLambda(
+            param=self.runs[0], body=each.body, line=call.line, col=call.col
+        )
+        traverse = call.with_(
+            callee="traverse", static_arguments=(), arguments=(indices, function)
+        )
+        self.steps.append(step.with_(call=traverse))
+        self.varying[step.name] = None
+
     def bind(self, step: LetStep) -> None:
         """Compute one let at every run, or once when every run shares it.
 
@@ -763,6 +828,14 @@ class _Plating:
         PlatedDrawError
             If a site cannot take the plate's axes.
         """
+        terminal = self.template.return_computation
+        if terminal is not None:
+            raise self.refuse(
+                terminal,
+                "return",
+                "the program ends in a computation that matches a pattern, which "
+                "reads the value of one run",
+            )
         for step in self.template.draws:
             if isinstance(step, SampleStep | ObserveStep):
                 self.site(step)
@@ -778,9 +851,7 @@ class _Plating:
                     "the runs would share it",
                 )
             elif isinstance(step, CallStep):
-                raise self.refuse(
-                    step, step.name, "it calls a computation, which runs once"
-                )
+                self.call(step)
             elif not isinstance(step, ReturnStep):
                 raise self.refuse(step, step.kind, "the form has no plate")
         returned: list[str] = []
@@ -835,6 +906,23 @@ class _Copies:
             for statement in module.statements
             if isinstance(statement, ProgramDecl)
         }
+        # Declared laws are checked after this expansion. A declaration
+        # of a scalar result already tells us that every written axis is
+        # independent. Leave aliases and abstract results to the checker.
+        self.scalar_laws = {
+            statement.name: statement
+            for statement in module.statements
+            if isinstance(statement, QiecDistributionDecl)
+            and isinstance(statement.result_type, QiecTypeName)
+            and statement.result_type.name in {"Real", "Int", "Bool"}
+        }
+        self.pure_calls = frozenset(
+            statement.name
+            for statement in module.statements
+            if isinstance(statement, QiecComputationDecl)
+            and not statement.effects.entries
+            and statement.effects.tail is None
+        )
         self.composites = frozenset(
             statement.name
             for statement in module.statements
@@ -852,6 +940,25 @@ class _Copies:
             for declaration in (tie.declaration, tie.target_declaration)
         )
         self.declared: list[ProgramDecl] = []
+
+    def event_rank(self, name: str) -> int | None:
+        """Read a family's event rank before lowering its members.
+
+        Parameters
+        ----------
+        name : str
+            The name at a sampling or observation site.
+
+        Returns
+        -------
+        int | None
+            The builtin rank, zero for a declared scalar law, or
+            ``None`` for a site whose event axes are unknown.
+        """
+        record = FAMILIES.get(name)
+        if record is not None:
+            return record.event_rank
+        return 0 if name in self.scalar_laws else None
 
     def elements(self, axis: TypeName) -> QiecTypeExpr:
         """The type of one element of a plate's axis.
@@ -872,6 +979,22 @@ class _Copies:
             init = self.objects.get(init.expr.name)
         if isinstance(init, TypeEnumSet | TypeAbstractAlphabet | TypeOfValues):
             return QiecTypeName(name=axis.name, line=axis.line, col=axis.col)
+        return self.positions(axis)
+
+    @staticmethod
+    def positions(axis: TypeName) -> QiecFinType:
+        """The positions of an axis in a tensor of site values.
+
+        Parameters
+        ----------
+        axis : TypeName
+            The plate's axis.
+
+        Returns
+        -------
+        QiecFinType
+            The positions irrespective of the type of the elements.
+        """
         return QiecFinType(
             extent=QiecIndexName(name=axis.name, line=axis.line, col=axis.col),
             line=axis.line,
@@ -1054,9 +1177,11 @@ class _Copies:
                     for label, at, column in places
                 ),
             )
+        # The plate adds leading axes to each returned value. It does
+        # not add a factor to the product of the values returned. The
+        # codomain checker already reads those leading axes as plates.
         return template.with_(
             name=name,
-            codomain=_product((*plate, *_factors(template.codomain))),
             type_params=parameters or None,
             binders=binders,
             value_parameters=tuple(values),

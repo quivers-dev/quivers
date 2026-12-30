@@ -31,7 +31,7 @@ from typing import cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
-from quivers.qiec._models import QiecModel
+from quivers.qiec._models import QiecModel, child_models
 from quivers.qiec.effects import (
     EffectRow,
     HandlerClauseDef,
@@ -150,33 +150,6 @@ type _Request = tuple[EffectInstanceId, OperationId | None]
 """An instance and an operation, or ``None`` for any operation of it."""
 
 
-def _children(node: QiecModel) -> Iterator[QiecModel]:
-    """The kernel nodes in one node's fields.
-
-    Parameters
-    ----------
-    node : QiecModel
-        The node.
-
-    Yields
-    ------
-    QiecModel
-        Each child node, flattening tuples.
-    """
-    for name in type(node).__field_specs__:
-        value = getattr(node, name)
-        if isinstance(value, QiecModel):
-            yield value
-        elif isinstance(value, tuple):
-            queue = list(value)
-            while queue:
-                item = queue.pop()
-                if isinstance(item, QiecModel):
-                    yield item
-                elif isinstance(item, tuple):
-                    queue.extend(item)
-
-
 def _row_requests(row: EffectRow) -> Iterator[_Request]:
     """The requests a row allows: any operation of each explicit instance.
 
@@ -217,7 +190,7 @@ def _requests(term: QiecModel) -> Iterator[_Request]:
             yield from _row_requests(node.effects)
         if isinstance(node, Lambda):
             continue
-        pending.extend(_children(node))
+        pending.extend(child_models(node))
 
 
 def _resumes(term: QiecModel) -> bool:
@@ -238,7 +211,7 @@ def _resumes(term: QiecModel) -> bool:
         node = pending.pop()
         if isinstance(node, Resume):
             return True
-        pending.extend(_children(node))
+        pending.extend(child_models(node))
     return False
 
 
@@ -277,7 +250,7 @@ def unspent_requests(body: Computation) -> frozenset[_Request]:
         if isinstance(term, Call | Apply):
             found.update(_row_requests(term.effects))
             continue
-        for child in _children(term):
+        for child in child_models(term):
             if isinstance(child, Computation.__value__):
                 pending.append(cast(Computation, child))
             else:
@@ -577,7 +550,7 @@ def _sites(
         if isinstance(node, Handle):
             yield node, around
             inner = (*around, (node.instance, handlers[node.handler]))
-        for child in _children(node):
+        for child in child_models(node):
             pending.append((child, inner))
 
 
@@ -695,7 +668,7 @@ def _callees(term: QiecModel) -> Iterator[ComputationId]:
         node = pending.pop()
         if isinstance(node, Call):
             yield node.callee
-        pending.extend(_children(node))
+        pending.extend(child_models(node))
 
 
 def _canonical(stack: _Stack) -> _Stack:
@@ -765,7 +738,7 @@ def _reached_sites(
             if key not in seen:
                 seen.add(key)
                 pending.append((computations[node.callee][1], canonical))
-        for child in _children(node):
+        for child in child_models(node):
             pending.append((child, inner))
     return found
 

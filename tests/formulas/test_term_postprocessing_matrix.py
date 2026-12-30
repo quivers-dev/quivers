@@ -348,7 +348,6 @@ R2D2_PRIOR = PriorSpec(distribution=R2D2())
 NUTS = {"method": "nuts"}
 NO_ERRORS = "predictive errors are not defined for ordinal or categorical models"
 NO_COVARIANCE = "the model does not contain covariance matrices"
-CONSTANT_PSIS_TAIL = "All tail values are the same"
 NO_LATENT_ROWS = "Cannot predict new latent residuals when using cov = FALSE"
 MISSING_ROWS = tuple(range(0, N, 5))
 XMIS_ROWS = tuple(range(0, N, 7))
@@ -389,7 +388,6 @@ MODELS: dict[str, ModelCase] = {
         hypothesis="b_x",
         oracle="mi_response",
         missing_rows=MISSING_ROWS,
-        refuse=dict.fromkeys(("loo", "loo_compare"), CONSTANT_PSIS_TAIL),
     ),
     "mi_predictor": ModelCase(
         bf("y ~ mi(ymis) + z") + bf("ymis | mi() ~ x") + set_rescor(False),
@@ -1215,12 +1213,11 @@ def cell_loo(ctx: Context) -> None:
     if ctx.case.missing_rows and ctx.case.method == "svi":
         cases = [(estimate, ctx.score)]
         if ctx.case.score_resp is not None:
-            with pytest.raises(ValueError, match=CONSTANT_PSIS_TAIL):
-                ctx.fit.loo(resp=ctx.case.missing_response, **ctx.psis_draws)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                full = ctx.fit.loo(**ctx.psis_draws)
-            cases.append((full, {}))
+            for selection in ({}, {"resp": ctx.case.missing_response}):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    result = ctx.fit.loo(**selection, **ctx.psis_draws)
+                cases.append((result, selection))
         for result, selection in cases:
             ((name, scores),) = ctx.fit.log_likelihood(
                 **selection, **ctx.psis_draws
@@ -1231,6 +1228,21 @@ def cell_loo(ctx: Context) -> None:
             weights = psis_weights(scores, r_eff=1.0)
             expected = torch.logsumexp(weights.log_weights + scores, dim=(0, 1))
             torch.testing.assert_close(result.pointwise_elpd, expected)
+            if labels == (ctx.case.missing_response,):
+                # A row without a recorded response has likelihood one at every
+                # draw. Its importance ratios are all one, so its weights are
+                # uniform and it adds nothing to the criterion.
+                missing = list(ctx.case.missing_rows)
+                assert result.pareto_k is not None
+                assert bool(result.pareto_k[missing].isnan().all())
+                np.testing.assert_allclose(
+                    result.pointwise_elpd[missing].numpy(), 0.0, atol=1e-12
+                )
+                recorded = result.pareto_k.isfinite()
+                assert int(recorded.sum()) == ctx.case.rows - len(missing)
+                assert float(result.elpd) == pytest.approx(
+                    float(result.pointwise_elpd[recorded].sum()), abs=1e-10
+                )
 
 
 def cell_waic(ctx: Context) -> None:

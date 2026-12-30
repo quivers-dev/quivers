@@ -123,7 +123,7 @@ def test_nuts_refresh_bypasses_fit_cache_but_retains_old_chains(tmp_path, monkey
     source.write_text("""\
 import inputs as U
 object Obs : FinSet 1
-export program model : Obs -> Obs
+export program model : Obs -> Real 1
     let value <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=value, scale=1.0)
     return value

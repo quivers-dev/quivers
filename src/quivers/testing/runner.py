@@ -48,8 +48,10 @@ from quivers.dsl import (
     LawReport,
     ParseError,
     check_flat_program,
+    parse,
 )
-from quivers.dsl.loading import located_error, refuse_unfilled
+from quivers.dsl.loading import located_error
+from quivers.dsl.modules.interpret import refuse_unfilled
 from quivers.dsl._effect_law_declarations import (
     AssumedEffectInterchange,
     AssumedEffectLaw,
@@ -76,6 +78,7 @@ from quivers.dsl.ast_nodes.qiec import (
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet, TestStep
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import names_beside
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
@@ -859,7 +862,8 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
 
     The run-time program is the module after its meta phase, with one
     computation per property whose parameters are its variables, so the
-    variables' types are checked in the module's own scope.
+    variables' types are checked in the module's own scope. The tests are
+    not part of the program checked, and the members they name are.
 
     Parameters
     ----------
@@ -886,7 +890,10 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
         experiments=(),
     )
     return check_flat_program(
-        flat.with_(module=extended), module_name=flat.root_name, file_path=path
+        flat.with_(module=extended),
+        module_name=flat.root_name,
+        file_path=path,
+        members=names_beside(parsed),
     )
 
 
@@ -1499,6 +1506,34 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
         if item not in unique:
             unique.append(item)
     return tuple(unique)
+
+
+def declared_tests(path: Path) -> int:
+    """The number of tests a module file declares.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    int
+        Its test, property and example declarations, with the tests its file
+        format carries beyond the source. A test a meta declaration generates
+        is not counted, since the file is read and not expanded.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be read.
+    ParseError
+        If it does not parse.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    source, extra = _LOADERS.get(_suffix_of(path), _plain_loader)(path)
+    return len(parse(source.decode("utf-8")).tests) + len(extra)
 
 
 def load_program(path: Path, *, roots: tuple[Path, ...] | None = None) -> FlatProgram:

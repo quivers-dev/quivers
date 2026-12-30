@@ -34,7 +34,7 @@ tools = "languages"
 # their subprocesses on each hosted runner.
 [[bucket]]
 name = "library"
-jobs = 10
+jobs = 14
 workers = 2
 
 # Gates run on a change that can affect them, and on every change to `main`.
@@ -105,7 +105,7 @@ tests = [
     "tests/test_inference_dais.py",
 ]
 reads = ["docs/examples/source/*"]
-jobs = 1
+jobs = 2
 
 # The slow cells of the evidence harness: the long runs of the inference
 # consumers against their exact posteriors. The fast cells, the ledger and the
@@ -153,7 +153,7 @@ reads = [
     "tests/transpile/fixtures/*",
 ]
 workers = 2
-jobs = 4
+jobs = 12
 
 [[gate]]
 name = "grammar mutation"

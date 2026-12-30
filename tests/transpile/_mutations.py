@@ -225,7 +225,7 @@ _AR1_PRIOR_FLATTENED = Mutation(
             backend="pymc",
             rewrites=(
                 SourceRewrite(
-                    old='pymc.Normal("alpha" ,mu=pymc.floatX(0.0),sigma=pymc.floatX(5.0))',
+                    old='pymc.Normal("alpha" ,mu=pymc.pytensorf.floatX(0.0),sigma=pymc.pytensorf.floatX(5.0))',
                     new='pymc.Uniform("alpha" ,lower=-1000,upper=1000)',
                 ),
             ),
@@ -1204,8 +1204,8 @@ _NEGBIN_PRIOR_TRANSPOSED = Mutation(
             backend="pymc",
             rewrites=(
                 SourceRewrite(
-                    old='pymc.Gamma("dispersion" ,alpha=pymc.floatX(2.0),beta=pymc.floatX(0.5),',
-                    new='pymc.Gamma("dispersion" ,alpha=pymc.floatX(0.5),beta=pymc.floatX(2.0),',
+                    old='pymc.Gamma("dispersion" ,alpha=pymc.pytensorf.floatX(2.0),beta=pymc.pytensorf.floatX(0.5),',
+                    new='pymc.Gamma("dispersion" ,alpha=pymc.pytensorf.floatX(0.5),beta=pymc.pytensorf.floatX(2.0),',
                 ),
             ),
         ),

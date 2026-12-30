@@ -291,3 +291,25 @@ def test_a_recursive_record_and_its_reference_are_stable(tmp_path: Path) -> None
     assert inner_here is not None and inner_there is not None
     assert inner_here.identity == inner_there.identity
     assert outer_here.identity == outer_there.identity
+
+
+def test_signature_include_keeps_the_declaring_item_identity(tmp_path: Path) -> None:
+    """A client of an included family depends on its actual declaration."""
+    source = """export signature Timeline
+    family Time : Type
+    define before(s : Time, t : Time) : Bool !{}
+
+export signature ExtendedTimeline
+    include Timeline
+    define never() : Time !{}
+"""
+
+    def identity(label: str, text: str) -> str:
+        interface = _interface(tmp_path, label, "lib.time", text)
+        item = interface.symbol("lib.time.ExtendedTimeline")
+        assert item is not None
+        return item.identity
+
+    current = identity("original", source)
+    assert current == identity("copy", source)
+    assert current != identity("changed", source.replace("Bool", "Int"))

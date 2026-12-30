@@ -165,7 +165,7 @@ program switch_step(symbol, z_prev) : Symbol * States -> States
 
 define chain = scan(switch_step, init=start)
 
-program switching(initial : Real[Fin {states}], transition : Real[Fin {states}, Fin {states}], emission : Real[Fin {states}, Fin 2]) : Symbol -> Symbol
+program switching(initial : Real[Fin {states}], transition : Real[Fin {states}, Fin {states}], emission : Real[Fin {states}, Fin 2]) : Symbol -> Real 1
     let path <- apply chain [transition, emission, start = initial]
     let level = sum(initial)
     return level

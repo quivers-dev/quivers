@@ -20,7 +20,8 @@ from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.qiec import _schematic_search, rules
 from quivers.qiec._schematic_search import Binders, Unifier, metavariable
-from quivers.qiec.foreign import DeductionWitness
+from quivers.qiec.foreign import DeductionChart, DeductionWitness
+from quivers.qiec.program_runtime import run_deduction
 from quivers.qiec.rules import Ground, Rule, RulePresentation, RuleScope, text_ground
 from quivers.testing.runner import check_module
 from tests._qvr_outcomes import qvr_outcomes
@@ -61,7 +62,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define infers(p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(0, p), true, ND.weighted_cons(ND.assumed(0, Exists(Pred("p", FO.Term.var(0)))), true, ND.weighted_nil))
-    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true
@@ -91,7 +92,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define searched(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
-    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true
@@ -186,17 +187,52 @@ def _unwidened(rule: Rule, scope: RuleScope) -> int:
     return 0
 
 
-def test_a_closure_that_drops_the_binder_is_caught(monkeypatch: pytest.MonkeyPatch):
-    """Mutation caught: the elaborated closure scoping the body as a term."""
-    monkeypatch.setattr(deduction_elaboration, "scope_width", _unwidened)
-    assert _outcomes(PACK)["the binder is counted"] == "failed"
-
-
-def test_a_search_that_drops_the_binder_is_caught(monkeypatch: pytest.MonkeyPatch):
-    """Mutation caught: certificate search, whose host chart checks a scope
-    on a ground binding, scoping the body as a term."""
+@pytest.mark.parametrize("engine", ["closed", "searched"])
+def test_an_engine_that_drops_the_binder_is_caught(
+    engine: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutation caught: the closure's chart, and certificate search, scoping
+    the body as a term. Each is asked for the item alone."""
+    other = "searched" if engine == "closed" else "closed"
+    asked = PACK.replace(f"    expect {other}(1, p, Exists(outer))\n", "")
+    assert asked != PACK
+    assert _outcomes(asked)["the binder is counted"] == "passed"
     monkeypatch.setattr(rules, "scope_width", _unwidened)
-    assert _outcomes(PACK)["the binder is counted"] == "failed"
+    assert _outcomes(asked)["the binder is counted"] == "failed"
+
+
+#: A deduction with a lexicon, whose derivations a search by span enumerates.
+SPANS = (
+    SYNTAX
+    + """
+deduction Spans[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms done, inside, outside
+    constructor hold : Nat, FO.Formula -> Item
+    rule one : span(I, J, inside) |- span(I, J, hold(1, Exists(x. Pred("q", FO.Term.var(1)))))
+    rule zero : span(I, J, outside) |- span(I, J, hold(0, Exists(x. Pred("q", FO.Term.var(1)))))
+    rule open[M : FO.Formula[N]] : span(I, J, hold(N, Exists(x. M[x]))) |- span(I, J, done)
+    lexicon
+        "in" : inside = done
+        "out" : outside = done
+"""
+)
+
+
+def test_a_search_by_span_that_drops_the_binder_is_caught(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutation caught: the elaborated scope check scoping the body as a term."""
+
+    def derives(word: str) -> bool:
+        """Whether a sentence of one word has a derivation."""
+        module = loads(SPANS).qiec
+        assert module is not None
+        assert not any(isinstance(h.foreign, DeductionChart) for h in module.handlers)
+        return bool(run_deduction(module, "Spans", tokens=(word,)).weight)
+
+    assert derives("in") and not derives("out")
+    monkeypatch.setattr(deduction_elaboration, "scope_width", _unwidened)
+    assert not derives("in")
 
 
 PRED, VAR = "FO.Formula::Pred", "FO.Term::FO.Term.var"

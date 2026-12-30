@@ -7,6 +7,7 @@ from quivers.dsl import Compiler, parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError
 from quivers.qiec import (
     NAT,
+    INT,
     REAL,
     FAMILIES,
     DistributionFamily,
@@ -194,6 +195,18 @@ def test_structural_tables_cannot_use_legacy_scalar_plate_broadcast():
         )
         is None
     )
+
+
+def test_a_structured_parameter_is_compared_by_its_declared_type():
+    def structured(type_):
+        return FamilyParameter(
+            name="table", constraint="structured", rank=0, structured_type=type_
+        )
+
+    real, integer = structured(REAL), structured(INT)
+    assert real == structured(REAL)
+    assert hash(real) == hash(structured(REAL))
+    assert real != integer
 
 
 @pytest.mark.parametrize(

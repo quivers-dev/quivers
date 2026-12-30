@@ -24,11 +24,12 @@ from quivers.qiec.checking import (
 )
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.holes import HOLE_SIGIL, holes_in, type_holes_in
-from quivers.qiec.identifiers import SourceOrigin
-from quivers.qiec.module import QiecModule, hole_observations
+from quivers.qiec.effects import render_named_static
+from quivers.qiec.identifiers import EffectInstanceId, SourceOrigin
+from quivers.qiec.module import QiecModule, hole_observations, instance_names
 from quivers.qiec.names import split_module
 from quivers.qiec.terms import Local, Value
-from quivers.qiec.types import TypeExpr, as_stored, render_static
+from quivers.qiec.types import TypeExpr, as_stored
 from quivers.qiec.phrases import mention_static, phrase
 
 
@@ -52,6 +53,9 @@ class HoleGoal(ValueModel):
         The checker's whole context at the hole, including the equations
         enclosing case branches establish, against which a filling is
         checked.
+    instances : tuple[tuple[EffectInstanceId, str], ...]
+        The source name of each lexical instance of the module, for the rows
+        of function types.
     """
 
     name: str
@@ -60,6 +64,28 @@ class HoleGoal(ValueModel):
     declaration: str
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     context: CheckContext = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    instances: tuple[tuple[EffectInstanceId, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def written_type(
+        self, type_: TypeExpr, spell: Callable[[str], str] = as_stored
+    ) -> str:
+        """The goal's type or a binding's, as a report writes it.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+        spell : Callable[[str], str]
+            How a stored name is written; as it is stored by default.
+
+        Returns
+        -------
+        str
+            The type, each instance in a function's row by its source name.
+        """
+        return render_named_static(type_, dict(self.instances), spell)
 
     def render(self, spell: Callable[[str], str] = as_stored) -> str:
         """Render the goal as a check report shows it.
@@ -75,10 +101,10 @@ class HoleGoal(ValueModel):
             ``?name : T`` and, when anything is in scope, the bindings as
             ``x : A, y : B``.
         """
-        text = f"{HOLE_SIGIL}{spell(self.name)} : {render_static(self.type, spell)}"
+        text = f"{HOLE_SIGIL}{spell(self.name)} : {self.written_type(self.type, spell)}"
         if self.bindings:
             scope = ", ".join(
-                f"{local.name} : {render_static(local.type, spell)}"
+                f"{local.name} : {self.written_type(local.type, spell)}"
                 for local in self.bindings
             )
             text += f"  [{scope}]"
@@ -139,6 +165,7 @@ def hole_goals(module: QiecModule) -> tuple[HoleGoal, ...]:
                 declaration=declaration,
                 origin=hole.origin,
                 context=context,
+                instances=tuple(instance_names(module).items()),
             )
     return tuple(seen.values())
 

@@ -148,11 +148,11 @@ def test_chart_rule_weight_is_constant_within_each_grounded_join() -> None:
     p1, p2, qa, pb, qb = weights.unbind()
     # Each P(A) occurrence can meet Q(A); P(B) can only meet Q(B).
     expected = (0.5 * p1 * qa + 0.5 * p2 * qa + 0.25 * pb * qb).log()
-    assert any(
-        event.event == "call.entered"
-        and event.detail["computation"].startswith("Agree.$chart_")
+    assert [
+        event.detail["computation"]
         for event in result.result.trace
-    )
+        if event.event == "call.entered"
+    ] == ["mass", "mass"]
     torch.testing.assert_close(result.weight, expected)
     torch.testing.assert_close(
         torch.autograd.grad(result.weight, weights)[0],

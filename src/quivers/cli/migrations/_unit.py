@@ -27,8 +27,10 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 
@@ -37,20 +39,31 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.cli.migrations._readings import (
+    accepts_codomain,
+    read_searches,
+    reads_as_compiler,
+    reads_single_number_lengths,
+    refusal_at,
+    release_reads,
+    release_searches,
+)
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
     TABULATION_OBSERVER,
     KernelCallObservation,
     SelectionObservation,
 )
-from quivers.dsl.ast_nodes import QiecFamilyDecl
+from quivers.dsl.ast_nodes import ProgramDecl, QiecFamilyDecl, QiecTypeBinder
 from quivers.dsl.ast_nodes.module import ScopeSpelling
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
     using_checked_verdicts,
 )
-from quivers.dsl.loading import check_flat_program
+from quivers.dsl.deduction_data import ConstructorPlaceError
+from quivers.dsl.deduction_schemata import IndexValueNameError
+from quivers.dsl.loading import check_past_codomains
 from quivers.dsl.modules import (
     ChainLoader,
     MappingLoader,
@@ -62,14 +75,18 @@ from quivers.dsl.modules.errors import ModuleError, SourceLocation
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
     CODOMAIN_DRAW_OBSERVER,
+    DRAW_BUNDLE_OBSERVER,
     ELEMENT_PARAMETER_OBSERVER,
     CODOMAIN_OBSERVER,
     DRAW_OBSERVER,
     CodomainDraw,
+    DrawBundle,
     ElementParameter,
     CodomainElement,
     CodomainFactor,
+    CodomainRefusal,
     ReportedDraw,
+    single_number_lengths,
 )
 from quivers.dsl.modules.interpret import FlatProgram, interpret, symbol_flat_name
 from quivers.dsl.modules.resolve import Resolution
@@ -133,16 +150,87 @@ def _position_argument(error: BaseException) -> tuple[int | None, TypeExpr] | No
             if (
                 current.code == "qiec-call"
                 and current.argument is not None
-                and current.actual == INT
+                and current.actual is not None
                 and current.expected is not None
             ):
-                return current.argument[1], current.expected
+                given = tensor_shape(current.actual) or (current.actual, ())
+                wanted = tensor_shape(current.expected) or (current.expected, ())
+                if given[0] == INT and len(given[1]) == len(wanted[1]):
+                    return current.argument[1], wanted[0]
             return None
         current = current.__cause__ or current.__context__
     return None
 
 
-def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
+def _misplaced_constructor(error: BaseException) -> MisplacedConstructor | None:
+    """The constructor a refusal places in a slot that cannot hold it.
+
+    Parameters
+    ----------
+    error : BaseException
+        The compiler's refusal.
+
+    Returns
+    -------
+    MisplacedConstructor or None
+        The constructor and its slot, or None when the refusal is another.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, ConstructorPlaceError):
+            return MisplacedConstructor(name=current.constructor, slot=current.slot)
+        current = current.__cause__
+    return None
+
+
+def _shared_index_value(error: BaseException) -> str | None:
+    """The index value a refusal finds also named as a schema's variable.
+
+    Parameters
+    ----------
+    error : BaseException
+        The compiler's refusal.
+
+    Returns
+    -------
+    str or None
+        The name, or None when the refusal is another.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, IndexValueNameError):
+            return current.name
+        current = current.__cause__
+    return None
+
+
+def _placed(
+    at: tuple[int, int] | None, flat: FlatProgram | None
+) -> tuple[str | None, int, int]:
+    """Where a place of a flat program is in its files.
+
+    Parameters
+    ----------
+    at : tuple[int, int] or None
+        The flat 1-based line and 0-based column, or None.
+    flat : FlatProgram or None
+        The program, or None when it was not built.
+
+    Returns
+    -------
+    tuple[str | None, int, int]
+        The file, 1-based line and 0-based column; ``(None, 0, 0)`` when
+        there is no place in a file.
+    """
+    place = None if at is None or flat is None else flat.source_map.locate(*at)
+    if place is None:
+        return None, 0, 0
+    return place.file, place.line, place.column
+
+
+def _diagnostic(
+    error: BaseException, flat: FlatProgram | None = None
+) -> tuple[str | None, str | None, int, int]:
     """The code and place of the first coded diagnostic along an error's causes.
 
     Parameters
@@ -150,15 +238,23 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]
     error : BaseException
         The error a check raised; an entry point may wrap the compiler's
         diagnostic in an error of its own.
+    flat : FlatProgram | None
+        The flat program the check read, whose lines a `CompileError` gives;
+        None when the error came before there was one.
 
     Returns
     -------
     tuple[str | None, str | None, int, int]
         The code, file, 1-based line and 0-based column of the first
-        `ModuleError` or `QiecDiagnosticError` in the chain of ``error`` and
-        its causes; ``(None, None, 0, 0)`` when there is none, and a file of
-        None with line 0 when the diagnostic is not located.
+        `ModuleError`, `QiecDiagnosticError`, or `CompileError` with a code
+        of its own, in the chain of ``error`` and its causes. When there is
+        none the code is None and the place is that of the innermost
+        `CompileError` or `StepResolutionError` with a line: an error moved to
+        an imported file is raised from the one at the flat line. The file is
+        None, with line 0, when the diagnostic is not located.
     """
+    place: tuple[int, int] | None = None
+    code: str | None = None
     current: BaseException | None = error
     while current is not None:
         if isinstance(current, QiecDiagnosticError):
@@ -166,8 +262,14 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]
         if isinstance(current, ModuleError):
             location = current.diagnostic.location
             return str(current.code), location.file, location.line, location.column
+        if isinstance(current, CompileError):
+            place = current.line, current.col
+            if code is None and current.code != "compile":
+                code = current.code
+        elif isinstance(current, StepResolutionError) and current.line:
+            place = current.line, current.col
         current = current.__cause__
-    return None, None, 0, 0
+    return code, *_placed(place, flat)
 
 
 def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
@@ -199,7 +301,7 @@ def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
 
 def _same_file(label: str, path: str) -> bool:
     """Whether a compiler's file label names a unit's file."""
-    if label == path:
+    if label in (path, _read_from(path)):
         return True
     left, right = Path(label), Path(path)
     return left.exists() and right.exists() and left.resolve() == right.resolve()
@@ -358,12 +460,16 @@ class MigrationNote(dx.Model):
         The 1-based character column.
     message : str
         What the site is, and why the hop left it.
+    refuses : str or None
+        The migrated file the target refuses for what is at the site, which
+        may be in a file that one imports; None for any other note.
     """
 
     path: str
     line: int
     column: int
     message: str
+    refuses: str | None = None
 
     def format(self) -> str:
         """The note as one line of command output.
@@ -371,9 +477,11 @@ class MigrationNote(dx.Model):
         Returns
         -------
         str
-            ``path:line:column: note: message``.
+            ``path:line:column: note: message``, or ``error`` in place of
+            ``note`` for a file the target refuses.
         """
-        return f"{self.path}:{self.line}:{self.column}: note: {self.message}"
+        kind = "note" if self.refuses is None else "error"
+        return f"{self.path}:{self.line}:{self.column}: {kind}: {self.message}"
 
 
 class Referent(dx.Model):
@@ -437,7 +545,7 @@ class LocatedTabulation(ValueModel):
     dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class LocatedCodomain(dx.Model):
+class LocatedCodomain(ValueModel):
     """A program codomain factor the compiler compared with the program's return.
 
     Parameters
@@ -467,8 +575,20 @@ class LocatedCodomain(dx.Model):
         The returned name the factor receives its value from; several, joined
         by ``", "``, when their count is not the factors'.
     counted : bool
-        Whether the factor is a finite set the value is compared with by the
-        number of its elements alone.
+        Whether the return's elements are the positions of a finite set
+        whose size is known and is not the factor's.
+    finite : bool
+        Whether the factor is a finite set.
+    unpaired : bool
+        Whether the program returns another number of values than its
+        codomain has factors, and ``elements`` are those of all of them.
+    program : str
+        The program's name in the flat program.
+    returned_type : str
+        The type of the returned value.
+    open_axes : tuple[str, ...]
+        At a space of single numbers, the extent of the returned vector or
+        square matrix, when only the input data fix it.
     """
 
     program_line: int
@@ -476,11 +596,18 @@ class LocatedCodomain(dx.Model):
     factor_line: int
     factor_column: int
     object_name: str | None
-    elements: tuple[CodomainElement, ...]
+    elements: tuple[CodomainElement, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     coordinate: bool
     fits: bool
     returned: str = ""
     counted: bool = False
+    finite: bool = False
+    unpaired: bool = False
+    program: str = ""
+    returned_type: str = ""
+    open_axes: tuple[str, ...] = ()
 
 
 class LocatedElementParameter(ValueModel):
@@ -549,6 +676,27 @@ class LocatedCodomainDraw(ValueModel):
     extent: int | None
 
 
+class LocatedInput(dx.Model):
+    """A name a program reads from its input data and does not declare.
+
+    Parameters
+    ----------
+    name : str
+        The name.
+    element : str
+        The element type of its value.
+    extents : tuple[str, ...]
+        The axes of its value, outermost first.
+    open_axes : tuple[str, ...]
+        Those of them only the data fix.
+    """
+
+    name: str
+    element: str
+    extents: tuple[str, ...]
+    open_axes: tuple[str, ...]
+
+
 class LocatedDraw(dx.Model):
     """One draw of a program, at the type the compiler gives it.
 
@@ -571,11 +719,19 @@ class LocatedDraw(dx.Model):
     codomain_length : int or None
         The length the program's codomain gave the draw's event, where the
         step states none, else None.
+    length_fixed : bool
+        Whether that codomain is one the program returns the draw at.
     line : int
         The step's 1-based line in the checked file, or 0 for a step of
         another file, as a program drawn in place has.
     column : int
         Its 0-based character column.
+    fixed_event : bool
+        Whether the compiled runtime builds the law only at an event of known
+        length.
+    inputs : tuple[LocatedInput, ...]
+        The program's undeclared inputs that share an open axis with the
+        draw's event.
     """
 
     program: str
@@ -588,6 +744,9 @@ class LocatedDraw(dx.Model):
     codomain_length: int | None
     line: int
     column: int
+    length_fixed: bool = True
+    fixed_event: bool = False
+    inputs: tuple[LocatedInput, ...] = ()
 
     @property
     def law(self) -> tuple[str, str, str, tuple[str, ...], int]:
@@ -660,6 +819,21 @@ class MemberRead(dx.Model):
     name: str
 
 
+class MisplacedConstructor(dx.Model):
+    """A constructor's name the compiler refused in a slot of a deduction.
+
+    Parameters
+    ----------
+    name : str
+        The constructor, as written.
+    slot : str
+        What the slot holds, as the compiler spells it.
+    """
+
+    name: str
+    slot: str
+
+
 class CheckedFile(ValueModel):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -676,6 +850,10 @@ class CheckedFile(ValueModel):
     codomains : tuple[LocatedCodomain, ...]
         Every program codomain factor of the file the compiler compared
         with its program's return, accepted or not.
+    instances : tuple[LocatedCodomain, ...]
+        Every such factor that does not hold what an instance of its program,
+        drawn in another program, returns there; ``program_line`` is the
+        draw's.
     codomain_draws : tuple[LocatedCodomainDraw, ...]
         Every draw the compiler binds at another type than its family's
         own, in the programs the check elaborated.
@@ -703,13 +881,24 @@ class CheckedFile(ValueModel):
     failure_column : int
         Its 0-based character column, or 0 when it is not located.
     position_argument : tuple[int | None, TypeExpr] or None
-        The zero-based argument and required type of a call rejected
-        for passing an integer. A missing position indicates a vector of
+        The zero-based argument and required element type of a call rejected
+        for passing an integer or a table of them. A missing position indicates a vector of
         integers rejected during static inference, before kernel checking.
+    misplaced : MisplacedConstructor or None
+        The constructor written where its value cannot stand, when that is
+        why the program does not check; `failure_line` and
+        `failure_column` place it.
+    shared_index_value : str or None
+        The index value a constraint names that is also a variable of the
+        schema, when that is why the program does not check.
     fault : str or None
         The refusal of a file the compiler failed on with an error that is
         no refusal of a program (`compiler_fault`); such a check is never
         handed to a feature.
+    at_every_release : bool
+        Whether a check of the same sources at any release finds the same:
+        the program checks, and nothing the check compared is read otherwise
+        by a release (`quivers.cli.migrations._readings`).
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
@@ -718,7 +907,12 @@ class CheckedFile(ValueModel):
     tabulations: tuple[LocatedTabulation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    codomains: tuple[LocatedCodomain, ...] = ()
+    codomains: tuple[LocatedCodomain, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    instances: tuple[LocatedCodomain, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -735,7 +929,23 @@ class CheckedFile(ValueModel):
     position_argument: tuple[int | None, TypeExpr] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    misplaced: MisplacedConstructor | None = None
+    shared_index_value: str | None = None
     fault: str | None = None
+    at_every_release: bool = False
+
+
+type CheckKey = tuple[
+    str,
+    tuple[tuple[str, bytes], ...],
+    tuple[tuple[str, bytes], ...],
+    tuple[str, ...],
+    str | None,
+    str | None,
+]
+"""What decides a check within a run: the file, the sources of its unit and of
+the unit's context, the import roots, the build, and the release the sources
+are read at, or None when every release reads them alike."""
 
 
 class UnitReading(ValueModel):
@@ -764,6 +974,11 @@ class MigrationUnit(ValueModel):
         path; filled on demand.
     reads : dict[str, CheckedFile]
         How the compiler reads each file's axes, by path; filled on demand.
+    kept : dict[CheckKey, CheckedFile]
+        The checks made of any unit of the same migration, by what decides
+        them. The units a migration makes from one another share it, and
+        what lies outside them, a file on disk or a package of the build,
+        is the same for all.
     flats : dict[str, FlatProgram]
         The flat program rooted at each file already asked for, by path;
         filled on demand, so every reading of a file is of one program.
@@ -783,12 +998,22 @@ class MigrationUnit(ValueModel):
         The root of the package workspace whose build reads the unit's
         files, in place of the package each file lies in: a dependency's
         files are read in the build of the package that depends on it.
+    revision : str | None
+        The release whose language the unit's sources are in, when it is
+        not the compiler's own: a check takes a program the release
+        accepts as checked (`quivers.cli.migrations._readings`).
+    fragment : bool
+        Whether the files are pieces of source nothing claims checks, as a
+        document's ``compile: false`` block is. What their migration writes
+        is then not checked (`quivers.cli.migrations._finished`).
     """
 
     files: tuple[UnitFile, ...]
     roots: tuple[str, ...] = ()
     context: tuple[UnitFile, ...] = ()
     build: str | None = None
+    revision: str | None = None
+    fragment: bool = False
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -799,6 +1024,9 @@ class MigrationUnit(ValueModel):
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     reads: dict[str, CheckedFile] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    kept: dict[CheckKey, CheckedFile] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     flats: dict[str, FlatProgram] = dx.field(
@@ -833,6 +1061,9 @@ class MigrationUnit(ValueModel):
         roots: tuple[str, ...] = (),
         context: Iterable[tuple[str, bytes]] = (),
         build: str | None = None,
+        revision: str | None = None,
+        fragment: bool = False,
+        kept: dict[CheckKey, CheckedFile] | None = None,
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -848,6 +1079,14 @@ class MigrationUnit(ValueModel):
         build : str | None
             The root of the workspace whose build reads its files, when not
             each file's own package.
+        revision : str | None
+            The release whose language its sources are in, when not the
+            compiler's own.
+        fragment : bool
+            Whether nothing claims that the files check.
+        kept : dict[CheckKey, CheckedFile] | None
+            The checks of the migration the unit belongs to, when not its
+            first.
 
         Returns
         -------
@@ -861,10 +1100,13 @@ class MigrationUnit(ValueModel):
                 UnitFile(path=path, source=source) for path, source in context
             ),
             build=build,
+            revision=revision,
+            fragment=fragment,
             memo={},
             builds={},
             graphs={},
             reads={},
+            kept={} if kept is None else kept,
             flats={},
             prepared={},
             readings={},
@@ -910,6 +1152,30 @@ class MigrationUnit(ValueModel):
             roots=self.roots,
             context=((item.path, item.source) for item in self.context),
             build=self.build,
+            revision=self.revision,
+            kept=self.kept,
+        )
+
+    def at(self, revision: str) -> MigrationUnit:
+        """The unit's sources read as sources of one release.
+
+        Parameters
+        ----------
+        revision : str
+            The release, as the migration chain names it.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return MigrationUnit.of(
+            ((item.path, item.source) for item in self.files),
+            roots=self.roots,
+            context=((item.path, item.source) for item in self.context),
+            build=self.build,
+            revision=revision,
+            kept=self.kept,
         )
 
     def source(self, path: str) -> bytes:
@@ -972,14 +1238,14 @@ class MigrationUnit(ValueModel):
                         for site in tensor_sites(
                             flat,
                             module_name=flat.root_name,
-                            file_path=path,
+                            file_path=_read_from(path),
                             checking=checking,
                         )
                     )
             except COMPILER_REFUSALS as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
-                    f"source does not resolve: {error}"
+                    f"source does not resolve: {_labelled(str(error), path)}"
                 ) from error
             self.memo[path] = found
         return found
@@ -1224,7 +1490,9 @@ class MigrationUnit(ValueModel):
         codomain factor and class draw elaborated in the file is kept with
         its place in it, and a refusal is kept with its code. A hop reads from this what only
         the compiler decides: how an axis is selected, whether a claim
-        holds.
+        holds. A check another unit of the migration made of the same
+        sources is taken when it was made at this unit's release or finds
+        the same at every release.
 
         Parameters
         ----------
@@ -1247,11 +1515,45 @@ class MigrationUnit(ValueModel):
         """
         found = self.reads.get(path)
         if found is None:
-            found = self._check(path)
+            release = None if reads_as_compiler(self.revision) else self.revision
+            found = self.kept.get(self._check_key(path, release))
+            if found is None:
+                found = self.kept.get(self._check_key(path, None))
+                if found is not None and not found.at_every_release:
+                    found = None
+            if found is None:
+                found = self._check(path)
+                self.kept[self._check_key(path, release)] = found
+                if found.at_every_release:
+                    self.kept[self._check_key(path, None)] = found
             self.reads[path] = found
         if found.fault is not None:
             raise FileMigrationError(path, found.fault)
         return found
+
+    def _check_key(self, path: str, revision: str | None) -> CheckKey:
+        """What decides the check of a file of the unit at a release.
+
+        Parameters
+        ----------
+        path : str
+            The file.
+        revision : str | None
+            The release, or None for the compiler's own reading.
+
+        Returns
+        -------
+        CheckKey
+            The key.
+        """
+        return (
+            path,
+            tuple((item.path, item.source) for item in self.files),
+            tuple((item.path, item.source) for item in self.context),
+            self.roots,
+            self.build,
+            revision,
+        )
 
     def _check(self, path: str) -> CheckedFile:
         """Check one file afresh, as `checked` describes.
@@ -1267,7 +1569,7 @@ class MigrationUnit(ValueModel):
             What the check found, a compiler fault included.
         """
         try:
-            flat = self.flat_program(path)
+            flat = read_searches(self.revision, self.flat_program(path))
         except COMPILER_REFUSALS as error:
             code, failed_in, failed_at, failed_column = _diagnostic(error)
             return CheckedFile(
@@ -1289,18 +1591,45 @@ class MigrationUnit(ValueModel):
         failed_at = 0
         failed_column = 0
         position_argument: tuple[int | None, TypeExpr] | None = None
+        misplaced: MisplacedConstructor | None = None
+        shared_index_value: str | None = None
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
+        refusals: list[CodomainRefusal] = []
         drawn: list[CodomainDraw] = []
+
+        def bundled(bundle: DrawBundle) -> None:
+            """Read a list of draws bound at one type as such a draw."""
+            entries = [
+                [
+                    draw
+                    for draw in drawn
+                    if draw.program == bundle.program and draw.binder == item
+                ]
+                for item in bundle.items
+            ]
+            if not all(entries):
+                return
+            for draw in itertools.chain.from_iterable(entries):
+                bound = draw.with_(
+                    binder=bundle.binder,
+                    step_line=bundle.step_line,
+                    step_col=bundle.step_col,
+                )
+                if bound not in drawn:
+                    drawn.append(bound)
+
         reported: list[ReportedDraw] = []
         entered: list[ElementParameter] = []
         ranged: set[str] = set()
+        accepted = False
         item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
             lambda family: ranged.add(family.name)
         )
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         draw_token = CODOMAIN_DRAW_OBSERVER.set(drawn.append)
+        bundle_token = DRAW_BUNDLE_OBSERVER.set(bundled)
         entry_token = ELEMENT_PARAMETER_OBSERVER.set(entered.append)
         site_token = DRAW_OBSERVER.set(reported.append)
         tabulation_token = TABULATION_OBSERVER.set(
@@ -1312,13 +1641,29 @@ class MigrationUnit(ValueModel):
             with (
                 using_checked_verdicts(DirectVerdicts()),
                 keeping_prepared_sources(self.prepared),
+                single_number_lengths()
+                if reads_single_number_lengths(self.revision)
+                else nullcontext(),
             ):
-                check_flat_program(flat, module_name=flat.root_name, file_path=path)
+                check_past_codomains(
+                    flat,
+                    refusals,
+                    module_name=flat.root_name,
+                    file_path=_read_from(path),
+                )
+            accepted = True
         except COMPILER_REFUSALS as error:
-            failure = str(error)
-            code, failed_in, failed_at, failed_column = _diagnostic(error)
+            refused = refusal_at(self.revision, error, refusals)
+            if refused is not None:
+                failure = _labelled(str(refused), path)
+                code, failed_in, failed_at, failed_column = _diagnostic(refused, flat)
+                if failed_in == _read_from(path):
+                    failed_in = path
+                misplaced = _misplaced_constructor(refused)
+                shared_index_value = _shared_index_value(refused)
             if (
-                code in ("qiec-call", "qiec-type")
+                refused is error
+                and code in ("qiec-call", "qiec-type")
                 and failed_in
                 and _same_file(failed_in, path)
             ):
@@ -1348,38 +1693,36 @@ class MigrationUnit(ValueModel):
         finally:
             DRAW_OBSERVER.reset(site_token)
             ELEMENT_PARAMETER_OBSERVER.reset(entry_token)
+            DRAW_BUNDLE_OBSERVER.reset(bundle_token)
             CODOMAIN_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
             FAMILY_ITEM_AXIS_OBSERVER.reset(item_token)
-        codomains: list[LocatedCodomain] = []
-        for factor in compared:
-            program_place = flat.source_map.locate(
-                factor.program_line, factor.program_col
-            )
-            factor_place = flat.source_map.locate(factor.factor_line, factor.factor_col)
-            if (
-                program_place is None
-                or factor_place is None
-                or not _same_file(program_place.file, path)
-                or not _same_file(factor_place.file, path)
-            ):
-                continue
-            codomains.append(
-                LocatedCodomain(
-                    program_line=program_place.line,
-                    position=factor.position,
-                    factor_line=factor_place.line,
-                    factor_column=factor.factor_col,
-                    object_name=factor.object_name,
-                    elements=factor.element_tree,
-                    coordinate=factor.coordinate is not None,
-                    fits=factor.fits,
-                    returned=factor.returned,
-                    counted=factor.counted,
+        codomains = self._located_codomains(
+            flat,
+            path,
+            (
+                (item, place.file, place.line)
+                for item in compared
+                if (
+                    place := flat.source_map.locate(item.program_line, item.program_col)
                 )
-            )
+                is not None
+            ),
+        )
+        instances = self._located_codomains(
+            flat,
+            path,
+            (
+                (item, file, line)
+                for kept in refusals
+                for _, file, line, _ in [_diagnostic(kept.error)]
+                if file is not None
+                for item in kept.factors
+                if item not in compared
+            ),
+        )
         codomain_draws: list[LocatedCodomainDraw] = []
         for draw in drawn:
             place = flat.source_map.locate(draw.step_line, draw.step_col)
@@ -1429,7 +1772,8 @@ class MigrationUnit(ValueModel):
         return CheckedFile(
             observations=tuple(located),
             tabulations=tuple(tabulations),
-            codomains=tuple(codomains),
+            codomains=codomains,
+            instances=instances,
             codomain_draws=tuple(codomain_draws),
             element_parameters=tuple(element_parameters),
             draws=_located_draws(flat, path, reported),
@@ -1440,6 +1784,19 @@ class MigrationUnit(ValueModel):
             failure_line=failed_at,
             failure_column=failed_column,
             position_argument=position_argument,
+            misplaced=misplaced,
+            shared_index_value=shared_index_value,
+            # A draw of a program with a type parameter compares the codomain
+            # again and reports it only when it misfits, so such a program is
+            # never taken to be read alike.
+            at_every_release=accepted
+            and not any(release_reads(factor) for factor in compared)
+            and not release_searches(self.flat_program(path))
+            and not any(
+                isinstance(item, ProgramDecl)
+                and any(isinstance(binder, QiecTypeBinder) for binder in item.binders)
+                for item in flat.module.statements
+            ),
         )
 
     def referent(self, path: str, offset: int) -> Referent | None:
@@ -1501,7 +1858,8 @@ class MigrationUnit(ValueModel):
         path : str
             A file of the unit.
         names : Collection[str]
-            The members asked for, as ``closure``.
+            The members asked for, as ``closure``, or as
+            ``Certificate.check`` for one below a family.
 
         Returns
         -------
@@ -1521,7 +1879,10 @@ class MigrationUnit(ValueModel):
         for item in self._file_resolutions(path, graph):
             if item.symbol is None or item.role != "reference":
                 continue
-            if (item.path[-1] if item.path else item.symbol.name) not in names:
+            written = ".".join((item.symbol.name, *item.path))
+            if not any(
+                written == name or written.endswith(f".{name}") for name in names
+            ):
                 continue
             location = SourceLocation(file=path, line=item.line, column=item.column)
             try:
@@ -1532,8 +1893,9 @@ class MigrationUnit(ValueModel):
                     f"{path}: line {item.line}, column {item.column + 1}: the name "
                     f"does not resolve: {error}"
                 ) from error
-            if len(rest) == 1 and "deduction" in symbol.kinds:
-                found.add((item.start, rest[0]))
+            member = ".".join(rest)
+            if member in names and "deduction" in symbol.kinds:
+                found.add((item.start, member))
             elif known is not None and known.deduction is not None:
                 found.add((item.start, symbol.name))
         return tuple(sorted(found))
@@ -1701,6 +2063,61 @@ class MigrationUnit(ValueModel):
                 found.extend(checked.resolutions)
         return tuple(found)
 
+    def _located_codomains(
+        self,
+        flat: FlatProgram,
+        path: str,
+        compared: Iterable[tuple[CodomainFactor, str, int]],
+    ) -> tuple[LocatedCodomain, ...]:
+        """The compared factors a file writes and compares, at their places.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The checked program.
+        path : str
+            The checked file.
+        compared : Iterable[tuple[CodomainFactor, str, int]]
+            Each factor, with the file and line at which it was compared.
+
+        Returns
+        -------
+        tuple[LocatedCodomain, ...]
+            The factors the unit's revision compared too, in order. One
+            written or compared in another file is left to that file.
+        """
+        found: list[LocatedCodomain] = []
+        for factor, file, line in compared:
+            if accepts_codomain(self.revision, factor):
+                continue
+            written = flat.source_map.locate(factor.factor_line, factor.factor_col)
+            if (
+                written is None
+                or not _same_file(file, path)
+                or not _same_file(written.file, path)
+            ):
+                continue
+            found.append(
+                LocatedCodomain(
+                    program_line=line,
+                    position=factor.position,
+                    factor_line=written.line,
+                    factor_column=factor.factor_col,
+                    object_name=factor.object_name,
+                    elements=factor.element_tree,
+                    coordinate=factor.coordinate is not None,
+                    fits=factor.fits,
+                    returned=factor.returned,
+                    counted=factor.counted,
+                    finite=factor.finite,
+                    unpaired=factor.unpaired,
+                    program=factor.program,
+                    returned_type=factor.returned_type,
+                    open_axes=factor.open_axes,
+                )
+            )
+        return tuple(found)
+
     def holds(self, file: str) -> bool:
         """Whether a file, as a referent names it, is a file of the unit.
 
@@ -1759,6 +2176,17 @@ def _located_draws(
                 extents=tuple(render_static(extent) for extent in draw.extents),
                 event_rank=draw.event_rank,
                 codomain_length=draw.codomain_length,
+                length_fixed=draw.length_fixed,
+                fixed_event=draw.fixed_event,
+                inputs=tuple(
+                    LocatedInput(
+                        name=item.name,
+                        element=render_static(item.element),
+                        extents=tuple(render_static(extent) for extent in item.extents),
+                        open_axes=item.open_axes,
+                    )
+                    for item in draw.inputs
+                ),
                 line=place.line if place is not None and here else 0,
                 column=draw.step_col,
             )
@@ -1872,6 +2300,56 @@ def _file_of(path: str) -> Path:
     return Path(path.split("#", 1)[0])
 
 
+_BLOCK = "#block"
+"""What follows a document's path in the label of one of its blocks."""
+
+
+def _read_from(path: str) -> str:
+    """The file the compiler is told a file of a unit is read from.
+
+    A document's check reads each of its blocks as source of the document
+    (`quivers.literate.documents.compile_unit`), so a path a block writes is
+    relative to the document's directory. A block that is a file of a package
+    the document spells (``compile: file``) is read under a label of its own
+    there, and stands under its own path here.
+
+    Parameters
+    ----------
+    path : str
+        A path of the unit.
+
+    Returns
+    -------
+    str
+        The document, for a block of one; else the path itself.
+    """
+    return path.removesuffix(_BLOCK)
+
+
+def _labelled(message: str, path: str) -> str:
+    """A diagnostic of a block with its places given in the block.
+
+    The lines of a block's source are its own, not the document's, so a place
+    the compiler gives in the document is written under the block's label.
+
+    Parameters
+    ----------
+    message : str
+        The compiler's diagnostic of the program rooted at the path.
+    path : str
+        The path of the unit.
+
+    Returns
+    -------
+    str
+        The diagnostic.
+    """
+    read = _read_from(path)
+    if read == path:
+        return message
+    return re.sub(rf"{re.escape(read)}(?=:\d)", lambda _: path, message)
+
+
 def _host_workspace(path: str) -> Workspace | None:
     """The package whose directory holds a file, or the file a block is of.
 
@@ -1961,7 +2439,7 @@ def single_file_context(source: bytes, *, path: str = "<source>") -> FileContext
     return FileContext(unit=MigrationUnit.of(((path, source),)), path=path, notes=[])
 
 
-class UnitMigration(dx.Model):
+class UnitMigration(ValueModel):
     """The result of migrating a unit through one or more hops.
 
     Parameters
@@ -1971,10 +2449,19 @@ class UnitMigration(dx.Model):
         order.
     notes : tuple[MigrationNote, ...]
         Every note the hops attached, in hop order and then file order.
+    finished : MigrationUnit or None
+        The files as the last hop read them, holding each check of their
+        final text it made, or None when it read none.
+    left : tuple[str, ...]
+        The files no hop read, since they parse only at the target.
     """
 
     files: tuple[UnitFile, ...]
     notes: tuple[MigrationNote, ...] = ()
+    finished: MigrationUnit | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    left: tuple[str, ...] = ()
 
 
 UnitMigrator = Callable[[MigrationUnit], UnitMigration]

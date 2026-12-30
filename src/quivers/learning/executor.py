@@ -19,7 +19,7 @@ __all__ = []
 
 
 def _load(store, namespace, key):
-    payload = store.get(namespace, key)
+    payload = store.get(namespace, key, immutable=True)
     if payload is None:
         raise ValueError(f"{namespace} {key} is missing")
     if content_digest(payload) != key:
@@ -29,8 +29,8 @@ def _load(store, namespace, key):
 
 def _put(store, namespace, payload):
     key = content_digest(payload)
-    if store.get(namespace, key) is None:
-        store.put(namespace, key, payload, label=namespace)
+    if store.get(namespace, key, immutable=True) is None:
+        store.put(namespace, key, payload, label=namespace, immutable=True)
     return key
 
 

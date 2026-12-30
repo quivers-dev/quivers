@@ -6,6 +6,8 @@ from collections.abc import Callable
 import math
 from typing import TYPE_CHECKING
 
+import torch
+
 from quivers.diagnostics.cross_validation import (
     FoldPlan,
     FoldPrediction,
@@ -15,6 +17,37 @@ from quivers.diagnostics.cross_validation import (
 
 if TYPE_CHECKING:
     from quivers.diagnostics.posterior import PosteriorAnalysis
+
+
+def refit_first_pass(
+    analysis: PosteriorAnalysis, name: str
+) -> tuple[PosteriorAnalysis, tuple[int, ...]]:
+    """Set aside the units whose leave-one-out term only a refit can give.
+
+    A unit with zero likelihood at a retained draw has no importance weights.
+    Its exact term comes from a refit without it, so PSIS runs on finite
+    placeholders at those draws and the refit replaces the unit's terms.
+
+    Parameters
+    ----------
+    analysis : PosteriorAnalysis
+        Retained scores with one observation axis.
+    name : str
+        Response to score.
+
+    Returns
+    -------
+    tuple[PosteriorAnalysis, tuple[int, ...]]
+        The analysis PSIS reads, and the positions of the units to refit
+        whatever their Pareto shape.
+    """
+    raw = analysis.log_likelihood[name]
+    impossible = raw.isneginf()
+    units = torch.nonzero(impossible.flatten(0, 1).any(dim=0)).flatten().tolist()
+    if not units:
+        return analysis, ()
+    scores = {**analysis.log_likelihood, name: raw.masked_fill(impossible, 0.0)}
+    return analysis.with_(log_likelihood=scores), tuple(units)
 
 
 def reloo(
@@ -51,7 +84,9 @@ def reloo(
     Raises
     ------
     ValueError, TypeError
-        If options, axes or held-out score contracts are invalid.
+        If options, axes or held-out score contracts are invalid, a score is
+        ``nan`` or ``+inf``, or a score is ``-inf`` and ``k_threshold`` is
+        infinite, which refits no unit.
     """
     import arviz as az
     import numpy as np
@@ -79,7 +114,10 @@ def reloo(
         )
     plan = FoldPlan(assignments=tuple(range(raw.shape[-1])), seed=seed)
     tree = analysis.to_datatree()
-    original = analysis.loo(var_name=name, pointwise=True)
+    scored, impossible = (
+        (analysis, ()) if k_threshold == math.inf else refit_first_pass(analysis, name)
+    )
+    original = scored.loo(var_name=name, pointwise=True)
     assert isinstance(original, ELPDData)
     threshold = original.good_k if k_threshold is None else float(k_threshold)
     if original.pareto_k is None:
@@ -91,6 +129,7 @@ def reloo(
         if threshold == -math.inf
         else original.pareto_k.fillna(math.inf)
     )
+    original.pareto_k[list(impossible)] = math.inf
 
     class RefitWrapper(SamplingWrapper):
         """Bridge the canonical partition callback to ArviZ's refit protocol."""

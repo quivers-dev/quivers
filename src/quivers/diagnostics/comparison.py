@@ -10,10 +10,11 @@ from __future__ import annotations
 from typing import Literal, Mapping
 
 import arviz as az
+import torch
 import xarray as xr
 
-from quivers.diagnostics.posterior import PosteriorAnalysis
-import torch
+from quivers.diagnostics.arviz_io import _recorded_scores
+from quivers.diagnostics.posterior import PosteriorAnalysis, require_scores
 
 
 def compare(
@@ -56,6 +57,12 @@ def compare(
     -------
     pandas.DataFrame
         ArviZ ranking table with one row per model.
+
+    Raises
+    ------
+    ValueError
+        If retained analyses score different responses or units, a fit has no
+        log likelihood under the selected name, or a score is not finite.
     """
     analyses = [fit for fit in fits.values() if isinstance(fit, PosteriorAnalysis)]
     if analyses:
@@ -78,7 +85,7 @@ def compare(
     prepared = {
         name: fit.loo(var_name=var_name, pointwise=True)
         if isinstance(fit, PosteriorAnalysis)
-        else fit
+        else loo(fit, var_name=var_name, pointwise=True)
         for name, fit in fits.items()
     }
     return az.compare(
@@ -90,8 +97,27 @@ def compare(
     )
 
 
-def _require_log_likelihood_variable(fit: xr.DataTree, var_name: str | None) -> None:
-    """Validate only the variable selection needed before ArviZ LOO."""
+def _log_likelihood_variable(fit: xr.DataTree, var_name: str | None) -> str:
+    """Select the log-likelihood variable ArviZ LOO evaluates.
+
+    Parameters
+    ----------
+    fit : xr.DataTree
+        Fit to read.
+    var_name : str or None
+        Requested variable; None selects the only one.
+
+    Returns
+    -------
+    str
+        The variable's name.
+
+    Raises
+    ------
+    ValueError
+        If the group is missing or empty, the variable is absent, or None
+        leaves the choice open.
+    """
     if "log_likelihood" not in fit.children:
         raise ValueError("loo: missing log_likelihood group")
 
@@ -110,6 +136,7 @@ def _require_log_likelihood_variable(fit: xr.DataTree, var_name: str | None) -> 
             f"loo: log_likelihood variable {var_name!r} was not found; "
             f"available variables: {names}"
         )
+    return str(variables[0]) if var_name is None else var_name
 
 
 def loo(
@@ -143,9 +170,16 @@ def loo(
     -------
     arviz.ELPDData
         ArviZ's canonical PSIS-LOO result.
+
+    Raises
+    ------
+    ValueError
+        If the log-likelihood variable cannot be selected or a score is not
+        finite.
     """
-    _require_log_likelihood_variable(fit, var_name)
-    return az.loo(fit, pointwise=pointwise, var_name=var_name)
+    name = _log_likelihood_variable(fit, var_name)
+    require_scores(_recorded_scores(fit, name), criterion="PSIS-LOO")
+    return az.loo(fit, pointwise=pointwise, var_name=name)
 
 
 __all__ = ["compare", "loo"]

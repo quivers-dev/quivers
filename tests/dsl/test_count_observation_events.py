@@ -63,7 +63,7 @@ def test_checked_count_events_match_finite_probability_oracle(name, truncated, d
     if truncated:
         options += ",trunc_lower=0.0,trunc_upper=4.0"
     carrier = {"Bernoulli": "Bool", "Categorical": "(Fin 5)"}.get(name, "Int")
-    codomain = "Class" if name == "Categorical" else "Row"
+    codomain = {"(Fin 5)": "Class"}.get(carrier, carrier)
     source = f"""object Row : FinSet 4
 object Class : FinSet 5
 program p(y:{carrier}[Fin Row],c:Int[Fin Row],u:Real[Fin Row]) : Row -> {codomain}

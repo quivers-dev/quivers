@@ -36,9 +36,7 @@ from quivers.qiec.effects import (
     HandlerDef,
     OperationDef,
     RowEntry,
-    render_instance,
     elaborated_row,
-    render_rows,
     restore_tunneled,
     tunneled_instance,
 )
@@ -54,7 +52,7 @@ from quivers.qiec.coverage import (
     refine_branch,
     solve_equations,
 )
-from quivers.qiec.erasure import erase_axes
+from quivers.qiec.erasure import Erasure, FiniteLayout
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_type
@@ -188,10 +186,12 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec._regular_families import RegularFamilies
 from quivers.qiec.axes import (
     FiniteAxisError,
     axis_size,
     check_axes,
+    constructor_field_types,
     dimension_size,
     permuted_axes_note,
 )
@@ -221,6 +221,7 @@ from quivers.qiec.family_shapes import (
     undetermined_binders,
 )
 from quivers.qiec.kernel_application import kernel_result_type
+from quivers.qiec.numbers import _holds_structured_values
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
 from quivers.qiec.phrases import (
@@ -228,6 +229,8 @@ from quivers.qiec.phrases import (
     Phrase,
     mention_name,
     mention_row,
+    mention_entry,
+    mention_rows,
     mention_static,
     phrase,
 )
@@ -627,12 +630,13 @@ class KernelRegistry(QiecModel):
         The instances whose higher-order requests elaboration replaces,
         each with the row its elaborator introduces: a request to one
         performs that row, which is what the request becomes.
-    axis_erased
-        Whether the module is axis-erased (`is_axis_erased`), so its terms
-        are checked in the erased type system: a kernel's claimed result
-        type is compared with the type its rule derives with axis names
-        and finite types erased. Read off the module when its registry is
-        built, never stated by it.
+    layout
+        The layout the module records it was erased by
+        (`erased_layout`), or None for a module that is not erased. The
+        terms of an erased module are checked in the erased type system: a
+        kernel's claimed result type is compared with the erasure, by this
+        layout, of the type its rule derives. Read off the module when its
+        registry is built, which checks the record.
     """
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
@@ -671,7 +675,20 @@ class KernelRegistry(QiecModel):
     elaborated: dict[EffectInstanceId, EffectRow] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    axis_erased: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
+    layout: FiniteLayout | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    @property
+    def axis_erased(self) -> bool:
+        """Whether the module is checked in the erased type system.
+
+        Returns
+        -------
+        bool
+            True when the module has a `layout`.
+        """
+        return self.layout is not None
 
     @cached_property
     def _pure_records(self) -> dict[TypeConstructorRef, ConstructorDecl]:
@@ -2600,8 +2617,7 @@ def _parameter_expectation(
         The supplied value's type.
     plate : PlateShape
         The plate the family is constructed over. A parameter may carry
-        leading dimensions following a suffix of the plate's axes and
-        broadcast over the rest.
+        the plate's axes, all of them in order, before its own.
     event_rank : int
         Native distribution event rank. Its trailing plate event dimensions
         belong to each variate, not to the parameter's leading batch axes.
@@ -2616,8 +2632,8 @@ def _parameter_expectation(
         an integer constraint takes ``Int`` and a Boolean one ``Bool``,
         a complex one ``Complex`` or ``Real``, otherwise ``Real``; a parameter of rank ``r`` takes that element
         under ``r`` dimensions, or, over a plate, a scalar broadcast to
-        every position or a tensor whose leading dimensions are a
-        suffix of the plate's axes.
+        every position or a tensor whose leading dimensions are the
+        plate's axes.
     """
     if parameter.constraint == "sampleable":
         if sampled_element(actual) is not None:
@@ -2659,10 +2675,7 @@ def _parameter_expectation(
         leading = len(shape[1]) - parameter.rank
         if leading == 0:
             return None
-        if (
-            0 < leading <= len(axes)
-            and tuple(shape[1][:leading]) == axes[len(axes) - leading :]
-        ):
+        if leading > 0 and tuple(shape[1][:leading]) == axes:
             return None
     if parameter.rank == 0 and not axes:
         return f"a {element.constructor.name}"
@@ -2731,6 +2744,28 @@ def _plated_sample_type(
                 element = inner
             break
         element = _pushed_element(value.name, family, argument_types, element)
+        if _holds_structured_values(element):
+            if family.carried_law is None:
+                raise KernelError(
+                    phrase(
+                        f"{value.name} is built from laws of numbers, and this law "
+                        "samples ",
+                        mention_static(element),
+                        " values, which are not numbers",
+                    ),
+                    "qiec-distribution",
+                )
+            if axes := (*value.plate.batch, *value.plate.event):
+                raise KernelError(
+                    phrase(
+                        "the law samples one ",
+                        mention_static(element),
+                        " value, which is not a number, and a draw over ",
+                        ", ".join(axis.name for axis in axes),
+                        " needs a law of numbers; draw one value at a site",
+                    ),
+                    "qiec-distribution",
+                )
     inherited: tuple[IndexTerm, ...] = ()
     if family.compositional:
         from quivers.qiec._distribution_axes import distribution_axes
@@ -3244,9 +3279,24 @@ def _infer_distribution(
                 parameter_plate = PlateShape(batch=batch, event=event)
             except (TypeError, ValueError) as error:
                 raise KernelError(str(error), "qiec-distribution") from error
-        expectation = _parameter_expectation(
-            parameter, actual, parameter_plate, family.event_rank
-        )
+        if parameter.structured_type is not None:
+            try:
+                sizes = family.effective_shape_signature.written_indices(
+                    value.static_arguments
+                )
+            except ValueError as error:
+                raise KernelError(str(error), "qiec-distribution") from error
+            wanted = substitute_type(
+                parameter.structured_type,
+                StaticSubstitution(types=(), indices=tuple(sizes.items()), effects=()),
+            )
+            expectation = (
+                None if context.converts(actual, wanted) else render_static(wanted)
+            )
+        else:
+            expectation = _parameter_expectation(
+                parameter, actual, parameter_plate, family.event_rank
+            )
         if expectation is not None:
             raise KernelError(
                 phrase(
@@ -3972,7 +4022,10 @@ def infer_value(
         # claims have forgotten the axis names and finite types a rule
         # still derives from erased operands: the sum a join of positional
         # axes ranges over, or the Fin s a position belongs to.
-        actual = erase_axes(derived, registry) if registry.axis_erased else derived
+        layout = registry.layout
+        actual = (
+            derived if layout is None else Erasure(layout.over(registry)).erase(derived)
+        )
         if context.converts(value.result_type, actual):
             return actual
         if context.converts(value.result_type, _first_order_record(actual)):
@@ -4600,12 +4653,7 @@ def validate_outcome_key(
     *,
     requirement: str = "deduction outcome keys require exact structural equality",
 ) -> None:
-    """Require a discrete scalar or a closed regular algebraic data type.
-
-    On this domain constructor values compare their nominal identities and
-    their ordered fields recursively. Each admitted scalar representation
-    has exact value equality, so the resulting equality is structural by
-    induction on finite values. The visited set handles recursive families.
+    """Require a type whose values `structural_equal` compares.
 
     Parameters
     ----------
@@ -4619,24 +4667,71 @@ def validate_outcome_key(
     Raises
     ------
     KernelError
-        The type or one of its fields lacks the supported structural equality.
+        The type is outside those `outcome_key_types` admits.
+    """
+    outcome_key_types(type_, registry, requirement=requirement)
+
+
+def outcome_key_types(
+    type_: TypeExpr,
+    registry: KernelRegistry,
+    *,
+    requirement: str = "deduction outcome keys require exact structural equality",
+) -> tuple[TypeExpr, ...]:
+    """The types equality visits in a discrete scalar or closed regular family.
+
+    On this domain constructor values compare their nominal identities and
+    their ordered fields recursively. Each admitted scalar representation
+    has exact value equality, so the resulting equality is structural by
+    induction on finite values. A family with parameters is read at its
+    arguments: ``Option[Int]`` compares and ``Option[Real]`` does not. The
+    visited set handles recursive families, and a family whose recursion
+    applies it at ever new arguments has no finite set of field types to
+    check, so it is refused.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The checked result type of the key computation.
+    registry : KernelRegistry
+        The closed families and constructor declarations used by the type.
+    requirement : str
+        The exact equality requirement, used in diagnostics.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The type and those of its values' parts, builtin scalars left out,
+        each once.
+
+    Raises
+    ------
+    KernelError
+        The type or one of its fields lacks the supported structural equality,
+        or a family's recursion never repeats a type.
     """
     families = {
         family.type_constructor: family for family in registry.families.values()
     }
     pending = [type_]
-    visited: set[TypeExpr] = set()
+    visited: dict[TypeExpr, None] = {}
+    regular = False
     while pending:
         current = pending.pop()
         if current in visited or current in (BOOL, INT, STRING, UNIT):
             continue
-        visited.add(current)
+        visited[current] = None
         family = (
             families.get(current.constructor)
             if isinstance(current, TypeApplication)
             else None
         )
-        if family is None or not family.closed or family.parameters or family.indices:
+        if (
+            family is None
+            or not isinstance(current, TypeApplication)
+            or not family.closed
+            or family.indices
+        ):
             raise KernelError(
                 phrase(
                     f"{requirement}; ",
@@ -4645,6 +4740,18 @@ def validate_outcome_key(
                 ),
                 "qiec-type",
             )
+        if family.parameters and not regular:
+            irregular = RegularFamilies(
+                registry.families, registry.constructors
+            ).irregular(type_)
+            if irregular is not None:
+                raise KernelError(
+                    f"{requirement}; the recursion of {irregular.name!r} applies "
+                    "the family at arguments that never repeat, so its fields "
+                    "have no finite set of types to compare",
+                    "qiec-type",
+                )
+            regular = True
         for identity in family.constructors:
             constructor = registry.constructors.get(identity)
             if constructor is None or constructor.telescope:
@@ -4653,7 +4760,8 @@ def validate_outcome_key(
                     f"{family.name!r} must have ordinary closed constructors",
                     "qiec-type",
                 )
-            pending.extend(field.type for field in constructor.fields)
+            pending.extend(constructor_field_types(family, constructor, current))
+    return tuple(visited)
 
 
 def _infer_primitive_application(
@@ -5510,75 +5618,7 @@ def _infer_computation(
             context,
         )
     if isinstance(computation, Handle):
-        if computation.instance in registry.elaborated:
-            raise KernelError(
-                "instance "
-                f"{render_instance(computation.instance, registry.instance_names)} "
-                "is elaborated by its higher-order elaborator, so it is not handled",
-                "qiec-elaboration",
-            )
-        handler = registry.handler(computation.handler)
-        for argument in computation.static_arguments:
-            registry.validate_static(argument)
-            _check_static_variable_scope(
-                argument,
-                context,
-                subject="handler static argument",
-            )
-        substitution = instantiate_telescope(
-            handler.telescope,
-            computation.static_arguments,
-        )
-        handled_effect = substitute_effect(handler.effect, substitution)
-        input_type = substitute_type(handler.input_type, substitution)
-        output_type = substitute_type(handler.output_type, substitution)
-        introduced = substitute_row(handler.introduced, substitution)
-        _check_handler_arguments(
-            tuple(
-                infer_value(argument, registry, context)
-                for argument in computation.arguments
-            ),
-            tuple(
-                substitute_type(parameter.type, substitution)
-                for parameter in handler.parameters
-            ),
-            context,
-            subject=f"handler {handler.name!r} is installed",
-            code="qiec-handler",
-        )
-        inner = _infer_computation(computation.computation, registry, context)
-        if not context.converts(inner.result, input_type):
-            raise type_mismatch(
-                phrase(
-                    f"handler {handler.name!r} expects ",
-                    mention_static(input_type),
-                    ", got ",
-                    mention_static(inner.result),
-                ),
-                "qiec-type",
-                expected=input_type,
-                actual=inner.result,
-            )
-        interface = inner.effects.lookup(computation.instance)
-        if interface is None or not context.converts(interface, handled_effect):
-            raise KernelError(
-                f"handler {handler.name!r} does not match the lexical effect instance",
-                "qiec-row",
-            )
-        residual = restore_tunneled(
-            (
-                inner.effects.without(computation.instance)
-                if handler.total
-                else inner.effects
-            ),
-            computation.instance,
-        )
-        return _checked_computation_type(
-            residual.union(introduced),
-            output_type,
-            registry,
-            context,
-        )
+        return _infer_handled(computation, registry, context)
     if isinstance(computation, Call):
         return _infer_call(computation, registry, context)
     if isinstance(computation, ApplyPure):
@@ -5598,6 +5638,127 @@ def _infer_computation(
     if isinstance(computation, Loop):
         return _infer_loop(computation, registry, context)
     raise InternalInvariantError(f"unknown computation term {computation!r}")
+
+
+def _infer_handled(
+    computation: Handle, registry: KernelRegistry, context: CheckContext
+) -> ComputationType:
+    """Infer the type of handlers installed one directly inside another.
+
+    The installations are followed in a loop, so how many there are is not
+    bounded by the host's call depth.
+
+    Parameters
+    ----------
+    computation : Handle
+        The outermost installation.
+    registry : KernelRegistry
+        The registry the handlers are declared in.
+    context : CheckContext
+        The scope of the installations.
+
+    Returns
+    -------
+    ComputationType
+        What the outermost installation answers and performs.
+
+    Raises
+    ------
+    KernelError
+        If a handler does not fit its arguments, the computation it
+        handles, or the instance it is installed at.
+    """
+    installed: list[
+        tuple[Handle, HandlerDef, EffectRef, TypeExpr, TypeExpr, EffectRow]
+    ] = []
+    current: Computation = computation
+    while isinstance(current, Handle):
+        handle = current
+        handler = registry.handler(handle.handler)
+        if handle.instance in registry.elaborated:
+            raise KernelError(
+                phrase(
+                    "instance ",
+                    mention_entry(
+                        RowEntry(instance=handle.instance, effect=handler.effect),
+                        interface=False,
+                    ),
+                    " is elaborated by its higher-order elaborator, so it is not "
+                    "handled",
+                ).naming(registry.instance_names),
+                "qiec-elaboration",
+            )
+        for argument in handle.static_arguments:
+            registry.validate_static(argument)
+            _check_static_variable_scope(
+                argument,
+                context,
+                subject="handler static argument",
+            )
+        substitution = instantiate_telescope(
+            handler.telescope,
+            handle.static_arguments,
+        )
+        handled_effect = substitute_effect(handler.effect, substitution)
+        input_type = substitute_type(handler.input_type, substitution)
+        output_type = substitute_type(handler.output_type, substitution)
+        introduced = substitute_row(handler.introduced, substitution)
+        _check_handler_arguments(
+            tuple(
+                infer_value(argument, registry, context)
+                for argument in handle.arguments
+            ),
+            tuple(
+                substitute_type(parameter.type, substitution)
+                for parameter in handler.parameters
+            ),
+            context,
+            subject=f"handler {handler.name!r} is installed",
+            code="qiec-handler",
+        )
+        installed.append(
+            (handle, handler, handled_effect, input_type, output_type, introduced)
+        )
+        current = handle.computation
+    inner = _infer_computation(current, registry, context)
+    for (
+        handle,
+        handler,
+        handled_effect,
+        input_type,
+        output_type,
+        introduced,
+    ) in reversed(installed):
+        if not context.converts(inner.result, input_type):
+            raise type_mismatch(
+                phrase(
+                    f"handler {handler.name!r} expects ",
+                    mention_static(input_type),
+                    ", got ",
+                    mention_static(inner.result),
+                ),
+                "qiec-type",
+                expected=input_type,
+                actual=inner.result,
+            )
+        interface = inner.effects.lookup(handle.instance)
+        if interface is None or not context.converts(interface, handled_effect):
+            raise KernelError(
+                f"handler {handler.name!r} does not match the lexical effect instance",
+                "qiec-row",
+            )
+        residual = restore_tunneled(
+            (
+                inner.effects.without(handle.instance)
+                if handler.total
+                else inner.effects
+            ),
+            handle.instance,
+        )
+        inner = _checked_computation_type(
+            residual.union(introduced), output_type, registry, context
+        )
+    return inner
 
 
 def _stacked_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:
@@ -6181,20 +6342,25 @@ def _infer_new_instance(
         the escape this rule exists to reject.
     """
     registry.validate_static(allocation.effect)
+    allocated = RowEntry(instance=allocation.instance, effect=allocation.effect)
     definition = registry.effects.get(allocation.effect.id)
     if definition is None or not definition.matches(allocation.effect):
         raise KernelError(
-            "unknown effect interface for local instance "
-            f"{render_instance(allocation.instance, registry.instance_names)}",
+            phrase(
+                "unknown effect interface for local instance ",
+                mention_entry(allocated, interface=False),
+            ).naming(registry.instance_names),
             "qiec-unbound",
         )
     inner = _infer_computation(allocation.body, registry, context)
     if inner.effects.contains(allocation.instance):
         raise KernelError(
-            "local instance "
-            f"{render_instance(allocation.instance, registry.instance_names)} "
-            f"escapes its scope: the body still performs it, so nothing "
-            f"outside can discharge it",
+            phrase(
+                "local instance ",
+                mention_entry(allocated, interface=False),
+                " escapes its scope: the body still performs it, so nothing "
+                "outside can discharge it",
+            ).naming(registry.instance_names),
             "qiec-instance-escape",
         )
     return _checked_computation_type(
@@ -6466,12 +6632,17 @@ def _infer_lambda(
         )
     if not _row_conforms(body.effects, type_.effects, inner):
         # Two distinct row variables of one name read apart.
-        performed, allowed = render_rows(
+        performed, allowed = mention_rows(
             (body.effects, type_.effects), registry.instance_names
         )
         raise KernelError(
-            f"function {function.name!r} performs {performed}, which its "
-            f"type's row {allowed} does not allow",
+            phrase(
+                f"function {function.name!r} performs ",
+                performed,
+                ", which its type's row ",
+                allowed,
+                " does not allow",
+            ),
             "qiec-function",
         )
     return type_

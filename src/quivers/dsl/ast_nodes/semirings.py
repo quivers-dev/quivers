@@ -11,11 +11,12 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.theories import ViewAssumptionDecl
 
 
-class DeductionSemiring(dx.Model):
+class DeductionSemiring(SettledModel):
     """The semiring parameter of a deduction header.
 
     Exactly one of ``instance`` and ``theory`` is given.

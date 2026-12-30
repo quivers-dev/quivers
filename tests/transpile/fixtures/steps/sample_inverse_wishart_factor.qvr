@@ -2,7 +2,7 @@
 # non-identity scale factor.
 object Dim : FinSet 2
 object One : FinSet 1
-program inverse_wishart_factor : One -> One
+program inverse_wishart_factor : One -> Real 1
     let sigma : Dim <- sample InverseWishart(df=5.0, scale_tril=[[1.0, 0.0], [0.3, 0.8]]) [over=[Dim, Dim]]
     return sigma
 export inverse_wishart_factor

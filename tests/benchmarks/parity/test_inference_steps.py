@@ -76,7 +76,7 @@ def _regression_source(rows: int, columns: int) -> str:
 object Row : FinSet {rows}
 object Column : FinSet {columns}
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Real 1
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let mean = matmul(design, beta)

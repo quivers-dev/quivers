@@ -70,7 +70,7 @@ program count_vectors[n : Nat](
     trials : Int[Fin n],
     probabilities : Real[Fin n, Fin Category],
     y : Int[Fin n, Fin Category],
-) : n -> n
+) : n -> Int
     observe y : n <- Multinomial(total_count=trials, probs=probabilities) [over=Category]
     return y
 export count_vectors
@@ -592,7 +592,7 @@ moments retain gradients with respect to the distribution parameters.
 
 ```qvr
 object Row : FinSet 3
-program counts : Row -> Row
+program counts : Row -> Int
     observe nb : Row <- ZeroInflatedNegativeBinomial(zero_prob=0.3, total_count=2.5, probs=0.4)
     observe bin : Row <- ZeroInflatedBinomial(zero_prob=0.3, total_count=8, probs=0.4)
     observe bb : Row <- ZeroInflatedBetaBinomial(zero_prob=0.3, total_count=8, concentration1=0.7, concentration0=1.1)

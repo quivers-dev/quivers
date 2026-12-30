@@ -804,9 +804,9 @@ class Decoder(nn.Module):
 def decoder_draw_message(name: str) -> str:
     """The refusal of a program ``sample`` or ``observe`` from a decoder.
 
-    A decoder's values are structured terms, not the tensors a program's
-    sites hold, so no program step draws from one; a loss scores a term
-    under it instead.
+    A decoder's name denotes the structural computation, not a law. The
+    decoder's law at a code is a value a step draws from; a decoder whose
+    support is bounded declares it.
 
     Parameters
     ----------
@@ -819,11 +819,12 @@ def decoder_draw_message(name: str) -> str:
         The message.
     """
     return (
-        f"{name!r} is a decoder, whose values are terms of its signature, and "
-        "a program step draws only tensor values; score a term under it in a "
-        f"loss, as in `loss l [on=decoder({name})]` with body "
-        f"`-{name}.log_prob(term, code)`, or sample terms in Python with "
-        f"`{name}.sample(code)`"
+        f"{name!r} is a decoder, not a law; a program step draws a term from "
+        f"its law at a code, as in `sample {name}.law(code)`, which a decoder "
+        "declared with `max_candidates` has. A loss scores a term under it, "
+        f"as in `loss l [on=decoder({name})]` with body "
+        f"`-{name}.log_prob(term, code)`, and `{name}.sample(code)` samples "
+        "terms in Python"
     )
 
 

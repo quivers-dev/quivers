@@ -74,7 +74,7 @@ instance score : Score
 
 object Trial : FinSet 1
 
-program clock(law : Sampleable[Real], time : Real, code : Int) : Trial -> Trial
+program clock(law : Sampleable[Real], time : Real, code : Int) : Trial -> Real 1
     observe time <- law [cens=code]
     return time
 export clock
@@ -86,7 +86,7 @@ where
         let observed <- clock(law, time, select(position == winner, 0, 1))
         return position + 1
 
-program clocks(laws : D.List[Sampleable[Real]], time : Real, winner : Int) : Trial -> Trial
+program clocks(laws : D.List[Sampleable[Real]], time : Real, winner : Int) : Trial -> Real 1
     let count <- each(laws, time, winner)
     return time
 export clocks
@@ -96,7 +96,7 @@ define clocks_run(laws : D.List[Sampleable[Real]], time : Real, winner : Int) : 
         clocks(laws, time, winner)
 
 export module Race(Law : C.LatencyLaw)
-    program race[Clock : Nat](p : Law.Params, time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Clock
+    program race[Clock : Nat](p : Law.Params, time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Real 1
         let law <- Law.law(p)
         observe time : Clock <- law [cens=code]
         return time
@@ -137,7 +137,7 @@ object Trial : FinSet 1
 
 module Rated = Races.Race(Laws.ExponentialLaw)
 
-program reach(rate : Real, time : Real) : Trial -> Trial
+program reach(rate : Real, time : Real) : Trial -> Real 1
     observe time <- Exponential(rate=rate)
     return time
 

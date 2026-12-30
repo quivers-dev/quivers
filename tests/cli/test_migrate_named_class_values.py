@@ -16,6 +16,7 @@ from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._features import migrate_unit_with
 from quivers.cli.migrations._unit import MigrationUnit
 from quivers.dsl import loads
+from tests.cli._chain_support import at_head
 
 HEAD = "object Side : {low, high}\nobject Trial : FinSet 1\n\n"
 
@@ -27,7 +28,7 @@ def _migrated(tmp_path: Path, source: str) -> str:
         hop.FEATURES,
         MigrationUnit.of(((str(path), source.encode("utf-8")),)),
         source_revision="v0.97.0",
-        target_revision="HEAD",
+        target_revision=hop.TARGET_REVISION,
     )
     return result.files[0].source.decode("utf-8")
 
@@ -67,14 +68,14 @@ def test_a_latents_released_position_is_bound_in_its_block(
     tmp_path: Path, source: str, before: str, after: str
 ) -> None:
     migrated = _migrated(tmp_path, source)
-    head = "Categorical(probs=q)\n"
     assert migrated == source.replace(before, after).replace(
-        head, head + "        let z_position = int(z)\n"
+        "Categorical(probs=q)\n",
+        "Categorical(probs=normalize(q))\n        let z_position = int(z)\n",
     )
-    data: dict[str, float | tuple[float, ...]] = {"q": (0.3, 0.7), "y": 0.4}
+    data: dict[str, float | tuple[float, ...]] = {"q": (0.6, 1.4), "y": 0.4}
     if source != LATENT:
         data["t"] = (0.0, 2.0)
-    run = loads(migrated).run("fit", data=data, seed=0)
+    run = loads(at_head(migrated)).run("fit", data=data, seed=0)
     expected = math.log(
         sum(
             weight * math.exp(-0.5 * (0.4 - mean) ** 2) / math.sqrt(2 * math.pi)
@@ -108,7 +109,7 @@ def test_a_parameters_released_position_is_bound_first(
         + body.replace("(x)", "(x_position)").replace("[x]", "[x_position]")
         + "    return y\n"
     )
-    loads(migrated)
+    loads(at_head(migrated))
 
 
 def test_a_named_input_does_not_size_a_positional_table(tmp_path: Path) -> None:
@@ -117,7 +118,7 @@ def test_a_named_input_does_not_size_a_positional_table(tmp_path: Path) -> None:
         "    observe y <- Normal(loc=m, scale=1.0)\n"
         "    return y\n"
     )
-    model = loads(_migrated(tmp_path, source))
+    model = loads(at_head(_migrated(tmp_path, source)))
     data = {"x": 1, "t": [1.0, 2.0, 3.0], "y": 3.0}
     run = model.run("fit", data=data, seed=0)
     assert run.log_joint is not None
@@ -137,7 +138,7 @@ def test_a_rebound_name_is_read_in_its_own_scope(tmp_path: Path) -> None:
     assert migrated == PARAMETER + (
         "    let x_position = int(x)\n"
         "    let m = real(x_position)\n"
-        "    marginalize x : Side <- Categorical(probs=q)\n"
+        "    marginalize x : Side <- Categorical(probs=normalize(q))\n"
         "        let x_position_2 = int(x)\n"
         "        let c = real(x_position_2) + m\n"
         "        observe y <- Normal(loc=c, scale=1.0)\n"
@@ -151,5 +152,5 @@ def test_a_latent_over_positions_also_gets_its_integer_position(tmp_path: Path) 
     assert migrated == source.replace(
         "        let m = real(z)",
         "        let z_position = int(z)\n        let m = real(z_position)",
-    )
-    loads(migrated)
+    ).replace("probs=q", "probs=normalize(q)")
+    loads(at_head(migrated))

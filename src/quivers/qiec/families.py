@@ -41,7 +41,14 @@ from quivers.qiec.chain_messages import (
 )
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
-from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    TypeApplication,
+    TypeExpr,
+)
 from quivers.qiec.family_shapes import (
     FamilyShapeSignature,
     legacy_family_shape_signature,
@@ -75,10 +82,10 @@ COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
 
 
 STRUCTURAL_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
-    {"sampleable", "bijection", "numeric"}
+    {"sampleable", "bijection", "numeric", "structured"}
 )
 """The constraints of a compositional family's parameters, which take a law,
-a bijection, or an atom's value, and so state no element type."""
+a bijection, an atom's value or a record, and so state no scalar element type."""
 
 
 def constraint_element(constraint: ParameterConstraint) -> TypeApplication:
@@ -163,7 +170,7 @@ def _named_axes(
     )
 
 
-class FamilyParameter(dx.Model):
+class FamilyParameter(ValueModel):
     """One parameter of a distribution family.
 
     Parameters
@@ -189,6 +196,9 @@ class FamilyParameter(dx.Model):
         trailing axis of extent 1. A ``GP``'s ``inputs`` are one row of
         features per location, and a vector of locations is the one-feature
         case.
+    structured_type
+        The complete type of a record or abstract argument to a declared family.
+        A record is shared over the plate, including any tensors it contains.
     """
 
     name: str
@@ -197,6 +207,9 @@ class FamilyParameter(dx.Model):
     event_dims: tuple[int | None, ...] = ()
     scalar_broadcast: bool = True
     unit_trailing_axis: bool = False
+    structured_type: TypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _validate_parameter(self) -> None:
@@ -209,6 +222,10 @@ class FamilyParameter(dx.Model):
         TypeError
             If scalar_broadcast or unit_trailing_axis is not Boolean.
         """
+        if (self.constraint == "structured") != (self.structured_type is not None):
+            raise ValueError("a structured parameter must specify its declared type")
+        if self.structured_type is not None and self.rank:
+            raise ValueError("a structured parameter has no intrinsic axes")
         if type(self.rank) is not int or self.rank < 0:
             raise ValueError("family parameter rank must be a nonnegative integer")
         if type(self.scalar_broadcast) is not bool:
@@ -500,6 +517,30 @@ class DistributionFamily(ValueModel):
             if parameter.name == name:
                 return parameter
         raise KeyError(f"family {self.name!r} has no parameter {name!r}")
+
+    @property
+    def carried_law(self) -> str | None:
+        """The parameter holding the law whose points the family keeps.
+
+        Returns
+        -------
+        str | None
+            The one law a compositional family is built from, when every
+            other parameter counts axes. An unplated application then has
+            the points and the relative masses of that law, so over a
+            probability law it is that law, whatever its points are.
+            ``None`` for a family that compares points with bounds, maps
+            them, or combines several laws.
+        """
+        laws = [item for item in self.parameters if item.constraint == "sampleable"]
+        others = [item for item in self.parameters if item.constraint != "sampleable"]
+        if (
+            len(laws) != 1
+            or laws[0].rank != 0
+            or any(item.constraint != "nonnegative_integer" for item in others)
+        ):
+            return None
+        return laws[0].name
 
     def event_argument[V](
         self, arguments: Iterable[tuple[str, V]]
@@ -1606,7 +1647,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     DistributionFamily(
         name="ContinuousBernoulli",
         parameters=(
-            FamilyParameter(name="probs", constraint="unit_interval", rank=0),
+            FamilyParameter(name="probs", constraint="unit_interval_open", rank=0),
             FamilyParameter(name="logits", constraint="real", rank=0),
         ),
         support="unit_interval",
@@ -1789,7 +1830,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="RelaxedBernoulli",
         parameters=(
             FamilyParameter(name="temperature", constraint="positive", rank=0),
-            FamilyParameter(name="probs", constraint="unit_interval", rank=0),
+            FamilyParameter(name="probs", constraint="unit_interval_open", rank=0),
             FamilyParameter(name="logits", constraint="real", rank=0),
         ),
         support="unit_interval",
@@ -1810,7 +1851,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         parameters=(
             FamilyParameter(name="temperature", constraint="positive", rank=0),
             FamilyParameter(
-                name="probs", constraint="simplex", rank=1, event_dims=(0,)
+                name="probs", constraint="simplex_open", rank=1, event_dims=(0,)
             ),
             FamilyParameter(name="logits", constraint="real", rank=1, event_dims=(0,)),
         ),

@@ -111,6 +111,69 @@ def test_a_family_that_holds_larger_instances_of_itself_is_refused() -> None:
     assert "declare Nest__arbitrary" in result.message
 
 
+_LISTS = """family List[A : Type] : Type
+    constructor Nil : List[A]
+    constructor Cons : A, List[A] -> List[A]
+
+family Tree[A : Type] : Type
+    constructor Node : A, List[Tree[A] * Tree[A]] -> Tree[A]
+
+family Hold[A : Type] : Type
+    constructor Held : A -> Hold[A]
+
+family Wide[A : Type] : Type
+    constructor Widened : Hold[(A * A) * (A * A)] -> Wide[A]
+
+define seen(x : List[Tree[Bool]]) : Bool !{} =
+    return true
+
+define wide(x : Hold[Wide[Bool]]) : Bool !{} =
+    return true
+
+property "a list of trees of lists" forall (x : List[Tree[Bool]]) =
+    expect seen(x)
+
+property "a wide value" forall (x : Hold[Wide[Bool]]) =
+    expect wide(x)
+"""
+
+
+def test_a_family_met_again_at_a_larger_argument_is_generated() -> None:
+    """The instances are finitely many, since no cycle of arguments grows.
+
+    ``List`` holds itself, but the wider list is the tree's, and ``Hold``
+    does not hold itself at all.
+    Mutation caught: any larger instance on a path refused.
+    """
+    checked = check_module(interpret_source(_LISTS).module, "main.qvr")
+    results = {test.name: run_test(checked, test) for test in checked.parsed.tests}
+    lists = results["a list of trees of lists"]
+    assert (lists.status, lists.exhaustive) == ("passed", False), lists.message
+    wide = results["a wide value"]
+    assert (wide.status, wide.exhaustive) == ("passed", True), wide.message
+
+
+_COUNTING = """family Count[n : Nat] : Type
+    constructor End : Count[n]
+    constructor Up : Count[n + 1] -> Count[n]
+
+define sound(x : Count[0]) : Bool !{} =
+    return true
+
+property "a counted value" forall (x : Count[0]) =
+    expect sound(x)
+"""
+
+
+def test_a_family_that_holds_itself_at_larger_indices_is_refused() -> None:
+    """A size that grows makes the instances infinitely many too."""
+    checked = check_module(interpret_source(_COUNTING).module, "main.qvr")
+    (test,) = checked.parsed.tests
+    result = run_test(checked, test)
+    assert result.status == "error"
+    assert "family 'Count' holds a larger instance of itself" in result.message
+
+
 _TURNING = """family Turning[A : Type, B : Type] : Type
     constructor Halt : A -> Turning[A, B]
     constructor Turn : Turning[B, A] -> Turning[A, B]

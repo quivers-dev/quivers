@@ -25,10 +25,11 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Protocol, TypeGuard
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 
 import didactic.api as dx
@@ -108,6 +109,7 @@ from quivers.dsl.meta.rule_sets import reflect_rules
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.compiler.structural import constant_type_expressions
+from quivers.dsl._postulates import postulated
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -406,7 +408,7 @@ def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpa
         (``qiec-splice``, ``qiec-deriving``), or a meta evaluation fails.
     """
     try:
-        module = compose_deductions(module)
+        module = compose_deductions(module, file_path=file_path)
     except CompositionError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -674,16 +676,25 @@ class _MetaPhase:
         self._check_names()
         self._check_phase()
         phase_one = self._phase_one_data()
-        cached = self._cached_derivations(phase_one)
-        if cached is not None:
-            return self._splice_generated(cached, ())
+        kept, complete = self._kept_derivations(phase_one)
+        placed: dict[int, list[GeneratedDeclaration]] = {}
+        if (
+            complete
+            and not self.assertions
+            and not self.obligations
+            and self._own_code_checked(phase_one)
+        ):
+            self._place_derivations(
+                placed, self._declared_families, lambda request: kept[id(request)]
+            )
+            return self._splice_generated(placed, ())
         wrappers: list[QiecComputationDecl] = []
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
         splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
-        deriving_wrappers = [self._deriving_wrapper(item) for item in self.requests]
-        generated_wrappers = {
-            name: self._deriving_wrapper(item)
-            for name, item in self.generated_requests.items()
+        deriving_wrappers = {
+            id(item): self._deriving_wrapper(item)
+            for item in (*self.requests, *self.generated_requests.values())
+            if not complete and id(item) not in kept
         }
         obligation_wrappers = [
             self._obligation_wrapper(item) for _, item in self.obligations
@@ -691,13 +702,13 @@ class _MetaPhase:
         wrappers.extend(assertion_wrappers)
         wrappers.extend(obligation_wrappers)
         wrappers.extend(splice_wrappers)
-        wrappers.extend(deriving_wrappers)
-        wrappers.extend(generated_wrappers.values())
+        wrappers.extend(deriving_wrappers.values())
         module_part = (*phase_one, *self.meta_declarations, *wrappers)
         meta_module = Module(
             statements=(*self._library_part(module_part), *module_part)
         )
         checked = _check_meta_module(meta_module, file_path=self.file_path)
+        self._keep_own_check(phase_one)
         universe = MetaUniverse(checked)
         outcomes = tuple(
             self._assert(checked, universe, item, wrapper)
@@ -707,7 +718,6 @@ class _MetaPhase:
             self.obligations, obligation_wrappers, strict=True
         ):
             self._oblige(checked, universe, deduction, item, wrapper)
-        placed: dict[int, list[GeneratedDeclaration]] = {}
         splice_positions = [
             position
             for position, statement in enumerate(self.source.statements)
@@ -724,38 +734,95 @@ class _MetaPhase:
                 for item in items:
                     if not isinstance(item.statement, TestDecl):
                         spliced.setdefault(item.name, item.statement)
-            families = self._requested_families(tuple(spliced.values()))
-            persistence = _LIBRARY_STORE.get()
-            pending = deque(zip(self.requests, deriving_wrappers, strict=True))
-            called: set[str] = set()
-            while pending:
-                request, wrapper = pending.popleft()
+            families = (
+                self._requested_families(tuple(spliced.values()))
+                if spliced
+                else self._declared_families
+            )
+
+            def produce(request: _DerivingRequest) -> list[GeneratedDeclaration]:
+                """The derivation kept for a request, or one made and kept now."""
+                if id(request) in kept:
+                    return kept[id(request)]
+                wrapper = deriving_wrappers[id(request)]
                 produced = self._derive(checked, universe, request, wrapper, families)
-                placed.setdefault(request.anchor, []).extend(produced)
-                pending.extend(
-                    (item, generated_wrappers[self._instance_of(item, families)])
-                    for item in self._called_instances(produced, families, called)
-                )
-                if self.splices:
-                    continue
-                payload = _encode_derivation(
-                    request, produced, self._queried.get(id(request))
-                )
-                if persistence is None:
-                    _remember_derivation(
-                        self._derivation_key(request, families, phase_one, _IN_PROCESS),
-                        payload,
-                    )
-                else:
-                    store, engine = persistence
-                    store.put(
-                        DERIVATION_NAMESPACE,
-                        self._derivation_key(request, families, phase_one, engine),
-                        payload,
-                        label=f"deriving {request.item.name} for "
-                        f"{self._target_family(request, families)}",
-                    )
+                if not self.splices:
+                    self._keep_derivation(request, produced, families, phase_one)
+                return produced
+
+            self._place_derivations(placed, families, produce)
         return self._splice_generated(placed, outcomes)
+
+    def _place_derivations(
+        self,
+        placed: dict[int, list[GeneratedDeclaration]],
+        families: _Families,
+        produce: Callable[[_DerivingRequest], list[GeneratedDeclaration]],
+    ) -> None:
+        """Place the derivation of each request, and of each one those call.
+
+        Parameters
+        ----------
+        placed : dict[int, list[GeneratedDeclaration]]
+            The declarations generated for each anchor; extended here.
+        families : _Families
+            Every family the run-time declarations declare or generate.
+        produce : Callable[[_DerivingRequest], list[GeneratedDeclaration]]
+            The declarations a request derives.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a request asks for an instance there is
+            (`_already_derived`), or a derivation is refused.
+        """
+        pending = deque(self.requests)
+        called: set[str] = set()
+        while pending:
+            request = pending.popleft()
+            if self._already_derived(request, families):
+                continue
+            produced = produce(request)
+            placed.setdefault(request.anchor, []).extend(produced)
+            pending.extend(self._called_instances(produced, families, called))
+
+    def _keep_derivation(
+        self,
+        request: _DerivingRequest,
+        produced: Sequence[GeneratedDeclaration],
+        families: _Families,
+        phase_one: tuple[Statement, ...],
+    ) -> None:
+        """Keep a derivation for a later meta phase to read.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        produced : Sequence[GeneratedDeclaration]
+            The declarations derived.
+        families : _Families
+            Every family of the run-time declarations.
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+        """
+        payload = _encode_derivation(request, produced, self._queried.get(id(request)))
+        persistence = _LIBRARY_STORE.get()
+        if persistence is None:
+            _remember(
+                _DERIVED,
+                self._derivation_key(request, families, phase_one, _IN_PROCESS),
+                payload,
+            )
+            return
+        store, engine = persistence
+        store.put(
+            DERIVATION_NAMESPACE,
+            self._derivation_key(request, families, phase_one, engine),
+            payload,
+            label=f"deriving {request.item.name} for "
+            f"{self._target_family(request, families)}",
+        )
 
     def _splice_generated(
         self,
@@ -823,11 +890,9 @@ class _MetaPhase:
                 else:
                     statements.append(item.statement)
         return MetaExpansion(
-            module=Module(
+            module=self.source.with_(
                 statements=tuple(statements),
                 tests=tuple(tests),
-                imported=self.source.imported,
-                checking=self.source.checking,
                 abstract=(
                     *self.source.abstract,
                     *(
@@ -837,8 +902,6 @@ class _MetaPhase:
                         and isinstance(item.statement, QiecComputationDecl)
                     ),
                 ),
-                specialized=self.source.specialized,
-                bounds=self.source.bounds,
             ),
             generated=tuple(generated),
             assertions=outcomes,
@@ -1201,6 +1264,19 @@ class _MetaPhase:
     # descriptions
     # ------------------------------------------------------------------
 
+    @cached_property
+    def _declared_families(self) -> _Families:
+        """The families the module declares, without those a splice generates.
+
+        Returns
+        -------
+        _Families
+            What `_requested_families` returns for no spliced declaration,
+            which both the lookup of kept derivations and the derivations
+            themselves read.
+        """
+        return self._requested_families(())
+
     def _requested_families(self, spliced: tuple[Statement, ...]) -> _Families:
         """Declare the run-time declarations far enough to describe families.
 
@@ -1223,12 +1299,7 @@ class _MetaPhase:
             for statement in (*self.runtime, *spliced)
         )
         declared = lowering.declared_families(
-            Module(
-                statements=statements,
-                checking=self.source.checking,
-                abstract=self.source.abstract,
-                specialized=self.source.specialized,
-            ),
+            self.source.with_(statements=statements),
             module_name=self.module_name,
             file_path=self.file_path,
             derived_instances=frozenset(
@@ -2207,6 +2278,72 @@ class _MetaPhase:
             for constructor in statement.constructors
         }
 
+    def _already_derived(self, request: _DerivingRequest, families: _Families) -> bool:
+        """Whether an earlier request derives what an implied one asks for.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family the run-time declarations declare or generate.
+
+        Returns
+        -------
+        bool
+            True for an implied request whose family is in the recursive
+            group an earlier request derived for.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deriving`` if the family is unknown, or already
+            has the class's instance, written by hand, generated (as a
+            signature sort's ``Sig.S.eq``), or asked for before.
+        """
+        line, col = request.line, request.col
+        target = self._target_family(request, families)
+        shown = request.shown or source_spelling(target)
+        shown_class = source_spelling(request.item.name)
+        method = _method(request.item.name)
+        over = (
+            "sorts"
+            if self._is_many_sorted_handler(request.item.name)
+            else "recursive group"
+        )
+        for member in self._members(request, families):
+            instance = member_name(member, method)
+            earlier = self._earlier_group_request(request, member, families)
+            if earlier is not None and request.implied:
+                # The family is in the recursive group of an earlier sort,
+                # whose request derived for the whole group.
+                return True
+            if (
+                instance in families.computations
+                or any(
+                    isinstance(statement, QiecComputationDecl)
+                    and statement.name == instance
+                    for statement in self.runtime
+                )
+                or earlier is not None
+            ):
+                derived_with = (
+                    ""
+                    if earlier is None
+                    else f", derived with the {over} of "
+                    f"{source_spelling(self._target_family(earlier, families))} "
+                    f"at line {earlier.line}"
+                )
+                raise self._fail(
+                    f"deriving {shown_class} for {shown} refused: "
+                    f"{source_spelling(member)} already has the instance "
+                    f"{source_spelling(instance)}{derived_with}",
+                    code="qiec-deriving",
+                    line=line,
+                    col=col,
+                )
+        return False
+
     def _derive(
         self,
         checked: QiecModule,
@@ -2238,52 +2375,14 @@ class _MetaPhase:
         Raises
         ------
         QiecDiagnosticError
-            With code ``qiec-deriving`` if the family is unknown, already
-            has the class's instance (written by hand or generated, as a
-            signature sort's ``Sig.S.eq``), or the handler refuses.
+            With code ``qiec-deriving`` if the family is unknown or the
+            handler refuses.
         """
         line, col = request.line, request.col
         target = self._target_family(request, families)
         shown = request.shown or source_spelling(target)
         shown_class = source_spelling(request.item.name)
         described = self._described_families(request, target, families)
-        method = _method(request.item.name)
-        over = (
-            "sorts"
-            if self._is_many_sorted_handler(request.item.name)
-            else "recursive group"
-        )
-        for member in self._members(request, families):
-            instance = member_name(member, method)
-            earlier = self._earlier_group_request(request, member, families)
-            if earlier is not None and request.implied:
-                # The family is in the recursive group of an earlier sort,
-                # whose request derived for the whole group.
-                return []
-            if (
-                instance in families.computations
-                or any(
-                    isinstance(statement, QiecComputationDecl)
-                    and statement.name == instance
-                    for statement in self.runtime
-                )
-                or earlier is not None
-            ):
-                derived_with = (
-                    ""
-                    if earlier is None
-                    else f", derived with the {over} of "
-                    f"{source_spelling(self._target_family(earlier, families))} "
-                    f"at line {earlier.line}"
-                )
-                raise self._fail(
-                    f"deriving {shown_class} for {shown} refused: "
-                    f"{source_spelling(member)} already has the instance "
-                    f"{source_spelling(instance)}{derived_with}",
-                    code="qiec-deriving",
-                    line=line,
-                    col=col,
-                )
         records = {
             statement.name: statement
             for statement in self.runtime
@@ -2368,7 +2467,7 @@ class _MetaPhase:
             code="qiec-deriving",
         )
         return [
-            item.with_(statement=_postulate(item.statement))
+            item.with_(statement=postulated(item.statement))
             if self._stands_in(item.name)
             and isinstance(item.statement, QiecComputationDecl)
             else item
@@ -2411,7 +2510,13 @@ class _MetaPhase:
         family as declared or generated, the record declarations, and the
         field types written), its static arguments, and the instance
         names; its code is the meta-phase library (by digest), the
-        module's meta declarations, and its phase-one data. A handler
+        module's meta declarations, and its phase-one data. The library
+        names nothing a module declares, and a module may not declare a name
+        of the library (`_check_names`), so a derivation that calls library
+        code alone is keyed without the module's declarations and data. An
+        instance at the family of a deduction parameter is kept as its type
+        alone (`_stands_in`), so the key says which described families are.
+        A handler
         reads no source position, so none is in the key or in the stored
         entry: the declarations are placed at the request that reads them.
         A handler that reads the instance names by membership alone (as
@@ -2473,6 +2578,8 @@ class _MetaPhase:
             )
         ]
         handler = self.meta_computations.get(request.item.name)
+        own = self._closure((request.item.name, *request.item.morphisms))
+        parts = tuple(name + MEMBER_SEPARATOR for name in sorted(described))
         # Constructor names are unique, so ordering by name orders the pairs.
         constructors: list[CoreJson] = [
             [name, [canonical_syntax(item) for item in arguments]]
@@ -2484,11 +2591,11 @@ class _MetaPhase:
         form: dict[str, CoreJson] = {
             "engine": engine,
             "library": self.library.digest,
-            "meta": list[CoreJson](
-                sorted(canonical_syntax(item) for item in self.meta_declarations)
-            ),
-            "phase_one": list[CoreJson](
-                sorted(canonical_syntax(item) for item in phase_one)
+            "module": self._own_code(phase_one) if own else None,
+            "stands_in": list[CoreJson](
+                name.removesuffix(MEMBER_SEPARATOR)
+                for name in parts
+                if self._stands_in(name)
             ),
             "class": canonical_syntax(request.item),
             "handler": None if handler is None else canonical_syntax(handler),
@@ -2512,15 +2619,8 @@ class _MetaPhase:
         }
         return tagged_digest("meta-derivation", form)
 
-    def _cached_derivations(
-        self, phase_one: tuple[Statement, ...]
-    ) -> dict[int, list[GeneratedDeclaration]] | None:
-        """Every derivation of the module, when the store has them all.
-
-        The store is the persisting block's (`persisting_meta_library`),
-        and outside one the derivations this process made. Only a module
-        whose meta phase is deriving alone is served from the store: an
-        assertion or a splice is evaluated each time.
+    def _own_code(self, phase_one: tuple[Statement, ...]) -> dict[str, CoreJson]:
+        """What the module itself adds to the meta phase, in canonical form.
 
         Parameters
         ----------
@@ -2529,54 +2629,191 @@ class _MetaPhase:
 
         Returns
         -------
-        dict[int, list[GeneratedDeclaration]] or None
-            The declarations generated for each anchor, placed at this
-            module's request sites, or ``None`` when the
-            module evaluates anything other than derivations, or any
-            derivation is missing or does not read.
+        dict[str, CoreJson]
+            The meta declarations and the phase-one data.
         """
-        if not self.requests or self.assertions or self.obligations or self.splices:
-            return None
+        return {
+            "meta": list[CoreJson](
+                sorted(canonical_syntax(item) for item in self.meta_declarations)
+            ),
+            "phase_one": list[CoreJson](
+                sorted(canonical_syntax(item) for item in phase_one)
+            ),
+        }
+
+    def _check_key(self, phase_one: tuple[Statement, ...], engine: str) -> str:
+        """The store key of the check of the module's own meta code.
+
+        Parameters
+        ----------
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+        engine : str
+            The engine identity.
+
+        Returns
+        -------
+        str
+            The digest, of kind ``meta-check``.
+        """
+        form: dict[str, CoreJson] = {
+            "engine": engine,
+            "library": self.library.digest,
+            "module": self._own_code(phase_one),
+        }
+        return tagged_digest(META_CHECK_NAMESPACE, form)
+
+    def _own_code_checked(self, phase_one: tuple[Statement, ...]) -> bool:
+        """Whether the module has no meta code of its own that is unchecked.
+
+        A kept derivation says nothing about the meta declarations its
+        handler does not reach, so a module whose every derivation is kept
+        may still have code that no meta phase has checked.
+
+        Parameters
+        ----------
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+
+        Returns
+        -------
+        bool
+            True when it has no meta declarations, or the same ones were
+            checked with the same data before.
+        """
+        if not self.meta_declarations:
+            return True
         persistence = _LIBRARY_STORE.get()
-        families = self._requested_families(())
-        placed: dict[int, list[GeneratedDeclaration]] = {}
-        pending = deque(self.requests)
-        called: set[str] = set()
-        while pending:
-            request = pending.popleft()
-            if persistence is None:
-                key = self._derivation_key(request, families, phase_one, _IN_PROCESS)
-                payload = _DERIVED.get(key)
-                kept = (
-                    None
-                    if payload is None
-                    else self._read_derivation(payload, request, families)
-                )
-                if kept is None:
-                    return None
-                _DERIVED.move_to_end(key)
-                placed.setdefault(request.anchor, []).extend(kept)
-                pending.extend(self._called_instances(kept, families, called))
-                continue
-            store, engine = persistence
-            key = self._derivation_key(request, families, phase_one, engine)
-            try:
-                payload = store.get(DERIVATION_NAMESPACE, key)
-                produced = (
-                    None
-                    if payload is None
-                    else self._read_derivation(payload, request, families)
-                )
-            except RuntimeError, ValueError, TypeError, KeyError, dx.ValidationError:
-                # a corrupt or unreadable entry (the store raises its
-                # StoreError, a RuntimeError) is dropped, never trusted
-                store.remove(DERIVATION_NAMESPACE, key)
-                produced = None
-            if produced is None:
+        if persistence is None:
+            return self._check_key(phase_one, _IN_PROCESS) in _CHECKED
+        store, engine = persistence
+        key = self._check_key(phase_one, engine)
+        try:
+            return store.get(META_CHECK_NAMESPACE, key) == _CHECK_PASSED
+        except RuntimeError:
+            # a corrupt entry (the store's StoreError) is dropped, never trusted
+            store.remove(META_CHECK_NAMESPACE, key)
+            return False
+
+    def _keep_own_check(self, phase_one: tuple[Statement, ...]) -> None:
+        """Keep that the module's own meta code passed its check.
+
+        Parameters
+        ----------
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+        """
+        if not self.meta_declarations or not self.requests or self.splices:
+            return
+        persistence = _LIBRARY_STORE.get()
+        if persistence is None:
+            _remember(_CHECKED, self._check_key(phase_one, _IN_PROCESS), _CHECK_PASSED)
+            return
+        store, engine = persistence
+        store.put(
+            META_CHECK_NAMESPACE,
+            self._check_key(phase_one, engine),
+            _CHECK_PASSED,
+            label=f"check of the meta code of {self.module_name}",
+        )
+
+    def _kept_derivations(
+        self, phase_one: tuple[Statement, ...]
+    ) -> tuple[dict[int, list[GeneratedDeclaration]], bool]:
+        """The derivations of the module that were made before.
+
+        They are read from the persisting block's store
+        (`persisting_meta_library`), and outside one from the derivations
+        this process made. A derivation's key is all that its handler reads,
+        so each is used whether or not the others were made: a checking
+        program shares those of the program that runs, and derives for the
+        families it alone has. A module with a splice uses none, since a
+        splice can declare what a derivation reads. An assertion is evaluated
+        each time, and reads no derivation.
+
+        Parameters
+        ----------
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+
+        Returns
+        -------
+        tuple[dict[int, list[GeneratedDeclaration]], bool]
+            The declarations of each request that has a derivation, by the
+            request's ``id``, placed at its site in this module, and whether
+            every derivation of the module is among them. A module that
+            derives nothing or has a splice has none, and not every one.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a request asks for an instance there is
+            (`_already_derived`).
+        """
+        kept: dict[int, list[GeneratedDeclaration]] = {}
+        if not self.requests or self.splices:
+            return kept, False
+        families = self._declared_families
+        complete = True
+
+        def produce(request: _DerivingRequest) -> list[GeneratedDeclaration]:
+            """The derivation kept for a request; none when there is not one."""
+            nonlocal complete
+            found = self._kept_derivation(request, families, phase_one)
+            if found is None:
+                complete = False
+                return []
+            kept[id(request)] = found
+            return found
+
+        self._place_derivations({}, families, produce)
+        return kept, complete
+
+    def _kept_derivation(
+        self,
+        request: _DerivingRequest,
+        families: _Families,
+        phase_one: tuple[Statement, ...],
+    ) -> list[GeneratedDeclaration] | None:
+        """One derivation that was made before.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+        phase_one : tuple[Statement, ...]
+            The module's phase-one data.
+
+        Returns
+        -------
+        list[GeneratedDeclaration] or None
+            Its declarations, or ``None`` when it was not made or its entry
+            does not read.
+        """
+        persistence = _LIBRARY_STORE.get()
+        if persistence is None:
+            key = self._derivation_key(request, families, phase_one, _IN_PROCESS)
+            payload = _DERIVED.get(key)
+            if payload is None:
                 return None
-            placed.setdefault(request.anchor, []).extend(produced)
-            pending.extend(self._called_instances(produced, families, called))
-        return placed
+            _DERIVED.move_to_end(key)
+            return self._read_derivation(payload, request, families)
+        store, engine = persistence
+        key = self._derivation_key(request, families, phase_one, engine)
+        try:
+            payload = store.get(DERIVATION_NAMESPACE, key)
+            return (
+                None
+                if payload is None
+                else self._read_derivation(payload, request, families)
+            )
+        except RuntimeError, ValueError, TypeError, KeyError, dx.ValidationError:
+            # a corrupt or unreadable entry (the store raises its
+            # StoreError, a RuntimeError) is dropped, never trusted
+            store.remove(DERIVATION_NAMESPACE, key)
+            return None
 
     def _read_derivation(
         self, payload: bytes, request: _DerivingRequest, families: _Families
@@ -2819,25 +3056,6 @@ class _MetaPhase:
                 col=request.col,
             )
         return request.family
-
-    def _instance_of(self, request: _DerivingRequest, families: _Families) -> str:
-        """The name of the instance a request derives.
-
-        Parameters
-        ----------
-        request : _DerivingRequest
-            The request.
-        families : _Families
-            Every family of the run-time declarations.
-
-        Returns
-        -------
-        str
-            The computation's name, ``Term.eq`` for ``Eq`` at ``Term``.
-        """
-        return member_name(
-            self._target_family(request, families), _method(request.item.name)
-        )
 
     def _instances(self, families: _Families) -> frozenset[str]:
         """The class instances deriving handlers may call.
@@ -3371,40 +3589,6 @@ def _referenced_name(node: HeldValue) -> str | None:
     return None
 
 
-def _postulate(declaration: QiecComputationDecl) -> QiecComputationDecl:
-    """A computation of the same type that is stated and never run.
-
-    Parameters
-    ----------
-    declaration : QiecComputationDecl
-        The computation.
-
-    Returns
-    -------
-    QiecComputationDecl
-        The computation with a call of itself as its body.
-    """
-    return declaration.with_(
-        body=QiecCallComputation(
-            callee=declaration.name,
-            static_arguments=tuple(
-                QiecTypeName(name=binder.name)
-                for binder in declaration.binders
-                if isinstance(binder, QiecTypeBinder)
-            ),
-            arguments=tuple(
-                LetExprVar(
-                    name=parameter.name, line=declaration.line, col=declaration.col
-                )
-                for parameter in declaration.parameters
-            ),
-            line=declaration.line,
-            col=declaration.col,
-        ),
-        locals=(),
-    )
-
-
 def _called_name(node: HeldValue) -> str | None:
     """The computation a syntax node calls, if it calls one.
 
@@ -3527,25 +3711,37 @@ _IN_PROCESS = "in-process"
 _DERIVED: OrderedDict[str, bytes] = OrderedDict()
 """The derivations this process made outside a persisting block, by key."""
 
-_DERIVED_LIMIT = 4096
-"""The most derivations kept in memory; the least recently used goes first."""
+_KEPT_LIMIT = 4096
+"""The most entries of one kind kept in memory; the least recently used goes first."""
 
 
-def _remember_derivation(key: str, payload: bytes) -> None:
-    """Keep a derivation this process made, for a later meta phase of it.
+META_CHECK_NAMESPACE = "meta-check"
+"""The store namespace of the checks of modules' own meta code, and the kind of
+their keys."""
+
+_CHECK_PASSED = b"passed"
+"""The entry of a check that passed; one that fails is not kept."""
+
+_CHECKED: OrderedDict[str, bytes] = OrderedDict()
+"""The checks of modules' own meta code this process made, by key."""
+
+
+def _remember(kept: OrderedDict[str, bytes], key: str, payload: bytes) -> None:
+    """Keep an entry this process made, for a later meta phase of it.
 
     Parameters
     ----------
+    kept : OrderedDict[str, bytes]
+        The entries kept, least recently used first.
     key : str
-        The derivation's key (`_MetaPhase._derivation_key`) under
-        `_IN_PROCESS`.
+        The entry's key under `_IN_PROCESS`.
     payload : bytes
-        Its stored form (`_encode_derivation`).
+        Its stored form.
     """
-    _DERIVED[key] = payload
-    _DERIVED.move_to_end(key)
-    while len(_DERIVED) > _DERIVED_LIMIT:
-        _DERIVED.popitem(last=False)
+    kept[key] = payload
+    kept.move_to_end(key)
+    while len(kept) > _KEPT_LIMIT:
+        kept.popitem(last=False)
 
 
 def _unplaced(value: CoreJson, line: int, col: int) -> CoreJson:

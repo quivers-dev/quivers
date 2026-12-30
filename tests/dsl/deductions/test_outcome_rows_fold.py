@@ -5,8 +5,8 @@ goals of a deduction and ``D.BooleanOutcomes`` for its Boolean readings, each
 an empty list or a key, a log weight and the rest. A ``deriving`` clause names
 such a family as it names a declared one. These tests compare its fold with the
 masses of the grammar, on sentences with several rows and with none, and pin
-the refusals: the fold of a family that derives none, and the fold of proof
-rows, whose key type depends on the size of the proof.
+the refusal for a family without a deriving clause. A proof row also
+binds the indices of the proof it holds.
 """
 
 from __future__ import annotations
@@ -122,25 +122,68 @@ def test_a_row_family_that_derives_no_fold_is_named_with_the_clause_that_does() 
     assert "`deriving (Fold) for Vote.Outcomes`" in message
 
 
-def test_the_fold_of_proof_rows_is_refused_at_the_clause() -> None:
-    """A proof row's key is a proof of some size, which the row's own binder
-    names and one algebra cannot receive."""
-    source = (
-        GRAMMAR
-        + """
+PROOF_FOLD = """
 deriving (Fold) for Vote.Proofs
 
 program proofs : Token -> Result
     let rows = parse_proofs(Vote, sentence, 4)
-    let answer <- first(rows)
+    let answer <- count(rows)
     return answer
 
-define first(rows : Vote.Proofs) : Real !{} =
-    return 0.0
+define count(rows : Vote.Proofs) : Real !{} =
+    Vote.Proofs.fold[Real](zero, step, rows)
+where
+    define zero(u : Unit) : Real !{} =
+        return 0.0
+    define step(row : Vote.proof_entry.Fields[Real]) : Real !{} =
+        let Vote.proof_entry.fields[i,j,cat](key, weight, rest) = row
+        return 1.0 + rest
+"""
+
+
+def test_proof_rows_include_the_empty_case() -> None:
+    module = loads(GRAMMAR + PROOF_FOLD)
+    for sentence, count in [(("x",), 4), (("y",), 2), (("x", "x"), 0)]:
+        assert module.run("proofs", data={"sentence": sentence}).value == count
+
+
+def test_normalized_proofs_count_both_attachments() -> None:
+    module = loads(
+        """import std.semiring as SR
+
+object Word : FinSet 3
+object Out : Real 1
+
+deduction Attachment[S = SR.LogProb] : Word -> Word [start=S, normalize=lhs]
+    atoms span, X, Y, Z, Left, Right, S, lex
+    rule left_pair : span(I, K, X), span(K, J, Y) |- span(I, J, Left)
+    rule right_pair : span(I, K, Y), span(K, J, Z) |- span(I, J, Right)
+    rule finish_early : span(I, K, Left), span(K, J, Z) |- span(I, J, S)
+    rule finish_late : span(I, K, X), span(K, J, Right) |- span(I, J, S)
+    lexicon
+        "we" : X = lex
+        "saw" : Y = lex
+        "them" : Z = lex
+
+deriving (Fold) for Attachment.Proofs
+
+define count(proofs : Attachment.Proofs) : Real !{} =
+    Attachment.Proofs.fold[Real](zero, step, proofs)
+where
+    define zero(u : Unit) : Real !{} =
+        return 0.0
+    define step(row : Attachment.proof_entry.Fields[Real]) : Real !{} =
+        let Attachment.proof_entry.fields[i, j, category](_, _, rest) = row
+        return rest + 1.0
+
+program counted(sentence : String[Fin Word], preference : Real[Fin 2]) : Word -> Out
+    let proofs = parse_normalized_proofs(Attachment, sentence, 2, ("S", preference))
+    let n <- count(proofs)
+    return n
 """
     )
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source)
-    message = str(raised.value)
-    assert raised.value.code == "qiec-deriving"
-    assert "field key of constructor Vote.proof_entry" in message
+    result = module.run(
+        "counted",
+        data={"sentence": ("we", "saw", "them"), "preference": (0.25, 0.75)},
+    )
+    assert result.value == 2

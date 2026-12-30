@@ -140,7 +140,7 @@ export applied
 def test_a_tensor_type_is_one_static_type_argument() -> None:
     source = (
         HEAD
-        + """program typed_identity[A : Type](x : A) : Row -> Row
+        + """program typed_identity[A : Type](x : A) : Row -> Real 1
     return x
 
 define applied = typed_identity[Real[Fin 3]](v)
@@ -225,8 +225,8 @@ def test_an_indexed_static_draw_keeps_both_axes() -> None:
     source = (
         HEAD
         + "object Two : FinSet 2\n"
-        + SUB.replace("n -> Out", "n -> n")
-        + """program outer(scale : Real) : Row -> Row * Two
+        + SUB
+        + """program outer(scale : Real) : Row -> Real 1
     let z : Row <- program sub[2](scale)
     return z
 

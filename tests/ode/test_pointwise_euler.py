@@ -25,7 +25,7 @@ where
     define diffusion(t : Real, x : Real[Fin 3]) : Real[Fin 3] !{{}} =
         return {diffusion}
 
-program score(theta : {rate_type}, sigma : Real, x0 : Real[Fin Path], ts : Real[Fin 5], noise : Real[Fin 4, Fin Path]) : One -> One
+program score(theta : {rate_type}, sigma : Real, x0 : Real[Fin Path], ts : Real[Fin 5], noise : Real[Fin 4, Fin Path]) : One -> Real 1
     let path <- trajectory(theta, sigma, x0, ts, noise)
     let final = path[4]
     let w <- sample Normal(loc=0.0, scale=1.0)

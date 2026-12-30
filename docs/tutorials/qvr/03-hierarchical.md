@@ -27,7 +27,7 @@ $$
 
     ```qvr
     object School : FinSet 8
-    program eight_schools_centered : School -> School [effects=[Sample, Score]]
+    program eight_schools_centered : School -> Real 1 [effects=[Sample, Score]]
         let mu  <- sample Normal(loc=0.0, scale=5.0)
         let tau <- sample HalfNormal(scale=5.0)
         let theta : School <- sample Normal(loc=mu, scale=tau)
@@ -62,7 +62,7 @@ from quivers.inference import AutoNormalGuide, ELBO, SVI
 CENTERED_SRC = """
 object School : FinSet 8
 
-program eight_schools_centered : School -> School
+program eight_schools_centered : School -> Real 1
     let mu <- sample Normal(loc=0.0, scale=5.0)
     let tau <- sample HalfNormal(scale=5.0)
     let theta : School <- sample Normal(loc=mu, scale=tau)

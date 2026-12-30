@@ -11,12 +11,13 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OpenedName, OptionEntry, Statement
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.structural.patterns import PatternSyntax
 
 
-class TheoryExpr(dx.TaggedUnion, discriminator="form"):
+class TheoryExpr(dx.TaggedUnion, SettledModel, discriminator="form"):
     """Sum of the theory expressions of the module algebra."""
 
 
@@ -37,7 +38,7 @@ class TheoryRef(TheoryExpr):
     form: Literal["theory_ref"] = "theory_ref"
 
 
-class TheoryArgument(dx.Model):
+class TheoryArgument(SettledModel):
     """One argument ``P := X via v`` of a generic theory's instantiation.
 
     Parameters
@@ -80,7 +81,7 @@ class TheoryInstantiation(TheoryExpr):
     form: Literal["theory_instantiation"] = "theory_instantiation"
 
 
-class TheoryRename(dx.Model):
+class TheoryRename(SettledModel):
     """One ``source => target`` pair of a renaming.
 
     Parameters
@@ -159,7 +160,7 @@ class TheorySum(TheoryExpr):
     form: Literal["theory_sum"] = "theory_sum"
 
 
-class TheoryParameterDecl(dx.Model):
+class TheoryParameterDecl(SettledModel):
     """A parameter ``P : S`` of a generic theory.
 
     Parameters
@@ -178,7 +179,7 @@ class TheoryParameterDecl(dx.Model):
     col: int = 0
 
 
-class TheoryIncludeDecl(dx.Model):
+class TheoryIncludeDecl(SettledModel):
     """``include e [conservative]`` in a theory body.
 
     Parameters
@@ -197,7 +198,7 @@ class TheoryIncludeDecl(dx.Model):
     col: int = 0
 
 
-class TheoryBinderDecl(dx.Model):
+class TheoryBinderDecl(SettledModel):
     """``a b : Ob``: names that range over one sort.
 
     Parameters
@@ -217,7 +218,7 @@ class TheoryBinderDecl(dx.Model):
     col: int = 0
 
 
-class TheorySortDecl(dx.Model):
+class TheorySortDecl(SettledModel):
     """A sort a theory declares, ``Ob`` or ``Hom(a b : Ob)``.
 
     Parameters
@@ -236,7 +237,7 @@ class TheorySortDecl(dx.Model):
     col: int = 0
 
 
-class TheoryInputDecl(dx.Model):
+class TheoryInputDecl(SettledModel):
     """An input of an operation: a sort, ``(f : Hom(a, b))``, or ``{a b : Ob}``.
 
     Parameters
@@ -259,7 +260,7 @@ class TheoryInputDecl(dx.Model):
     col: int = 0
 
 
-class TheoryOperationDecl(dx.Model):
+class TheoryOperationDecl(SettledModel):
     """An operation ``name : A, B -> C`` a theory declares.
 
     Parameters
@@ -325,7 +326,7 @@ class TheoryDecl(Statement):
     kind: Literal["theory_decl"] = "theory_decl"
 
 
-class ViewMappingDecl(dx.Model):
+class ViewMappingDecl(SettledModel):
     """``M => S`` or ``mul(x, y) => plus(x, y)`` in a view.
 
     Parameters
@@ -345,7 +346,7 @@ class ViewMappingDecl(dx.Model):
     col: int = 0
 
 
-class ViewAssumptionDecl(dx.Model):
+class ViewAssumptionDecl(SettledModel):
     """An equation whose obligation a view records as assumed.
 
     Parameters
@@ -396,7 +397,7 @@ class ViewDecl(Statement):
     kind: Literal["view_decl"] = "view_decl"
 
 
-class ModelInterpretationDecl(dx.Model):
+class ModelInterpretationDecl(SettledModel):
     """``S = Bool`` or ``plus = bool_or`` in a model.
 
     Parameters

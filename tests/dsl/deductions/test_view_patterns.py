@@ -155,7 +155,7 @@ define facts(f : {formula}, g : {formula}) : {deduction}.WeightedItems !{{}} =
 define searched(f : {formula}, g : {formula}, a : {formula}) : Bool !{{}} =
     let items <- facts(f, g)
     let goal = {deduction}.done({deduction}.node({deduction}.hyp(f), {deduction}.hyp(g)), a)
-    let r <- {deduction}.Certificate.search(items, goal, 1000, 100000)
+    let r <- {deduction}.Certificate.search(items, goal, 1000, 100000, {deduction}.SearchOrder.Earliest)
     case r
         {deduction}.WitnessResult.Proved(proof) =>
             let checked <- {deduction}.Certificate.check(items, goal, proof)
@@ -172,7 +172,7 @@ define searched(f : {formula}, g : {formula}, a : {formula}) : Bool !{{}} =
 define refuted(f : {formula}, g : {formula}, a : {formula}) : Bool !{{}} =
     let items <- facts(f, g)
     let goal = {deduction}.done({deduction}.node({deduction}.hyp(f), {deduction}.hyp(g)), a)
-    let r <- {deduction}.Certificate.search(items, goal, 1000, 100000)
+    let r <- {deduction}.Certificate.search(items, goal, 1000, 100000, {deduction}.SearchOrder.Earliest)
     case r
         {deduction}.WitnessResult.Refuted =>
             return true
@@ -389,7 +389,7 @@ define asked(f : Simple.Formula, g : Simple.Formula, a : Simple.Formula) : Writt
     let l = Written.D.hyp(f)
     let r = Written.D.hyp(g)
     let items = Written.D.weighted_cons(Written.D.sub(l), true, Written.D.weighted_cons(Written.D.sub(r), true, Written.D.weighted_cons(Written.D.sub(Written.D.fork(l, r)), true, Written.D.weighted_nil)))
-    Written.D.Certificate.search(items, Written.D.done(Written.D.fork(l, r), a), 1000, 100000)
+    Written.D.Certificate.search(items, Written.D.done(Written.D.fork(l, r), a), 1000, 100000, Written.D.SearchOrder.Earliest)
 
 define proved(f : Simple.Formula, g : Simple.Formula, a : Simple.Formula) : Bool !{} =
     let r <- asked(f, g, a)
@@ -623,7 +623,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
     extends Read.Core
 
 define spelled(f : String, g : String, a : String) : Bool !{} =
-    let r <- G.Certificate.search(G.weighted_cons(G.have(f), true, G.weighted_cons(G.have(g), true, G.weighted_nil)), G.have(a), 100, 10000)
+    let r <- G.Certificate.search(G.weighted_cons(G.have(f), true, G.weighted_cons(G.have(g), true, G.weighted_nil)), G.have(a), 100, 10000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(_) =>
             return true
@@ -645,7 +645,7 @@ deduction E[W = std.semiring.Boolean] : Domain -> Domain
     extends Flipped.Core
 
 define swapped(f : Category, g : Category, a : Category) : Bool !{} =
-    let r <- D.Certificate.search(D.weighted_cons(D.have(f), true, D.weighted_cons(D.have(g), true, D.weighted_nil)), D.have(a), 100, 10000)
+    let r <- D.Certificate.search(D.weighted_cons(D.have(f), true, D.weighted_cons(D.have(g), true, D.weighted_nil)), D.have(a), 100, 10000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return true
@@ -653,7 +653,7 @@ define swapped(f : Category, g : Category, a : Category) : Bool !{} =
             return false
 
 define flipped(f : Category, g : Category, a : Category) : Bool !{} =
-    let r <- E.Certificate.search(E.weighted_cons(E.have(f), true, E.weighted_cons(E.have(g), true, E.weighted_nil)), E.have(a), 100, 10000)
+    let r <- E.Certificate.search(E.weighted_cons(E.have(f), true, E.weighted_cons(E.have(g), true, E.weighted_nil)), E.have(a), 100, 10000, E.SearchOrder.Earliest)
     case r
         E.WitnessResult.Proved(_) =>
             return true
@@ -744,7 +744,7 @@ FORGED = """
 define accepts(f : Simple.Formula, g : Simple.Formula, a : Simple.Formula, c : Simple.Formula) : Bool !{} =
     let items <- facts(f, g)
     let x = Written.D.node(Written.D.hyp(f), Written.D.hyp(g))
-    let r <- Written.D.Certificate.search(items, Written.D.done(x, a), 1000, 100000)
+    let r <- Written.D.Certificate.search(items, Written.D.done(x, a), 1000, 100000, Written.D.SearchOrder.Earliest)
     case r
         Written.D.WitnessResult.Proved(proof) =>
             let checked <- Written.D.Certificate.check(items, Written.D.done(x, c), proof)

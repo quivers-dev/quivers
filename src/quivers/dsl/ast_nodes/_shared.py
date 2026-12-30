@@ -4,16 +4,18 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
+
 # ---------------------------------------------------------------------------
 # axis-role surface: per-distribution event / batch axis specification
 # ---------------------------------------------------------------------------
 
 
-class Statement(dx.TaggedUnion, discriminator="kind"):
+class Statement(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of top-level statement kinds."""
 
 
-class AxisSpec(dx.Model):
+class AxisSpec(SettledModel):
     """Axis-role specification on a distribution clause.
 
     Surface form: ``over <axes> [iid over <axes>]``.
@@ -39,6 +41,66 @@ class AxisSpec(dx.Model):
     iid_over: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+
+
+class RunArgument(SettledModel):
+    """The runs one parameter of a site varies with.
+
+    Parameters
+    ----------
+    parameter
+        The parameter's name, as the site writes it.
+    axes
+        The positions of those runs among the site's run axes. They are the
+        argument's leading axes, in this order.
+    """
+
+    parameter: str
+    axes: tuple[int, ...] = ()
+
+
+class RunAxes(SettledModel):
+    """The leading axes of a site that are the runs of the program it is in.
+
+    A program drawn over a plate runs at each of the plate's positions, and
+    each of its sites holds every run's draw. The runs are the caller's, so
+    they are no axes the program's own parameters can be over.
+
+    Parameters
+    ----------
+    count
+        How many leading axes of the site are runs.
+    index
+        How many axes after the runs are the program's own annotation of the
+        site. A law is read at each of their elements, as it is at each run;
+        an axis of the site's ``over`` clause is one the law has itself.
+    arguments
+        The runs each parameter varies with. A parameter it leaves out holds
+        a law that varies with the run.
+    """
+
+    count: int
+    index: int = 0
+    arguments: tuple[RunArgument, ...] = ()
+
+    def of(self, parameter: str) -> tuple[int, ...] | None:
+        """The runs a parameter varies with.
+
+        Parameters
+        ----------
+        parameter : str
+            The parameter's name, as the site writes it.
+
+        Returns
+        -------
+        tuple[int, ...] | None
+            Their positions among the run axes, or ``None`` when the site
+            does not state them.
+        """
+        return next(
+            (entry.axes for entry in self.arguments if entry.parameter == parameter),
+            None,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +129,7 @@ The four levels correspond to the
 # ---------------------------------------------------------------------------
 
 
-class OptionValue(dx.TaggedUnion, discriminator="kind"):
+class OptionValue(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Value inhabiting one entry of an option block.
 
     Surface shapes:
@@ -131,7 +193,7 @@ class OptionCall(OptionValue):
     kind: Literal["option_call"] = "option_call"
 
 
-class OptionEntry(dx.Model):
+class OptionEntry(SettledModel):
     """One ``key=value`` (or bare ``key``) entry in an option block.
 
     The list-of-entries layout (rather than a dict) preserves source
@@ -144,7 +206,7 @@ class OptionEntry(dx.Model):
     col: int = 0
 
 
-class OpenedName(dx.Model):
+class OpenedName(SettledModel):
     """A bare label that reads as an imported constructor or as a computation.
 
     Name resolution records it for each declaration whose labels it reads

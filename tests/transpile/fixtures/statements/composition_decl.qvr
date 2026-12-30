@@ -6,7 +6,7 @@
 composition log_prob
     combine = a
 object Obs : FinSet 4
-program prog : Obs -> Obs
+program prog : Obs -> Bool
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog

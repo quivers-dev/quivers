@@ -57,7 +57,7 @@ deduction W[W = std.semiring.Counting] : Domain -> Domain [start=done]
 
 define searched(goal : P.Propositional.Formula, h : P.Propositional.Formula) : Bool !{} =
     let facts = G.weighted_cons(G.need(goal), true, G.weighted_cons(G.hyp(h), true, G.weighted_nil))
-    let result <- G.Certificate.search(facts, G.done(goal), 50, 10000)
+    let result <- G.Certificate.search(facts, G.done(goal), 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true

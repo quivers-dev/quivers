@@ -10,6 +10,7 @@ cannot see is never counted.
 import pytest
 
 from quivers.dsl import loads
+from quivers.qiec.elimination import eliminate
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.totality import TotalityError, prove_total
 
@@ -158,6 +159,70 @@ define walk_tree(t : Tree) : Bool !{} =
 """,
         "walk_tree",
     ),
+    "a-component-of-a-tuple": (
+        TREE
+        + """
+define walk(p : Tree * Int) : Int !{} =
+    let (t, n) = p
+    case t
+        Leaf =>
+            return n
+        Node(l, r) =>
+            walk((l, n + 1))
+""",
+        "walk",
+    ),
+    "a-component-of-a-nested-tuple": (
+        TREE
+        + """
+define walk(p : Int * (Bool * Tree)) : Int !{} =
+    let (n, rest) = p
+    let (flag, t) = rest
+    case t
+        Leaf =>
+            return n
+        Node(l, r) =>
+            walk((n + 1, (flag, r)))
+""",
+        "walk",
+    ),
+    "a-tuple-passed-whole-before-it-is-read": (
+        TREE
+        + """
+define read(p : Tree * Int) : Int !{} =
+    let (t, n) = p
+    case t
+        Leaf =>
+            return n
+        Node(l, r) =>
+            walk((l, n))
+
+define walk(p : Tree * Int) : Int !{} =
+    read(p)
+""",
+        "walk",
+    ),
+    "a-component-of-a-tuple-in-a-field": (
+        """import std.data as D
+
+family Chain : Type
+    constructor Stop : Chain
+    constructor More : D.Option[Chain * Int] -> Chain
+
+define walk(c : Chain) : Int !{} =
+    case c
+        Stop =>
+            return 0
+        More(held) =>
+            case held
+                D.None =>
+                    return 1
+                D.Some(q) =>
+                    let (rest, n) = q
+                    walk(rest)
+""",
+        "walk",
+    ),
 }
 
 
@@ -200,6 +265,47 @@ define outer(t : Tree) : Bool !{} =
 """,
         "outer",
         "calls 'loop' in a cycle with no decrease (loop -> loop)",
+    ),
+    "a-tuple-rebuilt-from-its-components": (
+        TREE
+        + """
+define walk(p : Tree * Int) : Int !{} =
+    let (t, n) = p
+    if n == 0 then
+        return 0
+    else
+        walk((t, n))
+""",
+        "walk",
+        "calls 'walk' in a cycle with no decrease (walk -> walk)",
+    ),
+    "a-nested-tuple-rebuilt-in-another-order": (
+        TREE
+        + """
+define walk(p : Tree * (Tree * Int)) : Int !{} =
+    let (t, rest) = p
+    let (u, n) = rest
+    if n == 0 then
+        return 0
+    else
+        walk((u, (t, n)))
+""",
+        "walk",
+        "calls 'walk' in a cycle with no decrease (walk -> walk -> walk)",
+    ),
+    "one-component-shrinks-and-the-other-grows": (
+        TREE
+        + """
+define walk(p : Tree * Tree) : Bool !{} =
+    let (x, y) = p
+    case x
+        Leaf =>
+            return true
+        Node(l, r) =>
+            walk((Node(y, y), l))
+""",
+        "walk",
+        "in a cycle with no decrease (walk -> walk -> walk)",
     ),
 }
 
@@ -253,3 +359,56 @@ define asked(rule : String) : Bool !{asking} =
     assert "'asked' performs effects, and a total computation is pure" in str(
         refusal.value
     )
+
+
+WRAPPED = """
+family Wrapped : Type
+    constructor Wrap : (Wrapped -> Int !{}) -> Wrapped
+
+define app(w : Wrapped, d : Wrapped) : Int !{} =
+    case w
+        Wrap(f) =>
+            f(d)
+
+define constant(n : Int) : Int !{} =
+    app(Wrap(same), Wrap(same))
+where
+    define same(d : Wrapped) : Int !{} =
+        return n + 1
+"""
+
+KNOT = (
+    WRAPPED
+    + """
+define knot(n : Int) : Int !{} =
+    app(Wrap(itself), Wrap(itself))
+where
+    define itself(d : Wrapped) : Int !{} =
+        app(d, d)
+"""
+)
+
+
+def _prove_first_order(source: str, name: str) -> None:
+    """Prove one computation total in the first-order form of its module.
+
+    Parameters
+    ----------
+    source : str
+        The module.
+    name : str
+        The computation's local name.
+    """
+    module = loads(source).qiec
+    assert module is not None
+    computations = eliminate(module).module.computations
+    named = {item.name.rpartition(":")[2]: item for item in computations}
+    prove_total((named[name],), {item.id: item for item in computations})
+
+
+def test_a_family_that_holds_functions_of_itself_is_judged_by_its_calls():
+    """No condition on the family: only the program that ties the knot is refused."""
+    _prove_first_order(WRAPPED, "constant")
+    with pytest.raises(TotalityError) as refusal:
+        _prove_first_order(KNOT, "knot")
+    assert "(__fn_itself_1 -> app -> __fn_itself_1)" in str(refusal.value)

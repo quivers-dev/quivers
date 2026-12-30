@@ -3,7 +3,7 @@
 # the mean and the two covariance factors are the program's inputs.
 object Row : FinSet 3
 object Col : FinSet 4
-program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], m_row_covariance : Real[Fin Row, Fin Row], m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col
+program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], m_row_covariance : Real[Fin Row, Fin Row], m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Real 1
     let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, col_covariance=m_col_covariance) [over=[Row, Col]]
     return m
 export matrixnormal_fixture

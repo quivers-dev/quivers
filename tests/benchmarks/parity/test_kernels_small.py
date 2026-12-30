@@ -109,7 +109,7 @@ object Grid : FinSet {GRID}
 object Entry : FinSet {3 * GRID - 2}
 object One : FinSet 1
 
-program density({parameters}) : One -> One
+program density({parameters}) : One -> Real 1
     let s <- sample HalfNormal(scale=1.0)
 {body}
     observe w : {observed} <- Normal(loc=m, scale=s)

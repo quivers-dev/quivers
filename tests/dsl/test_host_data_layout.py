@@ -173,9 +173,11 @@ def test_every_form_of_a_family_datum_reaches_a_run_as_one_value() -> None:
     registry = program.host_registry
     assert registry is not None
     type_ = program.host_data_types["v"]
-    held = compiled_host_datum(type_, {"Tails": []}, "$v", registry, type_)
+    held = compiled_host_datum(
+        type_, {"Tails": []}, "$v", registry, type_, torch.float64
+    )
     assert isinstance(held, RuntimeConstructor)
-    assert compiled_host_datum(type_, 1, "$v", registry, type_) == held
+    assert compiled_host_datum(type_, 1, "$v", registry, type_, torch.float64) == held
 
 
 def test_a_finite_family_datum_is_held_as_its_position() -> None:
@@ -185,7 +187,7 @@ def test_a_finite_family_datum_is_held_as_its_position() -> None:
     type_ = program.host_data_types["v"]
     assert program.host_held_types == {"v": INT}
     for given in ({"Tails": []}, 1, torch.tensor(1)):
-        held = compiled_host_datum(type_, given, "$v", registry, INT)
+        held = compiled_host_datum(type_, given, "$v", registry, INT, torch.float64)
         assert torch.equal(torch.as_tensor(held), torch.tensor(1))
 
 
@@ -276,7 +278,7 @@ def test_a_program_lays_out_numbers_given_as_arrays_as_a_tensor(compiled: str) -
 
 PLATED = """\
 object Resp : FinSet 6
-program ord : Resp -> Resp
+program ord : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=cuts)
     return y

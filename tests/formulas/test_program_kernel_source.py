@@ -64,7 +64,7 @@ def test_a_bounded_rate_takes_its_scaled_logit() -> None:
     assert source == (
         "object Resp : FinSet 12\n"
         "\n"
-        "program model : Resp -> Resp\n"
+        "program model : Resp -> Bool\n"
         "    let dpar_lapse_intercept <- sample Normal(loc=0.0, scale=5.0)\n"
         "    let dpar_lapse_eta = dpar_lapse_intercept\n"
         "    let lapse = 0.0 + 0.5 * sigmoid(dpar_lapse_eta)\n"

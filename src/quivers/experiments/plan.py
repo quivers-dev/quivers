@@ -117,7 +117,7 @@ from quivers.qiec.content_hash import (
 from quivers.qiec.entries import EntryPoint, entry_point
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import QiecModule, instance_names
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.programs import ProgramEntry
@@ -2206,6 +2206,7 @@ def _plan(
             module,
             action="an experiment run",
             write=name_writer(flat.module.spellings),
+            names=instance_names(module),
         )
     except HoleError as error:
         raise ExperimentError(

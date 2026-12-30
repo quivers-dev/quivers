@@ -56,6 +56,9 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    RecordType,
+    TypeApplication,
+    TypeConstructorRef,
     TypeExpr,
     render_static,
 )
@@ -508,6 +511,7 @@ def declared_contract(
     parameters: tuple[tuple[str, TypeExpr, str | None], ...],
     value_type: TypeExpr,
     support: str | None,
+    abstract: frozenset[TypeConstructorRef] = frozenset(),
 ) -> DistributionFamily:
     """The contract of a declared family, which the checker reads.
 
@@ -526,6 +530,9 @@ def declared_contract(
     support : str | None
         The declared support, or ``None`` for the whole carrier of the
         value's element.
+    abstract : frozenset[TypeConstructorRef]
+        Abstract families in scope while checking a signature. A client
+        must pass a value of the same abstract type.
 
     Returns
     -------
@@ -536,8 +543,9 @@ def declared_contract(
     Raises
     ------
     ValueError
-        If a binder is not an index, a type is not a scalar or tensor of
-        Real, Int, or Bool, or a constraint is unknown.
+        If a binder is not an index, the carrier is not numeric or Boolean,
+        or a parameter type and its constraint disagree. A record parameter
+        takes its declared type and has no scalar constraint.
     """
     binders: list[IndexBinder] = []
     for binder in telescope:
@@ -577,15 +585,30 @@ def declared_contract(
         return scalar
 
     value_element = element(value_type)
-    for _, type_, _ in parameters:
-        element(type_)
+    structured = {
+        parameter: type_
+        for parameter, type_, _ in parameters
+        if isinstance(type_, RecordType)
+        or (isinstance(type_, TypeApplication) and type_.constructor in abstract)
+    }
+    for parameter, type_, option in parameters:
+        if parameter in structured:
+            if option is not None:
+                raise ValueError(
+                    f"structured parameter {parameter!r} of {name!r} cannot take a scalar constraint"
+                )
+        else:
+            element(type_)
     carrier = {REAL: "real", INT: "integer", BOOL: "boolean"}[value_element]
     return DistributionFamily(
         name=name,
         parameters=tuple(
             FamilyParameter(
                 name=parameter,
-                constraint=declared_constraint(name, parameter, type_, constraint),
+                constraint="structured"
+                if parameter in structured
+                else declared_constraint(name, parameter, type_, constraint),
+                structured_type=structured.get(parameter),
                 rank=len(_extents(type_)),
             )
             for parameter, type_, constraint in parameters

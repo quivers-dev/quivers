@@ -88,6 +88,34 @@ define main() : Int !{} =
     assert _run(source) == 10
 
 
+def test_nested_family_arguments_can_be_records_and_variants() -> None:
+    source = """
+family Box[A : Type] : Type
+    constructor Box : A -> Box[A]
+
+family Entry : Type
+    constructor Reading : Box[{value : Int}] -> Entry
+    constructor Choice : Box[<found : Int, missing>] -> Entry
+
+define read(entry : Entry) : Int !{} =
+    case entry
+        Reading(Box(row)) =>
+            return row.value
+        Choice(Box(choice)) =>
+            case choice
+                found(n) =>
+                    return n
+                missing =>
+                    return 0
+
+define main() : Int !{} =
+    let first <- read(Reading(Box({value = 3})))
+    let second <- read(Choice(Box(<found = 7>)))
+    return first + second
+"""
+    assert _run(source) == 10
+
+
 def test_a_record_repeating_a_field_is_refused() -> None:
     error = _refused(
         "define main() : Real !{} =\n    let w = {a = 1.0, a = 2.0}\n    return w.a\n"

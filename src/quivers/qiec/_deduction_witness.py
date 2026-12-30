@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections import defaultdict
 from contextlib import nullcontext
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -30,6 +31,7 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec.erasure import Erasure
 from quivers.qiec.evaluator import (
     ClauseContext,
     Resumption,
@@ -39,8 +41,10 @@ from quivers.qiec.evaluator import (
     RuntimeRequest,
     TailResume,
 )
-from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
+from quivers.qiec.finite_refutation import refutation_defect
+from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
@@ -72,7 +76,9 @@ from quivers.qiec.rules import (
     match_index,
     schematic_variables,
 )
+from quivers.qiec._refutation_search import find_refutation
 from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
+from quivers.qiec._search_order import SEARCH_ORDERS, SearchOrder
 from quivers.qiec._slot_normalizer import normalizing
 from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
@@ -193,9 +199,13 @@ STRUCTURAL_POSITION = "StructuralPosition"
 STRUCTURAL_SUBSTITUTION = "StructuralSubstitution"
 """The member name of the family of a structural step's substitutions."""
 
+SEARCH_ORDER = "SearchOrder"
+"""The member name of the family of the orders a search takes its items in."""
+
 WITNESS_FAMILIES = (
     CERTIFICATE,
     CERTIFICATE_PATH,
+    SEARCH_ORDER,
     STRUCTURAL_POSITION,
     STRUCTURAL_SUBSTITUTION,
     WITNESS_RESULT,
@@ -236,6 +246,9 @@ CONVERSION_STEP = "StructuralConversion.next"
 #: The field of a rule node, under structural laws, holding the conversion
 #: from the rule's conclusion to the item the node proves.
 CONCLUSION = "conclusion"
+
+REFUTATION_WORK = 200_000
+"""The most work a query spends on a finite model that refutes its goal."""
 
 type WitnessMode = Literal["witness", "check_certificate", "check_step"]
 """A finite witness operation: search, certificate replay, or one rule step."""
@@ -332,7 +345,7 @@ class WitnessLayout(QiecModel):
     Parameters
     ----------
     families : tuple[FamilyDecl, ...]
-        Declarations of the certificate, path and verdict families, then
+        Declarations of the certificate, path, order and verdict families, then
         of the structural position and substitution families, and of the
         conversion family when the presentation has laws.
     constructors : Mapping[str, ConstructorDecl]
@@ -347,6 +360,8 @@ class WitnessLayout(QiecModel):
         The type of evidence.
     path : TypeApplication
         The type of a path to a certificate node.
+    order : TypeApplication
+        The type of the order a search takes its open items in.
     verdict : TypeApplication
         The type of query and replay results.
     """
@@ -360,6 +375,7 @@ class WitnessLayout(QiecModel):
     fact_cons: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     certificate: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     path: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    order: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     verdict: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def type_of(self, label: str) -> TypeApplication:
@@ -396,7 +412,7 @@ class WitnessLayout(QiecModel):
         tuple[TypeExpr, ...]
             Input types in the operation's argument order: after the
             search limits or the certificate, one ``Int`` per budget of
-            ``adapter.budget_names``.
+            ``adapter.budget_names``, and last, for a search, its order.
         """
         goal = adapter.item_type
         if adapter.mode == "check_step":
@@ -409,7 +425,7 @@ class WitnessLayout(QiecModel):
         budgets = (INT,) * len(adapter.budget_names)
         if adapter.mode == "check_certificate":
             return (*inputs, self.certificate, *budgets)
-        return (*inputs, INT, INT, *budgets)
+        return (*inputs, INT, INT, *budgets, self.order)
 
 
 def witness_layout(
@@ -647,6 +663,7 @@ def witness_layout(
         recursive="tail",
         recursive_count=(0, 1),
     )
+    order = family(SEARCH_ORDER, tuple(SEARCH_ORDERS), tuple(() for _ in SEARCH_ORDERS))
     verdict = family(
         WITNESS_RESULT,
         tuple(
@@ -674,15 +691,76 @@ def witness_layout(
     facts = weighted_items_family(module, owner)
     nil, cons = facts.constructors
     return WitnessLayout(
-        families=(certificate, path, verdict, *structural),
+        families=(certificate, path, order, verdict, *structural),
         constructors=constructors,
         facts=_type(facts),
         fact_nil=nil,
         fact_cons=cons,
         certificate=_type(certificate),
         path=_type(path),
+        order=_type(order),
         verdict=_type(verdict),
     )
+
+
+_MODULE_LAYOUTS: dict[int, list[tuple[DeductionWitness, WitnessLayout]]] = {}
+"""The layouts derived for each live module, by the module's identity.
+
+An entry is dropped when its module is collected, so an identity never names
+another module's layouts. Each layout is beside the adapter it was derived
+from, which keeps the adapter's parts alive while they are compared by identity.
+"""
+
+
+def module_witness_layout(
+    module: QiecModule, adapter: DeductionWitness
+) -> WitnessLayout:
+    """The layout of a deduction's certificates among a module's declarations.
+
+    A module and an adapter are immutable, so the layout is derived once per
+    module and deduction. It is found again by the identity of the module and
+    of the adapter's parts that `witness_layout` reads. The adapters of one
+    deduction's queries differ in their mode, which it does not read, so they
+    share a layout when they share those parts.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module that declares the item and data families.
+    adapter : DeductionWitness
+        The checked presentation and item mapping.
+
+    Returns
+    -------
+    WitnessLayout
+        The generated families and types for queries on this presentation.
+
+    Raises
+    ------
+    KernelError
+        If `witness_layout` refuses the presentation.
+    """
+    known = _MODULE_LAYOUTS.get(id(module), ())
+    for derived_from, layout in known:
+        if (
+            derived_from.presentation is adapter.presentation
+            and derived_from.lexicon is adapter.lexicon
+            and derived_from.item_type is adapter.item_type
+            and derived_from.item_constructors is adapter.item_constructors
+            and derived_from.data_types is adapter.data_types
+        ):
+            return layout
+    layout = witness_layout(
+        adapter,
+        module.module,
+        {declaration.id: declaration for declaration in module.constructors},
+        {family.id: family for family in module.families},
+    )
+    if id(module) not in _MODULE_LAYOUTS:
+        _MODULE_LAYOUTS[id(module)] = []
+        weakref.finalize(module, _MODULE_LAYOUTS.pop, id(module), None)
+    _MODULE_LAYOUTS[id(module)].append((adapter, layout))
+    return layout
 
 
 class _Malformed(ValueError):
@@ -694,7 +772,7 @@ class _ItemBridge:
 
     Parameters
     ----------
-    adapter : DeductionWitness or DeductionQuotient
+    adapter : DeductionWitness
         The presentation and its nominal item and data mapping.
     constructors : Mapping[ConstructorId, ConstructorDecl]
         The checked constructors of the containing module.
@@ -704,16 +782,12 @@ class _ItemBridge:
 
     def __init__(
         self,
-        adapter: DeductionWitness | DeductionQuotient,
+        adapter: DeductionWitness,
         constructors: Mapping[ConstructorId, ConstructorDecl],
         families: Mapping[FamilyId, FamilyDecl],
     ):
         self.type = adapter.item_type
-        self.presentation = (
-            _presentation(adapter)
-            if isinstance(adapter, DeductionWitness)
-            else cast(RulePresentation, adapter.presentation)
-        )
+        self.presentation = _presentation(adapter)
         self.terms = DeductionTerms(
             adapter.item_type,
             adapter.item_constructors,
@@ -961,9 +1035,13 @@ def validate_witness(
         if not isinstance(binder, IndexBinder) or binder.sort != NAT:
             raise KernelError("invalid finite witness query extent", "qiec-foreign")
         name = binder.name
+    signature = layout.signature(adapter, IndexVariable(name=name, sort=NAT))
+    if registry.layout is not None:
+        # An erased module holds the order, an element of a finite family, as
+        # its layout does.
+        signature = Erasure(registry.layout.over(registry)).erase(signature)
     if (
-        tuple(argument.type for argument in operation.arguments)
-        != layout.signature(adapter, IndexVariable(name=name, sort=NAT))
+        tuple(argument.type for argument in operation.arguments) != signature
         or operation.result_type != layout.verdict
         or definition.input_type != layout.verdict
         or definition.output_type != layout.verdict
@@ -1637,8 +1715,51 @@ class _WitnessQuery:
             for rule, counted in self.adapter.budgets
         }
 
+    def read_order(self, value: HeldValue) -> SearchOrder:
+        """Read the order a query takes its open items in.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The query's last argument: a constructor of the order family, or
+            its position among them in a module that holds the elements of
+            finite families as positions.
+
+        Returns
+        -------
+        SearchOrder
+            The order the constructor names.
+
+        Raises
+        ------
+        InternalInvariantError
+            If the value is no element of the order family, which the
+            type of the checked argument rules out.
+        """
+        if isinstance(value, RuntimeConstructor) and value.result_type == (
+            self.layout.order
+        ):
+            for name, order in SEARCH_ORDERS.items():
+                label = member_name(SEARCH_ORDER, name)
+                if value.constructor == self.layout.constructors[label].id:
+                    return order
+        elif not isinstance(value, RuntimeConstructor):
+            position = host_index(value, "search order")
+            orders = tuple(SEARCH_ORDERS.values())
+            if position < len(orders):
+                return orders[position]
+        raise InternalInvariantError(
+            f"the order of a search in deduction {self.bridge.presentation.name!r} "
+            f"is {value!r}, which its type does not admit"
+        )
+
     def witness(
-        self, goal: Item, item_limit: int, work_limit: int, budget: Grade = ()
+        self,
+        goal: Item,
+        item_limit: int,
+        work_limit: int,
+        budget: Grade,
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a finite derivation of one ground goal.
 
@@ -1653,17 +1774,20 @@ class _WitnessQuery:
         budget : Grade
             The value of each budget of ``budget_names``; empty when no rule
             counts toward a bound.
+        order : SearchOrder
+            Which open item to take next. Under budgets it orders the items
+            whose counts have the same sum.
 
         Returns
         -------
         TailResume
-            A proof, a refutation once the closure under the declared depth
-            bound is complete without the goal, or an incomplete result when
-            an item or work limit cuts the closure off. Under budgets, the
-            proof uses each bounded rule within its budget on every branch,
-            a refutation needs a closure the budget cut nothing new from
-            (`quivers.qiec._graded_chart`), and otherwise the result is
-            incomplete at the budgets it states.
+            A proof, a refutation, or an incomplete result. The goal is
+            refuted once the closure under the declared depth bound is
+            complete without it, or by a finite model of the rules without
+            the goal (`undecided`). Under budgets, the proof uses each
+            bounded rule within its budget on every branch, and the closure
+            refutes the goal only when the budget cut nothing new from it
+            (`quivers.qiec._graded_chart`).
 
         Raises
         ------
@@ -1705,9 +1829,11 @@ class _WitnessQuery:
                 yield item, (FACT, (index,))
 
         if self.bridge.sorts is not None:
-            return self.schematic_witness(goal, item_limit, charge, inputs())
+            return self.schematic_witness(goal, item_limit, charge, inputs(), order)
         if self.adapter.budgets:
-            return self.graded_witness(goal, item_limit, charge, inputs(), budget)
+            return self.graded_witness(
+                goal, item_limit, charge, inputs(), budget, order
+            )
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
@@ -1715,6 +1841,7 @@ class _WitnessQuery:
                 inputs(),
                 lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
                 charge,
+                order=order,
                 spend_trigger=charge,
             ):
                 if len(evidence) >= item_limit:
@@ -1723,7 +1850,7 @@ class _WitnessQuery:
                 if item == goal:
                     return self.verdict(PROVED, self.materialize(item, evidence))
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
+            return self.undecided(goal, str(error), charge)
         return self.verdict(REFUTED)
 
     def graded_witness(
@@ -1733,6 +1860,7 @@ class _WitnessQuery:
         charge: Callable[[], None],
         inputs: Iterator[tuple[Item, _InputEvidence]],
         budget: Grade,
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a derivation that uses each bounded rule within its budget.
 
@@ -1748,14 +1876,18 @@ class _WitnessQuery:
             The ground inputs with their occurrences.
         budget : Grade
             The value of each budget of ``budget_names``.
+        order : SearchOrder
+            Which of the open items whose counts have the same sum to take
+            next.
 
         Returns
         -------
         TailResume
             A proof whose certificate counts within the budget on every
             branch; a refutation when the closure is complete and the
-            budget cut nothing new; otherwise an incomplete result naming
-            the budgets at which the search stopped.
+            budget cut nothing new, or when a finite model of the rules refutes
+            the goal; otherwise an incomplete result naming the limit that
+            stopped the closure or the budgets it was complete at.
 
         Raises
         ------
@@ -1768,6 +1900,7 @@ class _WitnessQuery:
             budget,
             lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
             charge,
+            order=order,
             spend_trigger=charge,
         )
         sources: dict[tuple[Item, Grade], _InputEvidence | GradedInference] = {}
@@ -1822,17 +1955,81 @@ class _WitnessQuery:
                         ),
                     )
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
-        if closure.new_cut() is not None:
-            stated = ", ".join(
-                f"{name} = {value}"
-                for name, value in zip(self.adapter.budget_names, budget, strict=True)
-            )
-            return self.verdict(
-                INCOMPLETE,
-                f"the search stopped at the budget {stated}: the bound on the uses "
-                "of a rule cut a derivation of an item the closure does not "
-                "otherwise reach, so a larger budget may decide the goal",
+            return self.undecided(goal, str(error), charge)
+        if closure.new_cut() is None:
+            return self.verdict(REFUTED)
+        stated = ", ".join(
+            f"{name} = {value}"
+            for name, value in zip(self.adapter.budget_names, budget, strict=True)
+        )
+        return self.undecided(
+            goal,
+            f"the search stopped at the budget {stated}: the bound on the uses "
+            "of a rule cut a derivation of an item the closure does not "
+            "otherwise reach, so a larger budget may decide the goal",
+            charge,
+        )
+
+    def undecided(
+        self, goal: Item, reason: str, charge: Callable[[], None]
+    ) -> TailResume:
+        """Answer a query whose search stopped short of deciding its goal.
+
+        A finite model of the rules that holds the inputs and not the goal
+        refutes the goal however the search was cut
+        (`quivers.qiec.finite_refutation`). The search for one spends at
+        most `REFUTATION_WORK` units, and no more than the query has left.
+
+        Parameters
+        ----------
+        goal : Item
+            The requested judgment.
+        reason : str
+            What stopped the search.
+        charge : Callable[[], None]
+            Spend one unit of work; raises `_Cutoff` at the work limit.
+
+        Returns
+        -------
+        TailResume
+            A refutation when a model refutes the goal, and otherwise an
+            incomplete result with the reason.
+
+        Raises
+        ------
+        InternalInvariantError
+            If the check rejects the model that the search returned.
+        """
+        inputs = (*self.lexical_inputs.values(), *self.fact_inputs.values())
+        left = REFUTATION_WORK
+
+        def spend() -> None:
+            """Spend one unit of the model search's work and of the query's.
+
+            Raises
+            ------
+            _Cutoff
+                If either has no unit left.
+            """
+            nonlocal left
+            if left == 0:
+                raise _Cutoff("work limit")
+            left -= 1
+            charge()
+
+        presentation = self.bridge.presentation
+        try:
+            refutation = find_refutation(presentation, inputs, goal, spend)
+            if refutation is None:
+                return self.verdict(INCOMPLETE, reason)
+            defect = refutation_defect(presentation, inputs, goal, refutation, spend)
+        except _Cutoff:
+            return self.verdict(INCOMPLETE, reason)
+        if defect is not None:
+            raise InternalInvariantError(
+                f"the search for a refutation of {self.bridge.term_of(goal)!r} in "
+                f"deduction {presentation.name!r} returned a certificate that "
+                f"its checker rejects: {defect}"
             )
         return self.verdict(REFUTED)
 
@@ -1842,6 +2039,7 @@ class _WitnessQuery:
         item_limit: int,
         charge: Callable[[], None],
         inputs: Iterator[tuple[Item, _InputEvidence]],
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a derivation of a ground goal under schematic rules.
 
@@ -1860,14 +2058,17 @@ class _WitnessQuery:
             Spend one unit of work; raises `_Cutoff` at the work limit.
         inputs : Iterator of tuple of Item and _InputEvidence
             The ground inputs with their occurrences.
+        order : SearchOrder
+            Which open item to take next.
 
         Returns
         -------
         TailResume
-            A proof, a refutation once the closure is exhausted without an
-            item the goal is an instance of, or an incomplete result when a
-            limit cuts the closure off or a rule left the instances of an
-            item underived (`SchematicSearch.generalize`).
+            A proof, or a refutation once the closure is exhausted without an
+            item the goal is an instance of. When a limit cuts the closure
+            off, or a rule left the instances of an item underived
+            (`SchematicSearch.generalize`), a refutation by a finite model or
+            an incomplete result (`undecided`).
 
         Raises
         ------
@@ -1877,7 +2078,9 @@ class _WitnessQuery:
         """
         sorts = self.bridge.sorts
         assert sorts is not None
-        search = SchematicSearch(self.bridge.presentation, sorts, self.quotient, charge)
+        search = SchematicSearch(
+            self.bridge.presentation, sorts, self.quotient, charge, order
+        )
         try:
             for entry in search.discoveries(inputs):
                 if len(search.admitted) > item_limit:
@@ -1891,9 +2094,9 @@ class _WitnessQuery:
                         )
                     return self.verdict(PROVED, self.materialize(goal, evidence))
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
+            return self.undecided(goal, str(error), charge)
         if search.restricted is not None:
-            return self.verdict(INCOMPLETE, search.restricted)
+            return self.undecided(goal, search.restricted, charge)
         return self.verdict(REFUTED)
 
     def materialize(
@@ -2209,9 +2412,7 @@ def witness_handler(
     definition: HandlerDef,
     operation: OperationId,
     adapter: DeductionWitness,
-    declarations: Sequence[ConstructorDecl],
-    families: Sequence[FamilyDecl],
-    module: str,
+    module: QiecModule,
 ) -> RuntimeHandler:
     """Attach indexed finite search or checked replay to one query.
 
@@ -2223,28 +2424,19 @@ def witness_handler(
         The operation resolved by the handler.
     adapter : DeductionWitness
         The mode, rule presentation and nominal item mapping.
-    declarations : Sequence[ConstructorDecl]
-        The enclosing module's constructors.
-    families : Sequence[FamilyDecl]
-        The enclosing module's families.
-    module : str
-        The enclosing module's name.
+    module : QiecModule
+        The enclosing module.
 
     Returns
     -------
     RuntimeHandler
         The handler for the validated witness or replay request.
     """
-    layout = witness_layout(
-        adapter,
-        module,
-        {declaration.id: declaration for declaration in declarations},
-        {family.id: family for family in families},
-    )
+    layout = module_witness_layout(module, adapter)
     bridge = _ItemBridge(
         adapter,
-        {declaration.id: declaration for declaration in declarations},
-        {family.id: family for family in families},
+        {declaration.id: declaration for declaration in module.constructors},
+        {family.id: family for family in module.families},
     )
 
     def run(
@@ -2324,6 +2516,9 @@ def witness_handler(
             if adapter.lexicon:
                 tokens, arguments = arguments[0], arguments[1:]
             facts, raw_goal, *rest = arguments
+            order: SearchOrder | None = None
+            if adapter.mode == "witness":
+                order = query.read_order(rest.pop())
             names = adapter.budget_names
             supplied = rest[len(rest) - len(names) :] if names else []
             rest = rest[: len(rest) - len(names)]
@@ -2336,12 +2531,12 @@ def witness_handler(
                     )
             goal = query.canonical(bridge.read_item(raw_goal))
             query.read_inputs(tokens, facts)
-            if adapter.mode == "check_certificate":
+            if order is None:
                 return query.check(goal, rest[0], budget)
             item_limit, work_limit = (
                 host_index(arg, "witness query limit") for arg in rest
             )
-            return query.witness(goal, item_limit, work_limit, budget)
+            return query.witness(goal, item_limit, work_limit, budget, order)
         except (ValueError, TypeError) as error:
             if adapter.mode == "check_step":
                 return query.verdict(
@@ -2398,14 +2593,7 @@ def deduction_certificate_value(
         and certificate.result_type == layout.certificate
         for handler in module.handlers
         if isinstance(handler.foreign, DeductionWitness)
-        for layout in (
-            witness_layout(
-                handler.foreign,
-                module.module,
-                registry.constructors,
-                registry.families,
-            ),
-        )
+        for layout in (module_witness_layout(module, handler.foreign),)
         for constructor in layout.constructors.values()
     ):
         raise RuleError("expected a certificate declared in this QIEC module")

@@ -8,6 +8,7 @@ other QVR declarations in the same source module with their compiler.
 
 from __future__ import annotations
 
+from functools import partial
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
@@ -25,7 +26,8 @@ from quivers.dsl._string_graph_members import (
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.module import Spellings
-from quivers.dsl.modules.elaborate import written_refusal
+from quivers.dsl.modules.elaborate import name_writer, written_refusal
+from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
@@ -83,12 +85,22 @@ from quivers.dsl.qiec_lowering import (
 )
 from quivers.qiec import QiecModule
 from quivers.qiec.builtins import BUILTIN_EFFECTS
-from quivers.qiec.effects import EffectDef, OperationDef
+from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.effects import (
+    EffectDef,
+    OperationDef,
+    render_named_static,
+    render_row,
+)
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.invariants import InternalInvariantError
-from quivers.qiec.kinds import ArrowKind, EffectBinder, IndexBinder, TypeBinder
+from quivers.qiec.module import inferred_computation_type
 from quivers.qiec.names import member_name
-from quivers.qiec.types import FunctionType, TypeExpr, render_static
+from quivers.qiec.types import (
+    FunctionType,
+    TypeExpr,
+    render_telescope,
+)
 
 
 type QiecBindingKind = Literal[
@@ -179,6 +191,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-effect-interchange",
         "qiec-effect-law",
         "qiec-elaboration",
+        "qiec-erasure",
         "qiec-forward-comparison-use",
         "qiec-forward-limit",
         "qiec-first-order",
@@ -207,6 +220,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-reverse-sink-limit",
         "qiec-row-open",
         "qiec-row-overlap",
+        "qiec-program-abort",
         "qiec-run-argument",
         "qiec-parameter",
         "qiec-run-arity",
@@ -411,7 +425,9 @@ def analyze_module(
     Parameters
     ----------
     module : Module
-        The parsed module, carrying both QIEC and ordinary declarations.
+        The parsed module, carrying both QIEC and ordinary declarations. One
+        that declares modules, functors, signatures or type names is
+        interpreted first (`quivers.dsl.modules.parsed.interpret_parsed`).
     module_name : str
         Name the QIEC lowerer derives stable identities from. Two modules
         of the same name produce the same identities, so this must match
@@ -435,8 +451,17 @@ def analyze_module(
         half does not raise: a tool needs whichever half succeeded even
         when the other failed. An exception that is no refusal
         (`refusal_code`) does.
+
+    Raises
+    ------
+    CompileError
+        If the module's own language does not interpret, so that there is no
+        program to analyze.
+    QiecDiagnosticError
+        As `quivers.dsl.modules.parsed.interpret_parsed` raises it.
     """
 
+    module = interpret_parsed(module)
     qiec_module: QiecModule | None = None
     qiec_diags: list[QiecToolingDiagnostic] = []
     assumed_laws: tuple[AssumedEffectLaw, ...] = ()
@@ -463,8 +488,15 @@ def analyze_module(
             composed = compose_deductions(module)
         except CompositionError as composition:
             raise CompileError(
-                str(composition), composition.line, composition.col
+                str(composition),
+                composition.line,
+                composition.col,
+                code="qiec-deduction",
             ) from composition
+        except QiecDiagnosticError as refused:
+            raise CompileError(
+                refused.message, refused.line, refused.column, code=refused.code
+            ) from refused
         compiler = Compiler(non_qiec_projection(composed), lower_qiec=False)
     compile_error: CompileError | None = None
     try:
@@ -1237,53 +1269,6 @@ def qiec_surface_values(
     }
 
 
-def _render_binder(binder: TypeBinder | IndexBinder | EffectBinder) -> str:
-    """Render one static binder in the surface spelling.
-
-    Parameters
-    ----------
-    binder : TypeBinder | IndexBinder | EffectBinder
-        The binder.
-
-    Returns
-    -------
-    str
-        ``name : Type`` for a type binder (an arrow kind rendered as
-        ``Type -> Type``), ``name : Sort`` for an index binder, and
-        ``name : Effect`` for an effect binder.
-    """
-    if isinstance(binder, TypeBinder):
-        kind = binder.kind
-        rendered = "Type"
-        while isinstance(kind, ArrowKind):
-            rendered = f"Type -> {rendered}"
-            kind = kind.codomain
-        return f"{binder.name} : {rendered}"
-    if isinstance(binder, IndexBinder):
-        return f"{binder.name} : {render_static(binder.sort)}"
-    return f"{binder.name} : Effect"
-
-
-def _render_telescope(
-    binders: tuple[TypeBinder | IndexBinder | EffectBinder, ...],
-) -> str:
-    """Render a static telescope as a bracketed binder list.
-
-    Parameters
-    ----------
-    binders : tuple[TypeBinder | IndexBinder | EffectBinder, ...]
-        The binders, in order.
-
-    Returns
-    -------
-    str
-        ``[a : Type, n : Nat]``, or the empty string for no binders.
-    """
-    if not binders:
-        return ""
-    return "[" + ", ".join(_render_binder(binder) for binder in binders) + "]"
-
-
 def render_operation(operation: OperationDef) -> str:
     """Render one operation of an effect interface as its declaration line.
 
@@ -1301,8 +1286,8 @@ def render_operation(operation: OperationDef) -> str:
         parenthesized, as is the result of an operation with no arguments
         when it is one, since the first arrow ends the arguments.
     """
-    head = f"{operation.name}{_render_telescope(operation.telescope)}"
-    result = render_static(operation.result_type)
+    head = f"{operation.name}{render_telescope(operation.telescope)}"
+    result = render_named_static(operation.result_type)
     if not operation.arguments:
         return f"{head} : {_arity_entry(operation.result_type)}"
     arguments = ", ".join(
@@ -1324,8 +1309,46 @@ def _arity_entry(type_: TypeExpr) -> str:
     str
         The type, parenthesized when it is a function type.
     """
-    rendered = render_static(type_)
+    rendered = render_named_static(type_)
     return f"({rendered})" if isinstance(type_, FunctionType) else rendered
+
+
+def render_inferred_row(
+    module: QiecModule,
+    registry: KernelRegistry,
+    name: str,
+    spellings: Spellings | None,
+) -> str:
+    """The row a computation's body performs, as its source would write it.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    registry : KernelRegistry
+        The registry the module validates against.
+    name : str
+        The computation's name.
+    spellings : Spellings | None
+        How the program's scopes write names; None for a module read alone.
+
+    Returns
+    -------
+    str
+        The row, after every call in the body is expanded to its callee's
+        signature, with each name written as at the computation's line.
+
+    Raises
+    ------
+    KeyError
+        If the module has no computation of that name.
+    """
+    inferred = inferred_computation_type(module, registry, name)
+    (line,) = (
+        item.origin.line or 0 for item in module.computations if item.name == name
+    )
+    spell = partial(name_writer(spellings), line=line)
+    return render_row(inferred.effects, registry.instance_names, spell=spell)
 
 
 def render_effect(effect: EffectDef) -> str:
@@ -1342,7 +1365,7 @@ def render_effect(effect: EffectDef) -> str:
         The ``effect`` header line followed by one indented line per
         operation.
     """
-    lines = [f"effect {effect.ref.name}{_render_telescope(effect.telescope)}"]
+    lines = [f"effect {effect.ref.name}{render_telescope(effect.telescope)}"]
     lines.extend(
         f"    {render_operation(operation)}" for operation in effect.operations
     )

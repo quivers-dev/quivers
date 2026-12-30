@@ -85,6 +85,7 @@ from quivers.dsl.compiler._deduction_positions import (
     SPAN_SYMBOL,
     PositionSlots,
     has_lexicon,
+    uses_forms,
     is_pattern_variable,
     misplaced_positions,
     pattern_arguments,
@@ -774,13 +775,7 @@ class _Reader:
             self.term_arities[label] = len(constructor.fields)
         self.lexical_arities: dict[str, int] = {}
         self.families: dict[str, list[bool]] = {}
-        self.uses_forms = bool(decl.binders) or any(
-            isinstance(pattern, ObjectEffectApply)
-            and pattern.effect == SPAN_SYMBOL
-            and len(pattern.args) >= 4
-            for rule in decl.rules
-            for pattern in rule.patterns
-        )
+        self.uses_forms = uses_forms(decl)
         self.fresh = 0
         self.binders = frozenset(decl.binders)
         self.bound_names: set[str] = set()

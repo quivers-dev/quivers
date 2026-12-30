@@ -17,7 +17,13 @@ its sort families, next to the term operations of
   arguments, then the root, and the contractum again), or leftmost-outermost
   normalization under ``[strategy=outermost]``.
 - ``Sig.S.build.C(a_1, ..., a_n)``: under ``[strategy=nodewise]``, a
-  constructor that normalizes the node it builds from normal arguments.
+  constructor that normalizes the node it builds from normal arguments. ``C``
+  is the name source writes where ``S`` is expected (`written_member`), so a
+  constructor another module declares and a copy have it too. A part of a
+  normal term is normal, so the builder assembles the right side of the rule
+  that applies with builders and visits no solution of a metavariable again.
+  Under this strategy ``normalize`` builds each node with its builder, so
+  both recur on parts of their arguments wherever the rules do.
 - ``Sig.S.equal_modulo(a, b)``: equality of normal forms.
 
 A right side ``M[N_1, ..., N_k]`` instantiates ``M`` by shifting its free
@@ -38,7 +44,7 @@ from collections.abc import Callable
 
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId, StaticScopeId
-from quivers.qiec.names import member_name, declaration_of
+from quivers.qiec.names import declaration_of, hidden_member_name, member_name
 from quivers.qiec.terms import (
     Case,
     LiteralValue,
@@ -54,6 +60,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import BOOL, REAL, TypeApplication, TypeExpr
 from quivers.dsl._signature_operations import SignatureOperations
+from quivers.dsl.notation.table import written_member
 from quivers.structural.binding import argument_context
 from quivers.structural.patterns import (
     Metavariable,
@@ -64,7 +71,31 @@ from quivers.structural.patterns import (
     argument_index,
 )
 from quivers.structural.rewriting import Equation, Strategy
+from quivers.structural.signature import Constructor
 from quivers.structural.theories.theory import SignatureTheory
+
+
+def _renames(pattern: Metavariable) -> bool:
+    """Whether a metavariable's instance only renames its solution's variables.
+
+    A solution applied to distinct bound variables is the solution under
+    other names, which is normal when the solution is: no rule names a free
+    variable, and a repeated metavariable compares two parts alike before
+    and after an injective renaming.
+
+    Parameters
+    ----------
+    pattern : Metavariable
+        A right side's metavariable.
+
+    Returns
+    -------
+    bool
+        True when its arguments are distinct variables, or it has none.
+    """
+    return all(isinstance(item, PatternVariable) for item in pattern.args) and (
+        len(set(pattern.args)) == len(pattern.args)
+    )
 
 
 class NormalizerRefusal(ValueError):
@@ -539,7 +570,6 @@ class SignatureNormalizer:
             )
         assert isinstance(pattern, PatternApplication)
         family_sort = ops.signature.codomain_of(pattern.op)
-        constructor = ops.signature.constructor(pattern.op)
 
         def node(name: str, fields: tuple[Local, ...]) -> Computation:
             """Match the arguments when the constructor agrees.
@@ -559,48 +589,92 @@ class SignatureNormalizer:
             if name != pattern.op:
                 return fail()
 
-            def argument(position: int, current: _Match) -> Computation:
-                """Match the arguments from a position on.
-
-                Parameters
-                ----------
-                position : int
-                    The next argument.
-                current : _Match
-                    The bindings so far.
-
-                Returns
-                -------
-                Computation
-                    The code.
-                """
-                if position == len(pattern.args):
-                    return then(current)
-                sub = pattern.args[position]
-                field = fields[position]
-                inner = argument_context(ops.signature, pattern.op, position, context)
-                if isinstance(sub, PatternApplication | Metavariable | PatternVariable):
-                    return self._match(
-                        sub,
-                        field,
-                        constructor.domain[position],
-                        inner,
-                        current,
-                        metas,
-                        lambda found: argument(position + 1, found),
-                        fail,
-                        result,
-                    )
-                primitive, literal = self._leaf(sub)
-                return If(
-                    condition=ops.prim(primitive, Var(local=field), literal),
-                    then=argument(position + 1, current),
-                    otherwise=fail(),
-                )
-
-            return argument(0, state)
+            return self._match_fields(
+                pattern, fields, context, state, metas, then, fail, result
+            )
 
         return ops.case(Var(local=value), family_sort, result, node)
+
+    def _match_fields(
+        self,
+        pattern: PatternApplication,
+        fields: tuple[Local, ...],
+        context: tuple[str, ...],
+        state: _Match,
+        metas: dict[str, MetaSort],
+        then: Callable[[_Match], Computation],
+        fail: Callable[[], Computation],
+        result: TypeExpr,
+    ) -> Computation:
+        """Match a pattern's arguments against the fields of a node of its constructor.
+
+        Parameters
+        ----------
+        pattern : PatternApplication
+            The pattern.
+        fields : tuple of Local
+            The node's fields.
+        context : tuple of str
+            The sorts of the pattern's binders around it, outermost first.
+        state : _Match
+            The bindings so far.
+        metas : dict of str to MetaSort
+            The rule's metavariable types.
+        then : Callable[[_Match], Computation]
+            The continuation on success.
+        fail : Callable[[], Computation]
+            The computation on failure.
+        result : TypeExpr
+            The type both produce.
+
+        Returns
+        -------
+        Computation
+            The matching code.
+        """
+        ops = self.ops
+        constructor = ops.signature.constructor(pattern.op)
+
+        def argument(position: int, current: _Match) -> Computation:
+            """Match the arguments from a position on.
+
+            Parameters
+            ----------
+            position : int
+                The next argument.
+            current : _Match
+                The bindings so far.
+
+            Returns
+            -------
+            Computation
+                The code.
+            """
+            if position == len(pattern.args):
+                return then(current)
+            sub = pattern.args[position]
+            field = fields[position]
+            inner = argument_context(ops.signature, pattern.op, position, context)
+            if isinstance(sub, PatternApplication | Metavariable | PatternVariable):
+                return self._match(
+                    sub,
+                    field,
+                    constructor.domain[position],
+                    inner,
+                    current,
+                    metas,
+                    lambda found: argument(position + 1, found),
+                    fail,
+                    result,
+                )
+            primitive, literal = self._leaf(sub)
+            return If(
+                condition=ops.prim(primitive, Var(local=field), literal),
+                then=argument(position + 1, current),
+                otherwise=fail(),
+            )
+
+        return argument(0, state)
 
     def _leaf(self, leaf: PatternArgument) -> tuple[str, Value]:
         """The equality primitive and literal of a pattern's data leaf.
@@ -636,6 +710,8 @@ class SignatureNormalizer:
         state: _Match,
         metas: dict[str, MetaSort],
         then: Callable[[Value], Computation],
+        *,
+        normal: bool = False,
     ) -> Computation:
         """Build a right side's instance and continue with it.
 
@@ -654,6 +730,9 @@ class SignatureNormalizer:
             The rule's metavariable types.
         then : Callable[[Value], Computation]
             The continuation.
+        normal : bool
+            Whether to build the instance's normal form from the normal
+            solutions of a normal node's match.
 
         Returns
         -------
@@ -725,7 +804,13 @@ class SignatureNormalizer:
                         "instance",
                         ops.type_of(meta.result),
                         current,
-                        lambda instance: then(Var(local=instance)),
+                        lambda instance: (
+                            self._normal_instance(
+                                meta.result, Var(local=instance), then
+                            )
+                            if normal and not _renames(pattern)
+                            else then(Var(local=instance))
+                        ),
                     )
                 argument_sort = meta.arguments[position]
 
@@ -769,6 +854,7 @@ class SignatureNormalizer:
                     state,
                     metas,
                     with_argument,
+                    normal=normal,
                 )
 
             return substitute(len(pattern.args) - 1, body)
@@ -791,6 +877,8 @@ class SignatureNormalizer:
                     The node, then the continuation.
                 """
                 if position == len(pattern.args):
+                    if normal:
+                        return self._with_node(pattern.op, built, then)
                     return then(ops.construct(pattern.op, built, constructor.codomain))
                 sub = pattern.args[position]
                 if not isinstance(
@@ -805,11 +893,93 @@ class SignatureNormalizer:
                     state,
                     metas,
                     lambda value: argument(position + 1, (*built, value)),
+                    normal=normal,
                 )
 
             return argument(0, ())
         _, literal = self._leaf(pattern)
         return then(literal)
+
+    def _normal_instance(
+        self, sort: str, instance: Value, then: Callable[[Value], Computation]
+    ) -> Computation:
+        """Normalize an instance substitution may have made a redex in.
+
+        Parameters
+        ----------
+        sort : str
+            Its sort.
+        instance : Value
+            The instance.
+        then : Callable[[Value], Computation]
+            The continuation with its normal form.
+
+        Returns
+        -------
+        Computation
+            The code.
+        """
+        return self.ops.bind(
+            "normal",
+            self.ops.type_of(sort),
+            self.ops.call(self.ops.op(sort, "normalize"), instance),
+            lambda normal: then(Var(local=normal)),
+        )
+
+    def _rules_at(self, name: str) -> tuple[Equation, ...]:
+        """The rules whose left side a constructor heads, in declaration order.
+
+        Parameters
+        ----------
+        name : str
+            The constructor.
+
+        Returns
+        -------
+        tuple of Equation
+            The rules that may contract a node it builds.
+        """
+        return tuple(
+            rule
+            for rule in self.rules
+            if isinstance(rule.left, PatternApplication) and rule.left.op == name
+        )
+
+    def _with_node(
+        self,
+        name: str,
+        fields: tuple[Value, ...],
+        then: Callable[[Value], Computation],
+    ) -> Computation:
+        """Build the normal form of a node of normal fields and continue with it.
+
+        A node no rule contracts is normal as it stands.
+
+        Parameters
+        ----------
+        name : str
+            The constructor.
+        fields : tuple of Value
+            Its fields, each normal.
+        then : Callable[[Value], Computation]
+            The continuation.
+
+        Returns
+        -------
+        Computation
+            The code.
+        """
+        ops = self.ops
+        constructor = ops.signature.constructor(name)
+        sort = constructor.codomain
+        if not self._rules_at(name):
+            return then(ops.construct(name, fields, sort))
+        return ops.bind(
+            "node",
+            ops.type_of(sort),
+            ops.call(self._builder(sort, constructor), *fields),
+            lambda node: then(Var(local=node)),
+        )
 
     # -- the computations ------------------------------------------------
 
@@ -943,25 +1113,22 @@ class SignatureNormalizer:
 
         ops.declare(ops.op(sort, "rewrite"), (family,), step, body, ("t",))
 
-    def _rebuild(
+    def _normal_fields(
         self,
-        sort: str,
         name: str,
         fields: tuple[Local, ...],
-        then: Callable[[Value], Computation],
+        then: Callable[[tuple[Value, ...]], Computation],
     ) -> Computation:
-        """Normalize a node's object fields and rebuild it.
+        """Normalize a node's object fields and continue with its fields.
 
         Parameters
         ----------
-        sort : str
-            The node's sort.
         name : str
             Its constructor.
         fields : tuple of Local
             Its fields.
-        then : Callable[[Value], Computation]
-            The continuation with the rebuilt node.
+        then : Callable[[tuple of Value], Computation]
+            The continuation with the fields, the object ones normal.
 
         Returns
         -------
@@ -986,7 +1153,7 @@ class SignatureNormalizer:
                 positions.append(position)
 
         def finish(results: tuple[Local, ...]) -> Computation:
-            """Construct the node from normal fields.
+            """Continue with the normal fields.
 
             Parameters
             ----------
@@ -999,11 +1166,12 @@ class SignatureNormalizer:
                 The continuation.
             """
             replaced = dict(zip(positions, results, strict=True))
-            values = tuple(
-                Var(local=replaced.get(position, local))
-                for position, local in enumerate(fields)
+            return then(
+                tuple(
+                    Var(local=replaced.get(position, local))
+                    for position, local in enumerate(fields)
+                )
             )
-            return then(ops.construct(name, values, sort))
 
         return ops.sequence(steps, finish)
 
@@ -1082,8 +1250,20 @@ class SignatureNormalizer:
                 """
                 if ops.is_variable(name):
                     return Return(value=Var(local=term))
-                return self._rebuild(
-                    sort, name, fields, lambda node: self._reduce_root(sort, node)
+                if self.theory.strategy is Strategy.NODEWISE:
+                    return self._normal_fields(
+                        name,
+                        fields,
+                        lambda values: self._with_node(
+                            name, values, lambda node: Return(value=node)
+                        ),
+                    )
+                return self._normal_fields(
+                    name,
+                    fields,
+                    lambda values: self._reduce_root(
+                        sort, ops.construct(name, values, sort)
+                    ),
                 )
 
             return ops.case(Var(local=term), sort, family, branch)
@@ -1240,6 +1420,10 @@ class SignatureNormalizer:
     def _declare_builders(self, sort: str) -> None:
         """Declare a normalizing builder per constructor of a sort.
 
+        A builder is ``Sig.S.build.C`` for the constructor source writes as
+        ``C`` where the sort is expected. An extension whose members share
+        such a name is refused, so the names of a sort's builders differ.
+
         Parameters
         ----------
         sort : str
@@ -1254,10 +1438,14 @@ class SignatureNormalizer:
             types = tuple(field.type for field in declared.fields)
             hints = tuple(f"a{i}" for i in range(len(types)))
 
+            rules = self._rules_at(constructor.name)
+
             def body(
-                parameters: tuple[Local, ...], name: str = constructor.name
+                parameters: tuple[Local, ...],
+                name: str = constructor.name,
+                rules: tuple[Equation, ...] = rules,
             ) -> Computation:
-                """Build the node and normalize its root.
+                """Contract the node by the first rule that matches, or build it.
 
                 Parameters
                 ----------
@@ -1265,20 +1453,147 @@ class SignatureNormalizer:
                     The fields, each normal.
                 name : str
                     The constructor.
+                rules : tuple of Equation
+                    The rules that may contract the node.
 
                 Returns
                 -------
                 Computation
                     The normal node.
                 """
-                node = ops.construct(
-                    name, tuple(Var(local=p) for p in parameters), sort
-                )
-                return self._reduce_root(sort, node)
+                values = tuple(Var(local=p) for p in parameters)
 
+                def attempt(index: int) -> Computation:
+                    """Try the rules from an index on.
+
+                    Parameters
+                    ----------
+                    index : int
+                        The next rule.
+
+                    Returns
+                    -------
+                    Computation
+                        The normal node.
+                    """
+                    if index == len(rules):
+                        return Return(value=ops.construct(name, values, sort))
+                    return self._on_step(
+                        sort,
+                        ops.call(self._contraction(sort, rules[index]), *values),
+                        lambda contractum: Return(value=Var(local=contractum)),
+                        lambda: attempt(index + 1),
+                        family,
+                    )
+
+                return attempt(0)
+
+            for rule in rules:
+                self._declare_contraction(sort, rule, types, hints)
             ops.declare(
-                ops.op(sort, "build", constructor.member), types, family, body, hints
+                self._builder(sort, constructor),
+                types,
+                family,
+                body,
+                hints,
             )
+
+    def _builder(self, sort: str, constructor: Constructor) -> str:
+        """The name of a constructor's normalizing builder.
+
+        Parameters
+        ----------
+        sort : str
+            The sort it builds.
+        constructor : Constructor
+            The constructor.
+
+        Returns
+        -------
+        str
+            ``Sig.S.build.C``.
+        """
+        return self.ops.op(sort, "build", written_member(constructor))
+
+    def _contraction(self, sort: str, rule: Equation) -> str:
+        """The name of a rule's contraction of a node of normal fields.
+
+        Parameters
+        ----------
+        sort : str
+            The sort the rule rewrites.
+        rule : Equation
+            The rule.
+
+        Returns
+        -------
+        str
+            A name source cannot write.
+        """
+        return hidden_member_name(self._attempt(sort, rule.name), "normal")
+
+    def _declare_contraction(
+        self,
+        sort: str,
+        rule: Equation,
+        types: tuple[TypeExpr, ...],
+        hints: tuple[str, ...],
+    ) -> None:
+        """Declare the contraction of a node of normal fields to its normal form.
+
+        It takes the node's fields, so what a rule passes to a builder is
+        seen to be a part of what the builder was given.
+
+        Parameters
+        ----------
+        sort : str
+            The sort the rule rewrites.
+        rule : Equation
+            The rule.
+        types : tuple of TypeExpr
+            The types of the fields.
+        hints : tuple of str
+            Their names.
+        """
+        left = rule.left
+        assert isinstance(left, PatternApplication)
+        metas = dict(rule.metas)
+
+        def body(parameters: tuple[Local, ...]) -> Computation:
+            """Match the fields and build the right side's normal form.
+
+            Parameters
+            ----------
+            parameters : tuple of Local
+                The fields.
+
+            Returns
+            -------
+            Computation
+                The outcome.
+            """
+            return self._match_fields(
+                left,
+                parameters,
+                (),
+                _Match(),
+                metas,
+                lambda state: self._build(
+                    rule.right,
+                    sort,
+                    (),
+                    state,
+                    metas,
+                    lambda value: self._some(sort, value),
+                    normal=True,
+                ),
+                lambda: self._none(sort),
+                self._step_type(sort),
+            )
+
+        self.ops.declare(
+            self._contraction(sort, rule), types, self._step_type(sort), body, hints
+        )
 
     def _declare_equal_modulo(self, sort: str) -> None:
         """Declare ``Sig.S.equal_modulo``.

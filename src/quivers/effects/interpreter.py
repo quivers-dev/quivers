@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import math
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from functools import partial
 from typing import TypeIs, cast
 
 import torch
@@ -54,6 +55,7 @@ from quivers.continuous.program_steps import (
 from quivers.continuous.programs import _lookup_arg
 
 from quivers.continuous.programs import GivenValue, MonadicProgram
+from quivers.effects._input_components import split_components
 from quivers.effects.base import (
     Contribution,
     EffectHandler,
@@ -68,7 +70,10 @@ from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.host_layout import (
     ValueRanges,
+    check_input,
     host_entry,
+    input_owner,
+    input_refusal,
     nested_arrays,
     numbers_tensor,
     rendered_shape,
@@ -117,6 +122,7 @@ from quivers.qiec.evaluator import (
     RuntimeInjection,
     RuntimeRecord,
     RuntimeRequest,
+    RuntimeVariant,
     element_tree,
 )
 from quivers.qiec.identifiers import SiteProvenance, SourceOrigin
@@ -148,7 +154,7 @@ from quivers.qiec.types import (
     index_variables,
     render_static,
 )
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import ComputationId, EffectInstanceId
 from quivers.qiec.effects import ComputationType
 from quivers.qiec.module import KernelRegistry, validate_module
 from quivers.effects.program_module import SOURCE_PROTOCOL
@@ -176,12 +182,12 @@ positional sum whose summand's element is one), a tuple of such values
 (a product), or a list of them (a collection whose items have no tensor
 form)."""
 
-_NUMBER_DTYPES: dict[NumberKind, Callable[[], torch.dtype]] = {
-    "real": torch.get_default_dtype,
-    "integer": lambda: torch.long,
-    "truth": lambda: torch.bool,
+_DISCRETE_DTYPES: dict[NumberKind, torch.dtype] = {
+    "integer": torch.long,
+    "truth": torch.bool,
 }
-"""The tensor dtype a number of each kind inside a structured datum takes."""
+"""The tensor dtype an integer and a truth value inside a structured datum
+take. A real has none of its own, and takes the working precision of the run."""
 
 type CompiledDatum = GivenValue | tuple[CompiledDatum, ...] | list[CompiledDatum]
 """A given value in the form the compiled runtime reads: a record as the
@@ -239,7 +245,12 @@ class _Method(torch.nn.Module):
         super().__init__()
         self.inner = inner
 
-    def forward(self, method: str, *arguments: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        method: str,
+        *arguments: torch.Tensor,
+        **options: torch.Tensor | None,
+    ) -> torch.Tensor:
         """Call a method of the inner module.
 
         Parameters
@@ -248,13 +259,15 @@ class _Method(torch.nn.Module):
             The method's name.
         *arguments : torch.Tensor
             Its arguments.
+        **options : torch.Tensor or None
+            Its keyword arguments.
 
         Returns
         -------
         torch.Tensor
             What the method returned.
         """
-        return getattr(self.inner, method)(*arguments)
+        return getattr(self.inner, method)(*arguments, **options)
 
 
 class _ParameterizedMorphism(ContinuousMorphism):
@@ -277,7 +290,12 @@ class _ParameterizedMorphism(ContinuousMorphism):
         self._method = _Method(inner)
         self._values = {f"inner.{name}": value for name, value in parameters.items()}
 
-    def _call(self, method: str, *arguments: torch.Tensor) -> torch.Tensor:
+    def _call(
+        self,
+        method: str,
+        *arguments: torch.Tensor,
+        **options: torch.Tensor | None,
+    ) -> torch.Tensor:
         """Run one method of the inner morphism under the supplied parameters.
 
         Parameters
@@ -286,6 +304,8 @@ class _ParameterizedMorphism(ContinuousMorphism):
             The method's name.
         *arguments : torch.Tensor
             Its arguments.
+        **options : torch.Tensor or None
+            Its keyword arguments.
 
         Returns
         -------
@@ -293,7 +313,7 @@ class _ParameterizedMorphism(ContinuousMorphism):
             What the method returned.
         """
         return torch.func.functional_call(
-            self._method, self._values, (method, *arguments)
+            self._method, self._values, (method, *arguments), options
         )
 
     def rsample(  # type: ignore[override]
@@ -367,20 +387,61 @@ class _ParameterizedMorphism(ContinuousMorphism):
         """
         return tuple(self._values.values())
 
-    def log_prob_pointwise(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """Read raw row densities under the supplied parameter values."""
-        method = (
-            "log_prob_pointwise"
-            if callable(getattr(self._inner, "log_prob_pointwise", None))
-            else "log_prob"
-        )
-        return self._call(method, x, y)
+    def log_prob_pointwise(
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *,
+        counted: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Read raw row densities under the supplied parameter values.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input.
+        y : torch.Tensor
+            The value scored.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
+
+        Returns
+        -------
+        torch.Tensor
+            The densities of the rows.
+        """
+        if not callable(getattr(self._inner, "log_prob_pointwise", None)):
+            return self._call("log_prob", x, y)
+        return self._call("log_prob_pointwise", x, y, counted=counted)
 
     def log_prob_pointwise_rows(
-        self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *rows: torch.Tensor,
+        counted: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Read selected raw row densities under the supplied parameters."""
-        return self._call("log_prob_pointwise_rows", x, y, *rows)
+        """Read selected raw row densities under the supplied parameters.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input.
+        y : torch.Tensor
+            The value scored.
+        *rows : torch.Tensor
+            One index per plate axis.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
+
+        Returns
+        -------
+        torch.Tensor
+            The densities of the kept rows.
+        """
+        return self._call("log_prob_pointwise_rows", x, y, *rows, counted=counted)
 
     def log_prob_event(self, x, y, event):
         """Score recorded events under the current parameter overrides.
@@ -401,7 +462,7 @@ class _ParameterizedMorphism(ContinuousMorphism):
         """
         return self._call("log_prob_event", x, y, event)
 
-    def log_prob_pointwise_event(self, x, y, event):
+    def log_prob_pointwise_event(self, x, y, event, *, counted=None):
         """Read event scores per row under parameter overrides.
 
         Parameters
@@ -412,15 +473,18 @@ class _ParameterizedMorphism(ContinuousMorphism):
             Observed values or censoring endpoints; None uses the registered response.
         event : dict[str, object] or None
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._call("log_prob_pointwise_event", x, y, event)
+        return self._call("log_prob_pointwise_event", x, y, event, counted=counted)
 
-    def log_prob_pointwise_rows_event(self, x, y, event, *rows):
+    def log_prob_pointwise_rows_event(self, x, y, event, *rows, counted=None):
         """Read selected event scores under parameter overrides.
 
         Parameters
@@ -433,13 +497,18 @@ class _ParameterizedMorphism(ContinuousMorphism):
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
         *rows : tuple[Tensor, ...]
             Selected plate indices, outermost observation axis first.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._call("log_prob_pointwise_rows_event", x, y, event, *rows)
+        return self._call(
+            "log_prob_pointwise_rows_event", x, y, event, *rows, counted=counted
+        )
 
     def log_prob_rows_event(self, x, y, event, *rows):
         """Sum selected event scores under parameter overrides.
@@ -1366,6 +1435,8 @@ class _HostSteps:
         The run.
     x : torch.Tensor
         The program input.
+    axis : _RunAxis
+        The classification of the run's bindings.
     """
 
     def __init__(self, run: RunContext, x: torch.Tensor, axis: _RunAxis) -> None:
@@ -1373,17 +1444,8 @@ class _HostSteps:
         self.program = run.kernel.program
         self.x = x
         self.axis = axis
-        # A constant let is an exact double-precision number, built at the
-        # run's working precision: the promotion of the input's floating
-        # dtype with those of the values given to the run.
-        self.literal_dtype = literal_dtype_for(
-            x.dtype,
-            *(
-                value.dtype
-                for value in run.observations.values()
-                if isinstance(value, torch.Tensor)
-            ),
-        )
+        assert run.literal_dtype is not None
+        self.literal_dtype = run.literal_dtype
         self._given_observations = frozenset(run.observations)
 
     def _one_run(
@@ -1426,6 +1488,43 @@ class _HostSteps:
             else:
                 stripped[name] = value
         return stripped, carried
+
+    def serving(
+        self, group: Mapping[str, HostStep]
+    ) -> Callable[[object, ClauseContext], object]:
+        """The host function of the steps that share one instance.
+
+        Parameters
+        ----------
+        group : Mapping[str, HostStep]
+            The steps, by the static site of their request.
+
+        Returns
+        -------
+        Callable[[object, ClauseContext], object]
+            The function of the step whose request is answered.
+        """
+        functions = {address: self.function(step) for address, step in group.items()}
+
+        def serve(argument: object, context: ClauseContext) -> object:
+            """Answer the request of one of the steps.
+
+            Parameters
+            ----------
+            argument : object
+                The environment tuple of the step.
+            context : ClauseContext
+                The services of the clause, which name the request.
+
+            Returns
+            -------
+            object
+                The step's result.
+            """
+            assert context.request is not None, "a clause answers a request"
+            return functions[context.request.address[0]](argument, context)
+
+        return serve
 
     def function(self, step: HostStep) -> Callable[[object, ClauseContext], object]:
         """The host function of a step.
@@ -1524,17 +1623,23 @@ class _HostSteps:
         """
         program = self.program
         assert program._params is not None
-        assert program._param_dims is not None
         assert program._param_is_continuous is not None
-        splits = torch.split(self.x, program._param_dims, dim=-1)
-        parts: list[torch.Tensor] = []
-        for chunk, continuous in zip(splits, program._param_is_continuous, strict=True):
-            if not continuous and chunk.shape[-1] == 1:
-                parts.append(chunk.squeeze(-1))
-            else:
-                parts.append(chunk)
+        splits = split_components(
+            self.x,
+            program.domain,
+            program._params,
+            input_owner(program),
+            partial(input_refusal, program),
+        )
         del argument
-        return tuple(parts)
+        return tuple(
+            part.squeeze(-1)
+            if not continuous and part.dim() > 1 and part.shape[-1] == 1
+            else part
+            for part, continuous in zip(
+                splits, program._param_is_continuous, strict=True
+            )
+        )
 
     def _input(
         self, spec: Draw | Observe, env: dict[str, torch.Tensor]
@@ -2597,7 +2702,7 @@ def _run_data(
 
 
 def _compiled_datum(
-    program: MonadicProgram, name: str, value: GivenValue
+    program: MonadicProgram, name: str, value: GivenValue, precision: torch.dtype
 ) -> CompiledDatum:
     """A run's host datum in the form the compiled runtime reads.
 
@@ -2609,6 +2714,9 @@ def _compiled_datum(
         The datum's name.
     value : GivenValue
         The datum as the run is given it.
+    precision : torch.dtype
+        The run's working precision, at which a Python number is read as a
+        real.
 
     Returns
     -------
@@ -2629,7 +2737,7 @@ def _compiled_datum(
         return value
     _, registry = host_entry(program)
     held = program.host_held_types.get(name, expected)
-    return compiled_host_datum(expected, value, f"${name}", registry, held)
+    return compiled_host_datum(expected, value, f"${name}", registry, held, precision)
 
 
 def compiled_host_datum(
@@ -2638,6 +2746,7 @@ def compiled_host_datum(
     path: str,
     registry: KernelRegistry,
     held: TypeExpr,
+    precision: torch.dtype,
 ) -> CompiledDatum:
     """A structured host datum in the form the compiled runtime reads.
 
@@ -2668,6 +2777,9 @@ def compiled_host_datum(
         its elements are erased: an element of a finite type held as an
         ``Int`` is read at ``type_`` and given as its position, and a
         tensor of them as the tensor of their positions.
+    precision : torch.dtype
+        The run's working precision, at which a Python number is read as a
+        real.
 
     Returns
     -------
@@ -2686,7 +2798,7 @@ def compiled_host_datum(
         if isinstance(value, torch.Tensor):
             return value
         try:
-            return torch.as_tensor(value, dtype=_NUMBER_DTYPES[kind]())
+            return torch.as_tensor(value, dtype=_DISCRETE_DTYPES.get(kind, precision))
         except (TypeError, ValueError, RuntimeError) as error:
             raise TypeError(
                 f"host datum {path} is read at {rendered}, and {value!r} is not "
@@ -2731,6 +2843,7 @@ def compiled_host_datum(
                 f"{path}.{field.label}",
                 registry,
                 within,
+                precision,
             )
             for field, within in zip(
                 type_.row.fields, _held_parts(held, len(type_.row.fields)), strict=True
@@ -2744,7 +2857,9 @@ def compiled_host_datum(
                 f"{len(components)} components"
             )
         return tuple(
-            compiled_host_datum(component, item, f"{path}[{index}]", registry, within)
+            compiled_host_datum(
+                component, item, f"{path}[{index}]", registry, within, precision
+            )
             for index, (component, item, within) in enumerate(
                 zip(components, value, _held_parts(held, len(components)), strict=True)
             )
@@ -2765,7 +2880,9 @@ def compiled_host_datum(
             else held_element
         )
         items = [
-            compiled_host_datum(inner, item, f"{path}[{index}]", registry, within)
+            compiled_host_datum(
+                inner, item, f"{path}[{index}]", registry, within, precision
+            )
             for index, item in enumerate(value)
         ]
         if held_element != INT:
@@ -2943,6 +3060,7 @@ def run_program(
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
+    check_input(program, x)
     if runs <= 1:
         run_sites = {
             label: _run_slice(kernel, label, value, 1, 0)
@@ -3026,6 +3144,7 @@ def run_repeated(
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
+    check_input(program, x)
     return _run_mapped(
         program, kernel, x, sites, supplied, data, per_run_data, repeats, by_run
     )
@@ -3513,6 +3632,41 @@ def _run_at_position(
     return _run_value(kernel, label, value[position] if per_run else value, per_run)
 
 
+def _given_dtypes(value: CompiledDatum) -> Iterator[torch.dtype]:
+    """The floating dtypes of the tensors a given value holds.
+
+    Parameters
+    ----------
+    value : CompiledDatum
+        A value given to a run: a tensor, or a value with tensors inside it,
+        such as a list of records.
+
+    Yields
+    ------
+    torch.dtype
+        The dtype of each floating tensor. A Python number has no precision
+        and yields none, and neither does a law, which has its own numbers.
+    """
+    match value:
+        case torch.Tensor():
+            if value.is_floating_point():
+                yield value.dtype
+        case Mapping():
+            for field in value.values():
+                yield from _given_dtypes(field)
+        case tuple() | list():
+            for item in value:
+                yield from _given_dtypes(item)
+        case RuntimeRecord():
+            for held in value.values:
+                yield from _given_dtypes(cast(CompiledDatum, held))
+        case RuntimeConstructor():
+            for held in value.fields:
+                yield from _given_dtypes(cast(CompiledDatum, held))
+        case RuntimeVariant() | RuntimeInjection():
+            yield from _given_dtypes(cast(CompiledDatum, value.payload))
+
+
 def _run_once(
     program: MonadicProgram,
     kernel: ProgramKernel,
@@ -3573,8 +3727,22 @@ def _run_once(
     for label, value in sites.items():
         if "@" not in label:
             axis.given(program, label, _site_carries(kernel, label, value))
+    given = (
+        *sites.values(),
+        *supplied.values(),
+        *(value for name, value in data.items() if name not in kernel.weights),
+    )
+    precision = literal_dtype_for(
+        x.dtype, *(dtype for value in given for dtype in _given_dtypes(value))
+    )
+    read = {
+        name: _compiled_datum(program, name, data[name], precision)
+        for name in kernel.data
+        if name not in sites
+    }
     run = RunContext(
         kernel=kernel,
+        literal_dtype=precision,
         validator=host_value,
         observations=_observations_in_visit_order(kernel, dict(sites)),
         supplied=supplied,
@@ -3704,27 +3872,29 @@ def _run_once(
         ),
     )
     step_installations: list[Installation] = []
+    served: dict[EffectInstanceId, dict[str, HostStep]] = {}
     for step in kernel.steps:
-        instance = next(
-            item
-            for item in kernel.module.instances
-            if item.entry.instance == step.instance
-        )
-        introduced = (
-            EffectRow(entries=(kernel.param.entry,))
-            if step.kind == "draw"
-            else EffectRow()
-        )
+        served.setdefault(step.instance, {})[step.address] = step
+    for instance in kernel.module.instances:
+        group = served.get(instance.entry.instance)
+        if group is None:
+            continue
+        # The steps of an instance have one interface and one role.
+        shared = next(iter(group.values()))
         step_installations.append(
             Installation(
                 instance=instance,
                 runtime=compute_handler(
-                    steps.function(step),
-                    effect=step.effect,
+                    steps.serving(group),
+                    effect=shared.effect,
                     result_validator=host_value,
-                    introduced=introduced,
+                    introduced=(
+                        EffectRow(entries=(kernel.param.entry,))
+                        if shared.role == "draw"
+                        else EffectRow()
+                    ),
                     answer_type=result_type,
-                    key=f"run-step-{instance.name}",
+                    key=f"run-{instance.name}",
                 ),
             )
         )
@@ -3756,10 +3926,7 @@ def _run_once(
     body, parameters = wrapper.body, wrapper.parameters
     arguments = [
         x,
-        *(
-            sites[name] if name in sites else _compiled_datum(program, name, data[name])
-            for name in kernel.data
-        ),
+        *(sites[name] if name in sites else read[name] for name in kernel.data),
     ]
     attachments = RuntimeAttachments()
     for installation in installations:
@@ -4007,6 +4174,7 @@ def log_joint(
         ):
             if label in values and name not in values:
                 values[name] = values[label]
+    check_input(program, x)
     mapped = _mapped_joint(program, x, values)
     if mapped is not None:
         return mapped

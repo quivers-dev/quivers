@@ -14,7 +14,7 @@ itself accounts for, and has none.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 import math
 import random
 from typing import TYPE_CHECKING
@@ -25,8 +25,10 @@ from torch.distributions import constraints as _constraints
 
 from quivers import _positions
 from quivers._lazy import lazy_module
+from quivers._parameter_domains import demand_scored, is_numeric
 from quivers.continuous._closed_densities import half_normal_log_density
 from quivers.continuous._measure_queries import log_mass as measure_log_mass
+from quivers.continuous.family_spec import density_proves
 from quivers.continuous.inline import _raw_distribution_value
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.plate import PlateDraw
@@ -243,6 +245,50 @@ def _declared_law(
         ) from error
 
 
+def _registered_law(
+    family: str,
+    arguments: Mapping[str, object],
+    ranks: Mapping[str, int],
+    natural: tuple[int, ...],
+    plate: tuple[int, ...],
+) -> Distribution:
+    """The torch distribution of a registered family at some arguments.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    arguments : Mapping[str, object]
+        The arguments, by parameter name.
+    ranks : Mapping[str, int]
+        Each parameter's own rank.
+    natural : tuple[int, ...]
+        The family's own event extents.
+    plate : tuple[int, ...]
+        The plate's batch extents, then its event extents.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        The distribution, its batch axes the plate's.
+
+    Raises
+    ------
+    DistributionError
+        If the family has no torch constructor for its arguments.
+    """
+    given = {
+        name: _argument(value, ranks.get(name, 0), natural)
+        for name, value in arguments.items()
+    }
+    try:
+        return _raw_distribution_value(family, given, natural, plate)
+    except (TypeError, ValueError) as error:
+        raise DistributionError(
+            f"{family} has no torch distribution for its arguments: {error}"
+        ) from error
+
+
 def torch_law(distribution: RuntimeDistribution) -> Distribution:
     """The torch distribution of a runtime distribution.
 
@@ -270,22 +316,13 @@ def torch_law(distribution: RuntimeDistribution) -> Distribution:
     backend = distribution.backend
     if isinstance(backend, DeclaredFamilyBackend):
         return _declared_law(distribution, backend)
-    arguments: dict[str, object] = {
-        name: _argument(value, distribution.ranks.get(name, 0), distribution.natural)
-        for name, value in distribution.arguments.items()
-    }
-    try:
-        return _raw_distribution_value(
-            distribution.family,
-            arguments,
-            distribution.natural,
-            (*distribution.batch, *distribution.event),
-        )
-    except (TypeError, ValueError) as error:
-        raise DistributionError(
-            f"{distribution.family} has no torch distribution for its arguments: "
-            f"{error}"
-        ) from error
+    return _registered_law(
+        distribution.family,
+        distribution.arguments,
+        distribution.ranks,
+        distribution.natural,
+        (*distribution.batch, *distribution.event),
+    )
 
 
 def _point(value: object, distribution: Distribution) -> torch.Tensor:
@@ -366,6 +403,125 @@ def _draw(value: torch.Tensor, kind: str | None, numbers: NumberDomain) -> torch
     if kind == "integer":
         return value.to(torch.int64)
     return value.to(numbers.real_dtype)
+
+
+def _kept_density(
+    family: str, native: Distribution, value: object, kept: int
+) -> torch.Tensor:
+    """Score a point, totalling the axes the caller does not keep.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name, for a diagnostic.
+    native : torch.distributions.Distribution
+        The law over its plate.
+    value : object
+        The point.
+    kept : int
+        The leading batch axes kept.
+
+    Returns
+    -------
+    torch.Tensor
+        The log density along the kept axes.
+
+    Raises
+    ------
+    DistributionError
+        If the point is not a tensor shaped like the plate.
+    """
+    point = _point(value, native)
+    if type(native) is HalfNormal and native._validate_args:
+        density = half_normal_log_density(native, point, native.scale)
+    else:
+        density = native.log_prob(point)
+    if density.dim() < kept:
+        raise DistributionError(
+            f"a point of {family} scored under a plate of "
+            f"{kept} batch axes has density shape {tuple(density.shape)}"
+        )
+    if density.dim() > kept:
+        density = density.sum(dim=tuple(range(kept, density.dim())))
+    return density
+
+
+def prepared_density(
+    family: str,
+    parameters: tuple[str, ...],
+    batch: tuple[int, ...],
+    event: tuple[int, ...],
+    natural: tuple[int, ...],
+) -> Callable[[Sequence[torch.Tensor], torch.Tensor], torch.Tensor]:
+    """Prepare a registered family's density for a plate known in advance.
+
+    What the family's record and the plate fix is read here once: which sets
+    the arguments must lie in, which of them a finite density proves, and
+    each parameter's rank. A call builds the law and scores the point.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The names of the parameters given, in the order of the arguments.
+    batch : tuple[int, ...]
+        The plate's batch extents, which the density keeps.
+    event : tuple[int, ...]
+        The plate's event extents, over which the density is totalled.
+    natural : tuple[int, ...]
+        The family's own event extents.
+
+    Returns
+    -------
+    Callable[[Sequence[torch.Tensor], torch.Tensor], torch.Tensor]
+        The log density at each batch position, given the arguments in order
+        and the point. It raises ``ValueError`` as
+        `quivers._parameter_domains.demand_scored` does.
+    """
+    record = family_record(family)
+    plate, kept = (*batch, *event), len(batch)
+    ranks = {item.name: item.rank for item in record.parameters}
+    conditions = tuple(record.conditions)
+    constraints = tuple(
+        (item.name, item.constraint)
+        for item in record.parameters
+        if item.name in parameters and is_numeric(item.constraint)
+    )
+    proves = density_proves(family)
+    proved = tuple(item for item in constraints if item[0] in proves)
+
+    def score(given: Sequence[torch.Tensor], point: torch.Tensor) -> torch.Tensor:
+        """Build the law and score the point.
+
+        Parameters
+        ----------
+        given : Sequence[torch.Tensor]
+            The arguments, in order.
+        point : torch.Tensor
+            The point.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density at each batch position.
+        """
+        arguments = dict(zip(parameters, given, strict=True))
+        return demand_scored(
+            family,
+            constraints,
+            conditions,
+            proved,
+            arguments,
+            lambda: _kept_density(
+                family,
+                _registered_law(family, arguments, ranks, natural, plate),
+                point,
+                kept,
+            ),
+        )
+
+    return score
 
 
 class TensorBackend:
@@ -467,20 +623,12 @@ class TensorBackend:
             If the family has no torch distribution for its arguments, or
             the point is not shaped like the plate.
         """
-        native = torch_law(distribution)
-        point = _point(value, native)
-        if type(native) is HalfNormal and native._validate_args:
-            density = half_normal_log_density(native, point, native.scale)
-        else:
-            density = native.log_prob(point)
-        kept = len(distribution.batch) if keep_batch else 0
-        if density.dim() < kept:
-            raise DistributionError(
-                f"a point of {distribution.family} scored under a plate of "
-                f"{kept} batch axes has density shape {tuple(density.shape)}"
-            )
-        if density.dim() > kept:
-            density = density.sum(dim=tuple(range(kept, density.dim())))
+        density = _kept_density(
+            distribution.family,
+            torch_law(distribution),
+            value,
+            len(distribution.batch) if keep_batch else 0,
+        )
         return density.to(distribution.numbers.real_dtype)
 
     def log_mass(

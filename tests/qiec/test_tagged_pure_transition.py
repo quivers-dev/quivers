@@ -292,7 +292,7 @@ def test_actual_target_falls_back_to_the_legacy_source_artifact():
     assert (
         pyro.artifact_digest
         == sha256(code).hexdigest()
-        == "56d0226ebf01c0a599a00219c5e6f4cd50bf6f0e174434a16971b2a1f659985f"
+        == "e571223fe5719c981ea8aa22236068f4dede64d2e9404e66038ef12384e32eb5"
     )
     scope = {}
     exec(code, scope)

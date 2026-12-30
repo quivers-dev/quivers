@@ -27,6 +27,33 @@ export run
 """
 
 
+def test_window_rejects_initial_rows_on_another_axis() -> None:
+    source = _CAPTURED.replace("initial : Real[Fin 1]", "initial : Real[Fin 3, Fin 1]")
+    with pytest.raises(ValueError, match="one Real row per query"):
+        checked_program(source)
+
+
+def test_window_carries_each_query_in_source_order() -> None:
+    source = _CAPTURED.replace("initial : Real[Fin 1]", "initial : Real[Fin 2, Fin 1]")
+    model = checked_program(source)
+    domain = torch.zeros((1, 1), dtype=torch.float64)
+    initial = domain.new_tensor([[1e20], [4.0]], requires_grad=True)
+    observations = dict(
+        starts=domain.new_tensor([0.0, 0.0, 0.0]),
+        weights=domain.new_tensor([-1e20, 3.0, 0.0]),
+        queries=domain.new_tensor([1.0, 2.0]),
+        scale=domain.new_tensor(1.0),
+        chosen=torch.tensor(False),
+        initial=initial,
+    )
+    for expected in ([3.0, 4.0], [1e20, 4.0]):
+        rows = model.rsample(domain, observations=observations)
+        torch.testing.assert_close(rows, domain.new_tensor([expected]))
+        (gradient,) = torch.autograd.grad(rows.sum(), initial)
+        torch.testing.assert_close(gradient, torch.ones_like(initial))
+        observations["queries"] = domain.new_tensor([2.0, 3.0])
+
+
 def test_window_visits_active_lags_and_rebinds_captured_records() -> None:
     model = checked_program(_CAPTURED)
     domain = torch.zeros((1, 1), dtype=torch.float64)

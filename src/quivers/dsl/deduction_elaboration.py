@@ -78,11 +78,13 @@ from quivers.dsl._reindexed_interpretations import (
 from quivers.dsl._certificate_interpretations import certificate_leaves
 from quivers.dsl._deduction_fact_fold import declare_fact_fold, elaborate_fact_fold
 from quivers.dsl._deduction_chart import (
-    ChartQuotient,
-    declare_chart,
-    declare_quotient,
+    declare_fact_list,
+    demanded_listings,
     elaborate_chart,
     fact_listings,
+    names_weighted_items,
+    rule_variables,
+    weighted_entries,
 )
 from quivers.dsl.deduction_data import variable_sorts
 from quivers.dsl.deduction_interface import (
@@ -94,10 +96,7 @@ from quivers.dsl.deduction_interface import (
     vocabulary_refusal,
 )
 from quivers.dsl._deduction_normal_forms import (
-    NORMAL_FORM,
     attach_normal_forms,
-    elaborate_normal_form,
-    normalized_types,
     reads_normal_forms,
 )
 from quivers.dsl._deduction_witness import (
@@ -368,7 +367,7 @@ SPAN = "span"
 #: its weighted variant elaborates again over a table argument.
 THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "run")
 
-CHART_MEMBERS: tuple[str, ...] = ("run", "derive", "goals", "closure")
+CHART_MEMBERS: tuple[str, ...] = ("run", "goals", "closure")
 """The members of a deduction that compute its chart."""
 #: The constructor holding a canonically numbered bound variable of a
 #: lexicon's logical forms.
@@ -889,11 +888,6 @@ class _System(QiecModel):
         Owned one-element cell.
         Why a lexical system's derivations cannot be searched for by span
         or by yield, so its chart computes them; ``None`` when they can.
-    quotient_cell
-        Owned one-element cell.
-        The handlers that answer canonical items and premise members of a
-        system taken modulo structural laws, once declared; ``None``
-        otherwise.
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
@@ -986,9 +980,6 @@ class _System(QiecModel):
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     unsearchable_cell: list[str | None] = dx.field(
-        default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    quotient_cell: list[ChartQuotient | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     fresh_cell: list[int] = dx.field(
@@ -1193,6 +1184,28 @@ class _System(QiecModel):
         presented = self.presentation_cell[0]
         assert presented is not None
         return presented.presentation.normal_forms
+
+    @property
+    def ground_lexicon(self) -> tuple[tuple[str, tuple[LexicalField, ...]], ...]:
+        """The lexicon as the tokens and ground span fields of its entries.
+
+        Returns
+        -------
+        tuple of tuple of str and tuple of LexicalField
+            For each entry in order, its token and its category, with its
+            logical form when it carries one.
+        """
+        return tuple(
+            (
+                entry.word,
+                tuple(
+                    ground_pattern(pattern)
+                    for pattern in (entry.category, entry.form)
+                    if pattern is not None
+                ),
+            )
+            for entry in self.entries
+        )
 
     @property
     def by_yield(self) -> bool:
@@ -1605,7 +1618,7 @@ def _attach_deduction_guards(elaborator: _Elaborator, system: _System) -> None:
                 constructors=tuple(elaborator.registry.constructors.values()),
             ),
             elaborator._abstract_guard_callees,
-            {body.id: body for body in elaborator._guard_callee_bodies.values()},
+            elaborator._rule_callees,
         )
     except DeductionPresentationError as refusal:
         elaborator._fail(refusal, str(refusal), code="qiec-program")
@@ -1790,6 +1803,128 @@ def _unbounded_span_search(system: _System) -> str | None:
                 "would derive over the span it is deriving"
             )
     return None
+
+
+def _growing_rule(system: _System) -> _Rule | None:
+    """A unary rule that derives infinitely many items from a word, if any.
+
+    A rule whose every conclusion is again its premise, with a variable
+    standing for a larger term each time, never stops. The check is sound
+    and incomplete: it reads one rule at a time, and only where a lexicon
+    entry starts it and no guard may stop it.
+
+    Parameters
+    ----------
+    system : _System
+        A system whose rules all relate span items.
+
+    Returns
+    -------
+    _Rule or None
+        The first such rule, ``None`` when none is found or the deduction
+        bounds the depth of its items.
+    """
+    if system.depth_cell[0] is not None:
+        return None
+    for index in system.closure:
+        rule = system.rules[index]
+        (premise,) = rule.premises
+        bound: dict[str, Pattern] = {}
+        if (
+            not rule.views
+            and all(option.key != "guard" for option in rule.source.options)
+            and _matches(premise, rule.conclusion, bound)
+            and any(
+                isinstance(term, _App) and _holds_variable(term, name)
+                for name, term in bound.items()
+            )
+            and any(
+                _unifiable(premise, _entry_item(system, entry))
+                for entry in system.entries
+            )
+        ):
+            return rule
+    return None
+
+
+def _entry_item(system: _System, entry: _Entry) -> Pattern:
+    """The span a lexicon entry yields, at any position.
+
+    Parameters
+    ----------
+    system : _System
+        The system.
+    entry : _Entry
+        One of its entries.
+
+    Returns
+    -------
+    Pattern
+        ``span(I, J, category)``, with the entry's form when spans carry one.
+    """
+    held: tuple[Pattern, ...] = (entry.category,)
+    if system.uses_forms_cell[0]:
+        assert entry.form is not None
+        held = (entry.category, entry.form)
+    return _App(symbol=SPAN, args=(_Wild(name="I"), _Wild(name="J"), *held))
+
+
+def _matches(general: Pattern, special: Pattern, bound: dict[str, Pattern]) -> bool:
+    """Whether every instance of one pattern is an instance of another.
+
+    Parameters
+    ----------
+    general : Pattern
+        The pattern whose variables are bound.
+    special : Pattern
+        The pattern they are bound to parts of.
+    bound : dict of str to Pattern
+        The bindings, extended here.
+
+    Returns
+    -------
+    bool
+        ``True`` only when some substitution of ``general`` gives ``special``.
+    """
+    pending = [(general, special)]
+    while pending:
+        left, right = pending.pop()
+        if isinstance(left, _Wild):
+            if bound.setdefault(left.name, right) != right:
+                return False
+        elif isinstance(left, _App) and isinstance(right, _App):
+            if left.symbol != right.symbol or len(left.args) != len(right.args):
+                return False
+            pending.extend(zip(left.args, right.args, strict=True))
+        elif left != right or not isinstance(left, _Atom | _Lit | _Text):
+            return False
+    return True
+
+
+def _holds_variable(pattern: Pattern, name: str) -> bool:
+    """Whether a pattern has a variable outside every binder's body.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        The pattern.
+    name : str
+        The variable.
+
+    Returns
+    -------
+    bool
+        ``True`` when the variable stands in it under applied symbols alone.
+    """
+    pending = [pattern]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, _Wild):
+            if part.name == name:
+                return True
+        elif isinstance(part, _App):
+            pending.extend(part.args)
+    return False
 
 
 def _head(pattern: Pattern) -> str:
@@ -2396,24 +2531,10 @@ class _DeductionElaboration:
                         if call is not None
                     ),
                 )
-            elif not system.searched:
-                declare_chart(self, system)
-                declare_quotient(self, system)
+            elif not system.searched and names_weighted_items(self, system):
+                declare_fact_list(self, system)
             self._witness_queries[declaration.name] = witness_queries(
-                self,
-                system,
-                tuple(
-                    (
-                        entry.word,
-                        (ground_pattern(entry.category),)
-                        if entry.form is None
-                        else (
-                            ground_pattern(entry.category),
-                            ground_pattern(entry.form),
-                        ),
-                    )
-                    for entry in system.entries
-                ),
+                self, system, system.ground_lexicon
             )
             if system.chained:
                 self._declare_chain_family(system)
@@ -3090,7 +3211,7 @@ class _DeductionElaboration:
                 declaration,
                 self._deduction_guard_bodies,
                 abstract=self._abstract_guard_callees,
-                callees={body.id: body for body in self._guard_callee_bodies.values()},
+                callees=self._rule_callees,
                 defer_guards=defer_guards,
             )
         except DeductionPresentationError as refusal:
@@ -3243,6 +3364,30 @@ class _DeductionElaboration:
             # not read off the rules; the chart normalizes what each builds.
             system.unsearchable_cell[0] = (
                 "its item slots read terms by normal form, which the chart computes"
+            )
+        elif (
+            system.entries
+            and system.unsearchable_cell[0] is None
+            and (listed := demanded_listings(self, system))
+        ):
+            # A search derives an item from the items it needs, so it meets
+            # only what the start item rests on, and a listing holds every
+            # item. One route runs the whole deduction, so its entry reads
+            # the same chart the listing does.
+            if (growing := _growing_rule(system)) is not None:
+                self._fail(
+                    growing.source,
+                    f"deduction {declaration.name!r} cannot provide "
+                    f"{' and '.join(repr(name) for name in listed)}: a chart "
+                    "would hold every derived item, and there are infinitely "
+                    f"many, since what rule {growing.source.name!r} concludes is "
+                    "a larger premise of the same rule; bound the items with "
+                    "the deduction's `depth`",
+                    code="qiec-program",
+                )
+            system.unsearchable_cell[0] = (
+                f"the program names {' and '.join(listed)}, which list every "
+                "derived item, and only the chart holds them all"
             )
         return system
 
@@ -4392,22 +4537,13 @@ class _DeductionElaboration:
                         interpretation, "weighted_proofs"
                     )
 
-        if weighted and not system.searched:
+        charted = not system.searched and system.chart_refusal() is None
+        chart_weights = rule_variables(self, system) if charted else {}
+        chart_entries = weighted_entries(system) if charted else ()
+        if weighted:
             for suffix in (
-                "chart_first",
-                "chart_step",
-                *(("chart_lexicon",) if system.entries else ()),
-                *(
-                    f"chart_rule{i}_{p}"
-                    for i, rule in enumerate(system.rules)
-                    for p in range(len(rule.premises) + 1)
-                ),
-                *(
-                    f"chart_members{i}_{p}"
-                    for i, rule in enumerate(system.rules)
-                    for p in range(len(rule.premises))
-                    if system.quotient_cell[0] is not None
-                ),
+                *(f"chart_weight{index}" for index in chart_weights),
+                *(f"chart_entry{index}" for index in chart_entries),
             ):
                 threaded[system.name(suffix)] = system.name(f"weighted_{suffix}")
 
@@ -4513,35 +4649,6 @@ class _DeductionElaboration:
             for position, layout in enumerate(system.field_layouts(type_))
         )
         show = declare(system.name("show"), (), (item,), STRING, pure)
-        ordered = (
-            (item, *(data.type for data in system.data.values()))
-            if not system.searched and system.chart_refusal() is None
-            else ()
-        )
-        orders = tuple(
-            (
-                type_,
-                declare(
-                    system.term_names(type_, "order"), (), (type_, type_), INT, pure
-                ),
-            )
-            for type_ in ordered
-        )
-        layout_orders = tuple(
-            (
-                type_,
-                layout,
-                declare(
-                    system.term_names(type_, f"order{position}"),
-                    (),
-                    (INT, *layout, type_),
-                    INT,
-                    pure,
-                ),
-            )
-            for type_ in ordered
-            for position, layout in enumerate(system.field_layouts(type_))
-        )
         data_eqs = tuple(
             (
                 data,
@@ -4558,7 +4665,6 @@ class _DeductionElaboration:
             )
             for data in system.data.values()
         )
-        goal = declare(system.name("goal"), (), (item,), BOOL, pure)
         # The operations of the weight semiring that the program names,
         # each on the carrier and folded by the deduction's own handlers.
         weight_operations = tuple(
@@ -4579,20 +4685,23 @@ class _DeductionElaboration:
         )
         # The fold over the fact list, when the program names it.
         fact_fold = None if weighted else declare_fact_fold(self, system)
-        failing = declare(
-            system.name("fail"),
-            (),
-            (),
-            item,
-            EffectRow(entries=(system.choice_cell[0].entry,)),
-        )
         tokens_type = tensor_type(STRING, (n,))
         # A schematic deduction has no chart, so it declares neither a
         # derivation nor an entry; only its certificate queries run it.
         axiom: ComputationSignature | None = None
         derive: ComputationSignature | None = None
+        goal: ComputationSignature | None = None
+        failing: ComputationSignature | None = None
         entry: ComputationSignature | None = None
         if system.searched:
+            goal = declare(system.name("goal"), (), (item,), BOOL, pure)
+            failing = declare(
+                system.name("fail"),
+                (),
+                (),
+                item,
+                EffectRow(entries=(system.choice_cell[0].entry,)),
+            )
             axiom = declare(
                 system.name("axiom"),
                 (extent,),
@@ -4650,126 +4759,40 @@ class _DeductionElaboration:
                 if system.entries
                 else (tensor_type(item, (n,)), tensor_type(carrier, (n,)))
             )
-            axiom = None
-            chart = TypeApplication(
-                constructor=self.families[system.name("Chart")].type_constructor,
-                arguments=(),
-            )
-            # The first round reads the lexicon's weights and those of the
-            # premise-free rules, and every later round the other rules'.
-            first_row = (
-                outer
-                if lexical_learned
-                or any(not system.rules[index].premises for index in rule_reads)
-                else pure
-            )
-            round_row = (
-                outer
-                if any(system.rules[index].premises for index in rule_reads)
-                else pure
-            )
-            derive = declare(
-                system.name("derive"),
-                (extent,),
-                (chart, chart, chart, INT),
-                carrier,
-                EffectRow(entries=(*round_row.entries, system.settle_cell[0].entry)),
-            )
-            for suffix, parameters, result, effects in (
-                ("chart_add", (chart, item, carrier, INT), chart, pure),
-                ("chart_join", (chart, item, carrier, INT), chart, pure),
-                ("chart_extend", (chart, chart), chart, pure),
-                ("chart_equal", (chart, chart), BOOL, pure),
-                ("chart_residual", (chart, chart), REAL, pure),
-                ("chart_size", (chart,), INT, pure),
-                ("chart_goal", (chart,), carrier, pure),
-                (
-                    ("chart_lexicon", (INT, chart, *inputs), chart, lexical_outer)
-                    if system.entries
-                    else ("chart_axioms", (INT, chart, *inputs), chart, pure)
-                ),
-                ("chart_first", inputs, chart, first_row),
-                ("chart_step", (chart, chart, chart), chart, round_row),
-                ("chart_plus", (carrier, carrier), carrier, pure),
-                ("chart_times", (carrier, carrier), carrier, pure),
-            ):
-                declare(system.name(suffix), (extent,), parameters, result, effects)
+            for index, variables in chart_weights.items():
+                declare(
+                    system.name(f"chart_weight{index}"),
+                    (),
+                    tuple(type_ for _, type_ in variables),
+                    carrier,
+                    outer if index in rule_reads else pure,
+                )
+            for index in chart_entries:
+                declare(
+                    system.name(f"chart_entry{index}"),
+                    (),
+                    (),
+                    carrier,
+                    lexical_outer,
+                )
             listings = () if weighted else fact_listings(self, system)
             if listings:
-                # The queries over facts: a lexical system reads the
-                # sentence too, and one without a lexicon iterates at
-                # extent zero, so its public queries bind no extent.
+                # A lexical system's query over facts reads the sentence
+                # too, and one without a lexicon binds no extent.
                 items = TypeApplication(
                     constructor=self.families[
                         system.name("WeightedItems")
                     ].type_constructor,
                     arguments=(),
                 )
-                public: tuple[TypeExpr, ...] = (tokens_type,) if system.entries else ()
-                public_extent = (extent,) if system.entries else ()
-                for suffix, telescope, parameters, result, effects in (
-                    ("chart_with_facts", (extent,), (chart, items), chart, pure),
-                    (
-                        "chart_first_with_facts",
-                        (extent,),
-                        (*inputs, items),
-                        chart,
-                        first_row,
-                    ),
-                    *(
-                        signature
-                        for query, listing in FACT_QUERIES.items()
-                        if listing in listings
-                        for signature in (
-                            (
-                                f"chart_weighted_{listing}",
-                                (extent,),
-                                (chart,),
-                                items,
-                                pure,
-                            ),
-                            (
-                                f"derive_{listing}",
-                                (extent,),
-                                (chart, chart, chart, INT),
-                                items,
-                                round_row,
-                            ),
-                            (query, public_extent, (*public, items), items, outer),
-                        )
-                    ),
-                ):
-                    declare(system.name(suffix), telescope, parameters, result, effects)
-            quotient = system.quotient_cell[0]
-            for rule_index, rule in enumerate(system.rules):
-                for position in range(len(rule.premises) + 1):
-                    declare(
-                        system.name(f"chart_rule{rule_index}_{position}"),
-                        (extent,),
-                        (
-                            *(chart, chart, chart, INT),
-                            *(chart, chart, carrier, INT),
-                            *((item,) * position),
-                        ),
-                        chart,
-                        outer if rule_index in rule_reads else pure,
-                    )
-                    if quotient is not None and position < len(rule.premises):
+                for query, listing in FACT_QUERIES.items():
+                    if listing in listings:
                         declare(
-                            system.name(f"chart_members{rule_index}_{position}"),
-                            (extent,),
-                            (
-                                *(chart, chart, chart, INT),
-                                quotient.members_type,
-                                chart,
-                                carrier,
-                                INT,
-                                carrier,
-                                INT,
-                                *((item,) * position),
-                            ),
-                            chart,
-                            outer if rule_index in rule_reads else pure,
+                            system.name(query),
+                            (extent,) if system.entries else (),
+                            (*((tokens_type,) if system.entries else ()), items),
+                            items,
+                            outer,
                         )
             entry = declare(
                 system.name("run"),
@@ -4779,7 +4802,7 @@ class _DeductionElaboration:
                 outer,
             )
         data_depths: tuple[tuple[_DataType, ComputationSignature], ...] = ()
-        if system.depth_cell[0] is not None:
+        if system.searched and system.depth_cell[0] is not None:
             declare(system.name("depth"), (), (item,), INT, pure)
             data_depths = tuple(
                 (
@@ -4790,15 +4813,6 @@ class _DeductionElaboration:
                 )
                 for data in system.data.values()
             )
-        normal_forms = tuple(
-            (
-                type_,
-                declare(
-                    system.term_names(type_, NORMAL_FORM), (), (type_,), type_, pure
-                ),
-            )
-            for type_ in normalized_types(system)
-        )
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
             (
@@ -4901,10 +4915,10 @@ class _DeductionElaboration:
                 (
                     context.equality(eq),
                     context.rendering(show),
-                    context.goal(goal),
-                    context.failure(failing),
                 )
             )
+            if goal is not None and failing is not None:
+                computations.extend((context.goal(goal), context.failure(failing)))
             computations.extend(
                 context.equality(signature, data.type) for data, signature in data_eqs
             )
@@ -4913,17 +4927,10 @@ class _DeductionElaboration:
                 for type_, layout, signature in layout_eqs
             )
             computations.extend(
-                context.order(signature, type_) for type_, signature in orders
-            )
-            computations.extend(
-                context.layout_order(signature, type_, layout)
-                for type_, layout, signature in layout_orders
-            )
-            computations.extend(
                 context.rendering(signature, data.type)
                 for data, signature in data_shows
             )
-            if system.depth_cell[0] is not None:
+            if system.searched and system.depth_cell[0] is not None:
                 computations.append(
                     context.depth_measure(signatures[system.name("depth")])
                 )
@@ -4931,10 +4938,6 @@ class _DeductionElaboration:
                     context.depth_measure(signature, data.type)
                     for data, signature in data_depths
                 )
-            computations.extend(
-                elaborate_normal_form(context, signature, type_)
-                for type_, signature in normal_forms
-            )
             if system.chained:
                 computations.append(
                     context.chain_count(signatures[system.name("count")])
@@ -5929,222 +5932,6 @@ class _Context:
             },
             false,
             *self.term_path("eq", compared),
-            system.field_layouts(compared).index(layout),
-            of=compared,
-        )
-        return self.computation(signature, (wanted, *ours, value), body)
-
-    def order(
-        self, signature: ComputationSignature, compared: TypeExpr
-    ) -> NamedComputation:
-        """The structural order of two items, or of two data values.
-
-        Constructors compare by their position in the family, and values of
-        one constructor by their fields from left to right: integers by
-        value, strings by code point, and items and data values by their own
-        structural order. Two values are at the same place exactly when they
-        are equal (`equality`). The code is shared between constructors as
-        the equality's is.
-
-        Parameters
-        ----------
-        signature : ComputationSignature
-            The computation's registered signature.
-        compared : TypeExpr
-            The item type or a data type.
-
-        Returns
-        -------
-        NamedComputation
-            The computation, ``-1``, ``0`` or ``1`` as the first value
-            precedes, equals or follows the second.
-        """
-        system = self.system
-        left = Local(name="left", type=compared)
-        right = Local(name="right", type=compared)
-        layouts = system.field_layouts(compared)
-
-        def compare(
-            position: int, symbol: str
-        ) -> Callable[[tuple[Local, ...]], Computation]:
-            """The branch of one constructor of the left value.
-
-            Parameters
-            ----------
-            position : int
-                The constructor's position in the family.
-            symbol : str
-                The constructor's symbol or label.
-
-            Returns
-            -------
-            Callable[[tuple[Local, ...]], Computation]
-                The branch body builder.
-            """
-            layout = layouts.index(tuple(system.field_types(symbol)))
-            return lambda fields: self.call(
-                system.term_names(compared, f"order{layout}"),
-                (
-                    _int(position),
-                    *(Var(local=field) for field in fields),
-                    Var(local=right),
-                ),
-            )
-
-        body = self.case(
-            Var(local=left),
-            INT,
-            {
-                symbol: compare(position, symbol)
-                for position, symbol in enumerate(system.term_constructors(compared))
-            },
-            lambda: Return(value=_int(0)),
-            *self.term_path("order", compared),
-            of=compared,
-        )
-        return self.computation(signature, (left, right), body)
-
-    def layout_order(
-        self,
-        signature: ComputationSignature,
-        compared: TypeExpr,
-        layout: tuple[TypeExpr, ...],
-    ) -> NamedComputation:
-        """How a constructor's application to given fields compares with a value.
-
-        Parameters
-        ----------
-        signature : ComputationSignature
-            The computation's registered signature.
-        compared : TypeExpr
-            The item type or a data type.
-        layout : tuple of TypeExpr
-            The field types of the given constructor.
-
-        Returns
-        -------
-        NamedComputation
-            The computation over the constructor's position in its family,
-            its fields, and the value.
-        """
-        system = self.system
-        wanted = Local(name="position", type=INT)
-        ours = tuple(
-            Local(name=f"field{index}", type=type_)
-            for index, type_ in enumerate(layout)
-        )
-        value = Local(name="value", type=compared)
-
-        def integers(left: Value, right: Value) -> Computation:
-            """Compare two integers.
-
-            Parameters
-            ----------
-            left, right : Value
-                The integers.
-
-            Returns
-            -------
-            Computation
-                ``-1``, ``0`` or ``1``.
-            """
-            return If(
-                condition=self.primitive("lt_int", left, right),
-                then=Return(value=_int(-1)),
-                otherwise=If(
-                    condition=self.primitive("gt_int", left, right),
-                    then=Return(value=_int(1)),
-                    otherwise=Return(value=_int(0)),
-                ),
-            )
-
-        def field_order(index: int, theirs: Local) -> Computation:
-            """Compare one field.
-
-            Parameters
-            ----------
-            index : int
-                The field.
-            theirs : Local
-                The value's field.
-
-            Returns
-            -------
-            Computation
-                ``-1``, ``0`` or ``1``.
-            """
-            left, right = Var(local=ours[index]), Var(local=theirs)
-            if layout[index] == INT:
-                return integers(left, right)
-            if layout[index] == STRING:
-                return Return(value=self.primitive("string_compare", left, right))
-            return self.call(system.term_names(layout[index], "order"), (left, right))
-
-        def fields_order(theirs: tuple[Local, ...], index: int) -> Computation:
-            """Compare the fields from an index on.
-
-            Parameters
-            ----------
-            theirs : tuple[Local, ...]
-                The value's fields.
-            index : int
-                The next field.
-
-            Returns
-            -------
-            Computation
-                The order of the first fields that differ, or ``0``.
-            """
-            if index == len(ours):
-                return Return(value=_int(0))
-            if index == len(ours) - 1:
-                return field_order(index, theirs[index])
-            return self.bind(
-                "first",
-                INT,
-                field_order(index, theirs[index]),
-                lambda first: If(
-                    condition=self.primitive("eq_int", Var(local=first), _int(0)),
-                    then=fields_order(theirs, index + 1),
-                    otherwise=Return(value=Var(local=first)),
-                ),
-            )
-
-        def against(
-            position: int, alike: bool
-        ) -> Callable[[tuple[Local, ...]], Computation]:
-            """The branch of one constructor of the value.
-
-            Parameters
-            ----------
-            position : int
-                The constructor's position in the family.
-            alike : bool
-                Whether it has the given field types.
-
-            Returns
-            -------
-            Callable[[tuple[Local, ...]], Computation]
-                The branch body builder.
-            """
-            by_position = integers(Var(local=wanted), _int(position))
-            if not alike:
-                return lambda _theirs: by_position
-            return lambda theirs: If(
-                condition=self.primitive("eq_int", Var(local=wanted), _int(position)),
-                then=fields_order(theirs, 0),
-                otherwise=by_position,
-            )
-
-        body = self.case(
-            Var(local=value),
-            INT,
-            {
-                symbol: against(position, tuple(system.field_types(symbol)) == layout)
-                for position, symbol in enumerate(system.term_constructors(compared))
-            },
-            lambda: Return(value=_int(0)),
-            *self.term_path("order", compared),
             system.field_layouts(compared).index(layout),
             of=compared,
         )
@@ -8301,22 +8088,16 @@ class _Context:
         bound: Value = Var(local=bindings[scope.bound])
         if width:
             bound = self.primitive("add_int", bound, _int(width))
+        # Shifting at the upper bound leaves a negative index untouched.
+        # Check both endpoints directly, including inside a vacuous rule.
         return self.bind(
-            "raised",
-            term.type,
+            "outside",
+            BOOL,
             self.operation(
-                operations.op(sort, "shift", variable),
-                Var(local=term),
-                bound,
-                _int(1),
+                operations.outside_scope(sort, variable), Var(local=term), bound
             ),
-            lambda raised: self.bind(
-                "in_scope",
-                BOOL,
-                self.same_term(Var(local=raised), Var(local=term), term.type),
-                lambda same: If(
-                    condition=Var(local=same), then=admitted, otherwise=rejected()
-                ),
+            lambda outside: If(
+                condition=Var(local=outside), then=rejected(), otherwise=admitted
             ),
         )
 

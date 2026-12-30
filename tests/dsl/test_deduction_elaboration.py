@@ -25,6 +25,7 @@ from quivers.dsl.modules import interpret_file, interpret_source
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
 from quivers.qiec import QiecModule, dumps, loads
 from quivers.qiec.execution import run_named
+from quivers.qiec.foreign import DeductionChart
 from quivers.qiec.module import validate_module
 from quivers.qiec.program_runtime import (
     deduction_item,
@@ -737,7 +738,7 @@ def test_a_premise_over_the_whole_span_is_computed_by_the_chart(semiring: str) -
         "rule bwd_app : span(I, J, Y), span(K, J, Bwd(X, Y))",
     ).replace("start=S, depth=6]", "start=S, depth=6, tolerance=0.0]")
     module = _module(source, semiring)
-    assert any(item.name == "AB.$chart_lexicon" for item in module.computations)
+    assert any(isinstance(item.foreign, DeductionChart) for item in module.handlers)
     for sentence in ("the dog runs", "the dog", "runs"):
         tokens = sentence.split()
         classic = float(_classic(source, "AB", semiring)(tokens).goal_weight())

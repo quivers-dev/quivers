@@ -121,6 +121,7 @@ from quivers.dsl.qiec_tooling import (
     qiec_surface_values,
     qualified_operation_signature,
     render_effect,
+    render_inferred_row,
     target_diagnostics,
 )
 from quivers.qiec import (
@@ -139,9 +140,8 @@ from quivers.qiec import (
     render_entry,
 )
 from quivers.qiec.checking import KernelRegistry
-from quivers.qiec.effects import render_row
 from quivers.qiec.entries import json_value
-from quivers.qiec.module import inferred_computation_type, validate_module
+from quivers.qiec.module import validate_module
 from quivers.qiec.names import split_module
 from quivers.transpile._api import UnsupportedConstruct
 
@@ -448,12 +448,26 @@ class ReplSession:
         analysis: ToolingAnalysis | None = None,
     ) -> ReplResponse:
         if analysis is None:
-            analysis = analyze_module(
-                module,
-                module_name=root_module_name(module, source_path),
-                file_path=str(source_path) if source_path is not None else "<repl>",
-                members=self._members,
-            )
+            try:
+                analysis = analyze_module(
+                    module,
+                    module_name=root_module_name(module, source_path),
+                    file_path=str(source_path) if source_path is not None else "<repl>",
+                    members=self._members,
+                )
+            except (CompileError, QiecDiagnosticError) as error:
+                self._last_diags = (
+                    Diagnostic(
+                        message=str(error),
+                        severity="error",
+                        line=error.line,
+                        col=error.col
+                        if isinstance(error, CompileError)
+                        else error.column,
+                        code=error.code,
+                    ),
+                )
+                return _resp("", self._last_diags)
         diags: list[Diagnostic] = [
             _violation_to_diag(v) for v in check_constraints(analysis.non_qiec_module)
         ]
@@ -2219,7 +2233,7 @@ class ReplSession:
         Returns
         -------
         str | None
-            The inferred row with the declared instances' names, after
+            The inferred row (`render_inferred_row`), after
             every call in the body is expanded to its callee's signature;
             ``None`` when no checked module holds the computation.
         """
@@ -2231,10 +2245,11 @@ class ReplSession:
         if self._qiec_registry is None:
             self._qiec_registry = validate_module(module)
         try:
-            inferred = inferred_computation_type(module, self._qiec_registry, name)
+            return render_inferred_row(
+                module, self._qiec_registry, name, self._module.spellings
+            )
         except KeyError:
             return None
-        return render_row(inferred.effects, self._qiec_registry.instance_names)
 
     def _demand_member(self, name: str) -> ReplResponse | None:
         """Check a generated member the loaded module does not name.

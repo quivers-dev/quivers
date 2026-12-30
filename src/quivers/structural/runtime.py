@@ -11,6 +11,7 @@ from weakref import WeakKeyDictionary
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceTable
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.builtins import compute_handler
@@ -1003,7 +1004,7 @@ def structural_runtime_provider(
     return types.with_(runtimes=tuple(runtimes))
 
 
-_HAS_STRUCTURAL: WeakKeyDictionary[QiecModule, bool] = WeakKeyDictionary()
+_HAS_STRUCTURAL: InstanceTable[QiecModule, bool] = InstanceTable()
 
 
 def structural_runtime_configuration(

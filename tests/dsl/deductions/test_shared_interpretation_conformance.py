@@ -206,7 +206,7 @@ def _measure(name: str, deduction: str, fold: str) -> str:
 define {name}(structure : {k}.Item, formula : Formula) : Int !{{}} =
     let facts = {k}.weighted_cons({k}.need(structure, formula), true, {k}.weighted_nil)
     let goal = {k}.proved(structure, formula)
-    let result <- {k}.Certificate.search(facts, goal, 40, 4000)
+    let result <- {k}.Certificate.search(facts, goal, 40, 4000, {k}.SearchOrder.Earliest)
     case result
         {k}.WitnessResult.Proved(proof) =>
             let replayed <- {k}.Certificate.check(facts, goal, proof)
@@ -320,7 +320,7 @@ def test_a_certificate_of_another_goal_does_not_replay(calculus: str) -> None:
 module Replay(K : Deduction[W = std.semiring.Boolean] extends Core)
     export define replay(structure : K.Item, own : Formula, asked : Formula) : Bool !{{}} =
         let facts = K.weighted_cons(K.need(structure, own), true, K.weighted_nil)
-        let result <- K.Certificate.search(facts, K.proved(structure, own), 40, 4000)
+        let result <- K.Certificate.search(facts, K.proved(structure, own), 40, 4000, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 let checked <- K.Certificate.check(facts, K.proved(structure, asked), proof)

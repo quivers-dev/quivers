@@ -41,14 +41,17 @@ the construct named.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import lru_cache
+from types import CodeType
 from typing import Literal, cast
 
 import torch
 
+from quivers.continuous.literal_precision import literal_precision, run_literal_dtype
 from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
 from quivers.qiec._affine_field import affine_field_locals
 from quivers.qiec._models import QiecModel
@@ -105,7 +108,111 @@ _STATEFUL: Level = 2
 type Literal_ = bool | int | float
 """A compile-time scalar."""
 
-_DOMAIN = NumberDomain()
+_DEFAULT_DOMAIN = NumberDomain()
+"""The numbers of a compiled value called outside a run."""
+
+
+@lru_cache(maxsize=None)
+def _domain_at(dtype: torch.dtype) -> NumberDomain:
+    """The numbers of a run at one working precision.
+
+    Parameters
+    ----------
+    dtype : torch.dtype
+        The precision.
+
+    Returns
+    -------
+    NumberDomain
+        The domain.
+    """
+    return NumberDomain.of(torch.empty((), dtype=dtype))
+
+
+#: A generated line that builds a number, at the working precision.
+_BUILDS_NUMBER = re.compile(r"\b(_domain|_real|_stack|_arange|_empty_states)\b")
+
+
+def _floating(values: Sequence[object]) -> Iterator[torch.dtype]:
+    """The floating dtypes of the tensors among a call's arguments.
+
+    Parameters
+    ----------
+    values : Sequence[object]
+        The arguments, a product of several as a tuple.
+
+    Yields
+    ------
+    torch.dtype
+        The dtype of each floating tensor, at any depth.
+    """
+    for value in values:
+        if isinstance(value, torch.Tensor):
+            if value.is_floating_point():
+                yield value.dtype
+        elif isinstance(value, tuple | list):
+            yield from _floating(value)
+
+
+def _precise[**P, R](run: Callable[P, R], source: str) -> Callable[P, R]:
+    """A compiled function that fixes a working precision where no run has one.
+
+    Parameters
+    ----------
+    run : Callable[P, R]
+        The compiled function.
+    source : str
+        Its source.
+
+    Returns
+    -------
+    Callable[P, R]
+        The function itself if it builds no number. Otherwise one that,
+        called outside a run, builds its numbers at the promotion of its
+        arguments' floating dtypes, or at double precision if it has none.
+    """
+    if _BUILDS_NUMBER.search(source) is None:
+        return run
+
+    @functools.wraps(run)
+    def precise(*values: P.args, **named: P.kwargs) -> R:
+        """Call the function at the run's precision, or at its arguments'.
+
+        Parameters
+        ----------
+        *values : P.args
+            The function's arguments.
+        **named : P.kwargs
+            Its named arguments.
+
+        Returns
+        -------
+        R
+            The function's result.
+        """
+        if run_literal_dtype() is not None:
+            return run(*values, **named)
+        dtypes = list(_floating(values))
+        dtype = functools.reduce(torch.promote_types, dtypes) if dtypes else None
+        with literal_precision(dtype or _DEFAULT_DOMAIN.real_dtype):
+            return run(*values, **named)
+
+    return precise
+
+
+def _domain() -> NumberDomain:
+    """The numbers of the run under way.
+
+    Returns
+    -------
+    NumberDomain
+        The domain at the run's working precision
+        (`quivers.continuous.literal_precision`), which a call made
+        outside a run sets from its arguments (`_precise`).
+    """
+    dtype = run_literal_dtype()
+    return _DEFAULT_DOMAIN if dtype is None else _domain_at(dtype)
+
 
 #: A generated line that reads the loop's index tensor ``i``.
 _READS_INDEX = re.compile(r"\bi\b")
@@ -498,13 +605,123 @@ def _select(tensor: torch.Tensor, index: torch.Tensor | int) -> torch.Tensor:
     return tensor[selector]
 
 
-def _stack(items: Sequence[torch.Tensor | float | int | bool]) -> torch.Tensor:
+def _as_entry(value: torch.Tensor | float) -> torch.Tensor | float:
+    """A scalar every entry of a table shares, as one of its entries.
+
+    Torch leaves a tensor of no axes out of an operation's dtype beside one
+    that has some. At a single entry both are scalars, and both weigh.
+
+    Parameters
+    ----------
+    value : torch.Tensor | float
+        The scalar.
+
+    Returns
+    -------
+    torch.Tensor | float
+        The scalar with an axis of one entry; a Python number unchanged.
+    """
+    return value[None] if isinstance(value, torch.Tensor) else value
+
+
+def _alike(
+    left: torch.Tensor, right: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The factors of a contraction, in the dtype of a product of their entries.
+
+    Parameters
+    ----------
+    left : torch.Tensor
+        The first factor.
+    right : torch.Tensor
+        The second factor.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The factors, unchanged where they share a dtype.
+    """
+    if left.dtype == right.dtype:
+        return left, right
+    dtype = torch.promote_types(left.dtype, right.dtype)
+    return left.to(dtype), right.to(dtype)
+
+
+def _add_product(
+    base: torch.Tensor | float,
+    left: torch.Tensor | float,
+    right: torch.Tensor | float,
+    sign: int,
+) -> torch.Tensor | float:
+    """A sum with a product, or a difference, as one call where that is the same.
+
+    Parameters
+    ----------
+    base : torch.Tensor | float
+        The term that is not the product.
+    left : torch.Tensor | float
+        The product's first factor.
+    right : torch.Tensor | float
+        Its second factor.
+    sign : int
+        ``1`` for the sum and ``-1`` for the difference.
+
+    Returns
+    -------
+    torch.Tensor | float
+        The result, the product rounded in the dtype of its own factors.
+    """
+    if (
+        isinstance(base, torch.Tensor)
+        and isinstance(left, torch.Tensor)
+        and isinstance(right, torch.Tensor)
+        and base.dtype == left.dtype == right.dtype
+    ):
+        return torch.addcmul(base, left, right, value=sign)
+    return base + left * right if sign > 0 else base - left * right
+
+
+def _add_scaled(
+    base: torch.Tensor | float, scale: float, value: torch.Tensor | float
+) -> torch.Tensor | float:
+    """A sum with a literal multiple, as one call where that is the same.
+
+    Parameters
+    ----------
+    base : torch.Tensor | float
+        The term that is not the multiple.
+    scale : float
+        The literal.
+    value : torch.Tensor | float
+        What it multiplies.
+
+    Returns
+    -------
+    torch.Tensor | float
+        The result, the multiple rounded in the dtype of ``value``.
+    """
+    if (
+        isinstance(base, torch.Tensor)
+        and isinstance(value, torch.Tensor)
+        and base.dtype == value.dtype
+    ):
+        return torch.add(base, value, alpha=scale)
+    return base + scale * value
+
+
+def _stack(
+    items: Sequence[torch.Tensor | float | int | bool],
+    real: torch.dtype | None = None,
+) -> torch.Tensor:
     """Stack entries along a new leading axis, numbers read as scalars.
 
     Parameters
     ----------
     items : Sequence[torch.Tensor | float | int | bool]
         The entries, of one shape.
+    real : torch.dtype | None
+        The dtype of real numbers with no tensor beside them, or ``None``
+        for that of the run under way.
 
     Returns
     -------
@@ -513,7 +730,7 @@ def _stack(items: Sequence[torch.Tensor | float | int | bool]) -> torch.Tensor:
     """
     tensors = [item for item in items if isinstance(item, torch.Tensor)]
     if not tensors:
-        return torch.tensor(list(items), dtype=_literal_dtype(items))
+        return torch.tensor(list(items), dtype=_literal_dtype(items, real))
     reference = tensors[0]
     return torch.stack(
         [
@@ -530,13 +747,18 @@ def _stack(items: Sequence[torch.Tensor | float | int | bool]) -> torch.Tensor:
     )
 
 
-def _literal_dtype(items: Sequence[torch.Tensor | float | int | bool]) -> torch.dtype:
+def _literal_dtype(
+    items: Sequence[torch.Tensor | float | int | bool],
+    real: torch.dtype | None = None,
+) -> torch.dtype:
     """The dtype the machine gives a tensor of literal numbers.
 
     Parameters
     ----------
     items : Sequence[torch.Tensor | float | int | bool]
         The numbers.
+    real : torch.dtype | None
+        The dtype of a real number, or ``None`` for that of the run under way.
 
     Returns
     -------
@@ -547,7 +769,7 @@ def _literal_dtype(items: Sequence[torch.Tensor | float | int | bool]) -> torch.
         return torch.bool
     if all(isinstance(item, int) for item in items):
         return torch.int64
-    return _DOMAIN.dtype("real")
+    return real or _domain().dtype("real")
 
 
 def _empty_states(initial: torch.Tensor | float | int | bool) -> torch.Tensor:
@@ -584,7 +806,7 @@ def _arange(count: int) -> torch.Tensor:
     torch.Tensor
         An ``int64`` vector.
     """
-    return torch.arange(count, dtype=_DOMAIN.dtype("integer"))
+    return torch.arange(count, dtype=_domain().dtype("integer"))
 
 
 def _decide(condition: torch.Tensor) -> bool:
@@ -622,10 +844,10 @@ def _real(value: Literal_) -> torch.Tensor:
         The tensor.
     """
     if isinstance(value, bool):
-        return _DOMAIN.number("truth", value)
+        return _domain().number("truth", value)
     if isinstance(value, int):
-        return _DOMAIN.number("integer", value)
-    return _DOMAIN.number("real", value)
+        return _domain().number("integer", value)
+    return _domain().number("real", value)
 
 
 class _Compiler:
@@ -635,10 +857,21 @@ class _Compiler:
     ----------
     loop : Loop | None
         The loop, or ``None`` for a value, which has no state and no index.
+    fixed : bool
+        Whether the code is for one working precision, at which its numbers
+        are built before the function is defined and not in its calls.
+    uniform : bool
+        Whether every floating tensor it reads has the working precision, so
+        that no operation meets two dtypes.
     """
 
-    def __init__(self, loop: Loop | None) -> None:
+    def __init__(
+        self, loop: Loop | None, *, fixed: bool = False, uniform: bool = False
+    ) -> None:
         self.loop = loop
+        self.fixed = fixed
+        self.uniform = uniform
+        self.numbers: list[str] = []
         self.state: Local | None = None
         self.index: Local | None = None
         if loop is not None:
@@ -647,13 +880,18 @@ class _Compiler:
             "torch": torch,
             "_check_rows": _check_rows,
             "_select": _select,
+            "_as_entry": _as_entry,
+            "_alike": _alike,
+            "_add_product": _add_product,
+            "_add_scaled": _add_scaled,
             "_stack": _stack,
             "_fields": _fields,
             "_entries": _entries,
             "_empty_states": _empty_states,
             "_arange": _arange,
             "_decide": _decide,
-            "_DOMAIN": _DOMAIN,
+            "_domain": _domain,
+            "_real": _real,
             "_scan_pays": scan_pays,
             "_run_recurrence": run_recurrence,
             "_constant_scalar_fold": constant_scalar_fold,
@@ -708,6 +946,39 @@ class _Compiler:
             self.constants[id(value)] = name
             self.namespace[name] = value
         return name
+
+    def number(self, text: str) -> str:
+        """The name of a number the generated code builds from literals alone.
+
+        Parameters
+        ----------
+        text : str
+            The expression that builds it.
+
+        Returns
+        -------
+        str
+            Its name.
+        """
+        name = self.fresh("k")
+        (self.numbers if self.fixed else self.entry).append(f"{name} = {text}")
+        return name
+
+    def as_entry(self, text: str) -> str:
+        """The text of a scalar the entries of a table share, as an entry.
+
+        Parameters
+        ----------
+        text : str
+            The scalar's text.
+
+        Returns
+        -------
+        str
+            A call of `_as_entry`, or the scalar itself where it cannot
+            differ in dtype from the tensors beside it.
+        """
+        return text if self.uniform else f"_as_entry({text})"
 
     # -- staging -------------------------------------------------------------
 
@@ -773,6 +1044,9 @@ class _Compiler:
         str
             Its text, a literal number read as a tensor of its kind.
         """
+        if isinstance(code.literal, float):
+            # A real takes the precision of the run the code is called in.
+            return self.number(f"_real({code.literal!r})")
         if code.literal is not None:
             return self.constant(_real(code.literal))
         return code.text
@@ -1005,13 +1279,21 @@ class _Compiler:
         list[str]
             Each operand's text, indexed with ``None`` where it lacks a
             batch axis or element axes, so that broadcasting aligns it.
+            An operation on tables is one on their entries, so the dtype of
+            its result is that of the operation on one entry of each, where
+            every operand is a scalar and weighs alike. A literal stays a
+            Python number, which takes the dtype of the operand beside it.
         """
         texts: list[str] = []
+        arrays = any(code.literal is None and code.rank for code in codes)
         for code in codes:
             if code.literal is not None:
                 texts.append(code.text)
                 continue
             own = code.rank or 0
+            if not own and not code.axes and (axes or arrays):
+                texts.append(self.as_entry(code.text))
+                continue
             if not code.axes or (code.axes == axes and own == rank):
                 texts.append(code.text)
                 continue
@@ -1062,6 +1344,12 @@ class _Compiler:
         axes = _union(arguments, ctx)
         if operator is not None:
             left, right = arguments
+            if isinstance(left.literal, float) and isinstance(right.literal, float):
+                # Neither has a value beside it to take a dtype from, so the
+                # result is a number of the run's precision, no literal.
+                a, b = self.operand(left), self.operand(right)
+                name = self.number(f"({a} {operator} {b})")
+                return _Code(name, _INVARIANT, rank=rank)
             if left.literal is not None and right.literal is not None:
                 try:
                     folded = _FOLD[operator](left.literal, right.literal)
@@ -1082,8 +1370,15 @@ class _Compiler:
             return _Code(self.bind(f"(-{operand.text})", level, ctx), level, axes, rank)
         builtin = PRIMITIVE_BUILTINS.get(name)
         texts = self.aligned(arguments, rank, axes)
+        # A literal argument is a number of the run's precision, one of the
+        # operands of the function at each entry.
+        shared = bool(axes) or any(code.rank for code in arguments)
         texts = [
-            self.operand(code) if code.literal is not None else text
+            text
+            if code.literal is None
+            else self.as_entry(self.operand(code))
+            if shared
+            else self.operand(code)
             for code, text in zip(arguments, texts, strict=True)
         ]
         if builtin in _TORCH_UNARY and len(arguments) == 1:
@@ -1094,7 +1389,7 @@ class _Compiler:
             implementation = IMPLEMENTATIONS.get(name)
             if implementation is None:
                 raise LoopRefused(f"a compiled loop has no form for `{name}`")
-            text = f"{self.constant(implementation)}(_DOMAIN, {', '.join(texts)})"
+            text = f"{self.constant(implementation)}(_domain(), {', '.join(texts)})"
         return _Code(self.bind(text, level, ctx), level, axes, rank)
 
     def fused(
@@ -1104,7 +1399,8 @@ class _Compiler:
 
         ``a + b * c`` is ``torch.addcmul(a, b, c)``, or ``torch.add(a, c,
         alpha=b)`` when ``b`` is a literal; ``a - b * c`` the same with
-        the product negated.
+        the product negated. Operands of different dtypes take two calls,
+        since one call would round the product as it does the sum.
 
         Parameters
         ----------
@@ -1157,13 +1453,18 @@ class _Compiler:
             literal = factors[0].literal
             if literal is not None:
                 scale = -literal if subtract else literal
-                text = f"torch.add({texts[0]}, {texts[2]}, alpha={scale!r})"
+                text = (
+                    f"torch.add({texts[0]}, {texts[2]}, alpha={scale!r})"
+                    if self.uniform
+                    else f"_add_scaled({texts[0]}, {scale!r}, {texts[2]})"
+                )
             else:
-                call = "torch.addcmul"
-                if subtract:
-                    text = f"{call}({texts[0]}, {texts[1]}, {texts[2]}, value=-1)"
-                else:
-                    text = f"{call}({texts[0]}, {texts[1]}, {texts[2]})"
+                sign = -1 if subtract else 1
+                text = (
+                    f"torch.addcmul({', '.join(texts)}, value={sign})"
+                    if self.uniform
+                    else f"_add_product({', '.join(texts)}, {sign})"
+                )
             return _Code(self.bind(text, level, ctx), level, axes, rank)
         return None
 
@@ -1474,8 +1775,7 @@ class _Compiler:
         """
         if all(item.literal is not None for item in items):
             data = [cast(Literal_, item.literal) for item in items]
-            constant = torch.tensor(data, dtype=_literal_dtype(data))
-            return _Code(self.constant(constant), _INVARIANT, rank=rank)
+            return _Code(self.number(f"_stack({data!r})"), _INVARIANT, rank=rank)
         axes = _union(items, ctx)
         if axes:
             texts = self.aligned(items, rank - 1, axes)
@@ -1591,7 +1891,7 @@ class _Compiler:
             for axis in order
             if axis != binder and (axis in left.axes or axis in right.axes)
         )
-        text = _contract(left, right, binder, out_axes, letters)
+        text = _contract(left, right, binder, out_axes, letters, self.uniform)
         return _Code(self.bind(text, level, ctx), level, out_axes, 0)
 
     def comprehension(self, value: Comprehension, level: Level, ctx: _Context) -> _Code:
@@ -2342,6 +2642,7 @@ def _contract(
     summed: Local,
     out_axes: tuple[Local, ...],
     letters: Mapping[Local, str],
+    uniform: bool,
 ) -> str:
     """The call contracting two batched scalars over one axis.
 
@@ -2355,6 +2656,8 @@ def _contract(
         The axes of the result.
     letters : Mapping[Local, str]
         A subscript letter per axis.
+    uniform : bool
+        Whether the factors have one dtype.
 
     Returns
     -------
@@ -2363,9 +2666,12 @@ def _contract(
         whose axes are in order, ``torch.einsum`` otherwise.
     """
     l_axes, r_axes = left.axes, right.axes
+    factors = f"{left.text}, {right.text}"
+    if not uniform:
+        factors = f"*_alike({factors})"
     if l_axes[-1:] == (summed,) and r_axes == (summed,):
         if out_axes == l_axes[:-1]:
-            return f"torch.matmul({left.text}, {right.text})"
+            return f"torch.matmul({factors})"
     if (
         len(l_axes) == 2
         and l_axes[1] == summed
@@ -2373,10 +2679,10 @@ def _contract(
         and r_axes[0] == summed
         and out_axes == (l_axes[0], r_axes[1])
     ):
-        return f"torch.matmul({left.text}, {right.text})"
+        return f"torch.matmul({factors})"
     if l_axes == (summed,) and len(r_axes) == 2 and r_axes[0] == summed:
         if out_axes == (r_axes[1],):
-            return f"torch.matmul({left.text}, {right.text})"
+            return f"torch.matmul({factors})"
     spec = (
         "".join(letters[axis] for axis in l_axes)
         + ","
@@ -2384,7 +2690,7 @@ def _contract(
         + "->"
         + "".join(letters[axis] for axis in out_axes)
     )
-    return f"torch.einsum({spec!r}, {left.text}, {right.text})"
+    return f"torch.einsum({spec!r}, {factors})"
 
 
 class CompiledLoop:
@@ -2507,7 +2813,7 @@ def _compiled(text: str) -> CompiledLoop:
     namespace = dict(compiler.namespace)
     exec(compile(source, "<compiled loop>", "exec"), namespace)  # noqa: S102
     run = cast(Callable[..., torch.Tensor], namespace["run"])
-    return CompiledLoop(run, free, source)
+    return CompiledLoop(_precise(run, source), free, source)
 
 
 def loop_free_names(loop: Loop) -> tuple[str, ...]:
@@ -2716,6 +3022,63 @@ def _entry(fields: _Table, row: int) -> _Table:
     return cast(torch.Tensor, fields)[row]
 
 
+class FixedForms:
+    """A compiled function's forms at one working precision.
+
+    A caller that applies a function many times, as an integrator does its
+    field, takes the form once. Its numbers are built then, and where every
+    tensor has the working precision its calls compare no dtypes.
+
+    Parameters
+    ----------
+    parameter : Local
+        The function's parameter.
+    body : Value
+        Its body.
+    """
+
+    __slots__ = ("parameter", "body", "forms")
+
+    def __init__(self, parameter: Local, body: Value) -> None:
+        self.parameter = parameter
+        self.body = body
+        self.forms: dict[bool, tuple[CodeType, dict[str, object]]] = {}
+
+    def __call__(self, precision: torch.dtype, uniform: bool) -> Callable[..., object]:
+        """The function at a working precision.
+
+        Parameters
+        ----------
+        precision : torch.dtype
+            The working precision.
+        uniform : bool
+            Whether every floating tensor it will read has that dtype.
+
+        Returns
+        -------
+        Callable[..., object]
+            ``run(argument, *free)``.
+        """
+        if uniform not in self.forms:
+            compiler = _Compiler(None, fixed=True, uniform=uniform)
+            source, _ = compiler.compile_value(self.parameter, self.body)
+            text = "\n".join((*compiler.numbers, source))
+            code = compile(text, "<compiled function>", "exec")
+            self.forms[uniform] = code, compiler.namespace
+        code, names = self.forms[uniform]
+        domain = _domain_at(precision)
+        namespace = {
+            **names,
+            "_domain": lambda: domain,
+            "_stack": functools.partial(_stack, real=precision),
+        }
+        # The function outlives this call, and may be differentiated in one
+        # to come.
+        with literal_precision(precision), torch.inference_mode(False):
+            exec(code, namespace)  # noqa: S102
+        return cast(Callable[..., object], namespace["run"])
+
+
 class CompiledValue:
     """A pure value, or a pure function, compiled to torch calls.
 
@@ -2734,9 +3097,12 @@ class CompiledValue:
         when both are identified in the checked function body.
     scalar_program : ScalarFieldProgram or None
         The arithmetic program of a supported scalar vector field.
+    at : FixedForms or None
+        A function's form at a working precision, for a caller that applies
+        it many times; ``None`` for a value.
     """
 
-    __slots__ = ("run", "free", "source", "affine_parameters", "scalar_program")
+    __slots__ = ("run", "free", "source", "affine_parameters", "scalar_program", "at")
 
     def __init__(
         self,
@@ -2745,7 +3111,9 @@ class CompiledValue:
         source: str,
         affine_parameters: tuple[int, int] | None = None,
         scalar_program: ScalarFieldProgram | None = None,
+        at: FixedForms | None = None,
     ) -> None:
+        self.at = at
         self.run = run
         self.free = free
         self.source = source
@@ -2841,4 +3209,5 @@ def _compiled_value(text: str) -> CompiledValue:
     if affine is not None and all(name in free for name in affine):
         positions = (free.index(affine[0]), free.index(affine[1]))
     scalar = None if parameter is None else scalar_field_program(source, parameter.type)
-    return CompiledValue(run, free, source, positions, scalar)
+    at = None if parameter is None else FixedForms(parameter, cast(Value, body))
+    return CompiledValue(_precise(run, source), free, source, positions, scalar, at)

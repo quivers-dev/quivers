@@ -11,6 +11,7 @@ import random
 import pytest
 import torch
 
+from quivers._aten_graph import record_graph
 from quivers.continuous._closed_probability import _ValidatedCategorical
 from quivers.continuous.family_spec import FAMILY_REGISTRY
 from quivers.qiec.distributions import ReferenceBackend
@@ -170,6 +171,66 @@ def test_tied_maximum_weights_keep_second_derivatives_and_logits_zero_support():
         torch.autograd.grad(distribution.log_prob(torch.tensor(0)), logits)[0],
         torch.tensor([0.5, 0.0, -0.5], dtype=torch.double),
     )
+
+
+def test_logits_normalize_to_the_density_torch_gives():
+    logits = torch.tensor(
+        [[[0.3, -2.0, 1.1], [700.0, -700.0, 699.0]]],
+        dtype=torch.double,
+        requires_grad=True,
+    )
+    target = torch.tensor([[2, 0]])
+
+    def score(value):
+        return _ValidatedCategorical(logits=value).log_prob(target)
+
+    def expected(value):
+        return torch.distributions.Categorical(logits=value).log_prob(target)
+
+    torch.testing.assert_close(score(logits), expected(logits))
+    torch.testing.assert_close(
+        torch.func.jacrev(score)(logits), torch.func.jacrev(expected)(logits)
+    )
+    torch.testing.assert_close(
+        torch.func.vmap(score)(logits[None]), expected(logits)[None]
+    )
+    assert torch.autograd.gradcheck(score, (logits,))
+    assert torch.autograd.gradgradcheck(score, (logits,))
+
+
+@pytest.mark.parametrize(
+    "row",
+    [[0.0, torch.nan], [0.0, torch.inf], [-torch.inf, -torch.inf]],
+)
+def test_logits_without_a_law_are_refused_as_torch_refuses_them(row):
+    logits = torch.tensor([[0.0, 1.0], row])
+    for law in (torch.distributions.Categorical, _ValidatedCategorical):
+        with pytest.raises(ValueError, match="parameter logits"):
+            law(logits=logits)
+        assert not law(logits=logits, validate_args=False)._validate_args
+
+
+def test_accepted_logits_leave_the_validation_of_a_point_as_it_was():
+    logits = torch.tensor([[0.0, 1.0]])
+    for law in (torch.distributions.Categorical, _ValidatedCategorical):
+        for checked in (True, False):
+            assert law(logits=logits, validate_args=checked)._validate_args is checked
+        assert law(logits=logits)._validate_args
+        with pytest.raises(ValueError):
+            law(logits=logits).log_prob(torch.tensor([2]))
+
+
+def test_a_recorded_score_checks_the_logits_of_every_call():
+    def score(value):
+        return (_ValidatedCategorical(logits=value).log_prob(torch.tensor(0)),)
+
+    graph, _ = record_graph(score, [torch.tensor([0.0, 1.0])])
+    given = torch.tensor([3.0, -torch.inf])
+    replayed = graph.run([given])
+    assert replayed is not None
+    assert torch.equal(replayed[0], given.log_softmax(-1)[0])
+    for bad in (torch.nan, torch.inf):
+        assert graph.run([torch.tensor([0.0, bad])]) is None
 
 
 @pytest.mark.parametrize(

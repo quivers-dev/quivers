@@ -45,6 +45,7 @@ from quivers.inference.mcmc import (
     PotentialFn,
 )
 from quivers.diagnostics import ess as effective_sample_size
+from quivers.inference.mcmc.hmc import MassMatrixKind
 from quivers.inference.registry import LatentRegistry
 
 
@@ -440,6 +441,48 @@ _FIXED_SEED_TOLERANCE = 1e-8
 
 
 @pytest.mark.usefixtures("_double_precision")
+@pytest.mark.parametrize("metric", ["diagonal", "dense"])
+def test_a_chain_does_not_depend_on_the_coordinates(metric: MassMatrixKind) -> None:
+    """A linear change of coordinates carried by the metric changes no tree.
+
+    A chain on ``N(0, S)`` with inverse metric ``W`` and one on
+    ``N(0, A S A')`` with ``A W A'`` draw the same momenta in their own
+    coordinates, so from one seed the second is ``A`` times the first,
+    transition by transition, with trees of the same depth.
+    """
+    change = (
+        torch.diag(torch.tensor([0.05, 1.0, 40.0]))
+        if metric == "diagonal"
+        else torch.tensor([[0.05, 0.0, 0.0], [0.4, 1.0, 0.0], [-3.0, 8.0, 40.0]])
+    )
+    weights = torch.tensor([1.5, 0.7, 1.0])
+    chains = []
+    for matrix in (torch.eye(3), change):
+        model = _gaussian_program(matrix @ _DENSE.double() @ matrix.T)
+        registry = LatentRegistry.from_model(model, set())
+        potential = PotentialFn(model, registry, torch.zeros(1, 1), {})
+        kernel = NUTSKernel(step_size=0.3, mass_matrix=metric)
+        kernel._set_generator(torch.Generator().manual_seed(5))
+        start = matrix @ torch.tensor([0.3, -0.2, 0.5])
+        state = kernel.init(registry, model, torch.zeros(1, 1), {}, start)
+        assert kernel._mass is not None
+        inverse = matrix @ torch.diag(weights) @ matrix.T
+        kernel._mass.set_inverse(
+            inverse.diagonal() if metric == "diagonal" else inverse
+        )
+        depths, positions = [], []
+        for _ in range(20):
+            state = kernel.step(state, potential)
+            depths.append(state.stats["tree_depth"])
+            positions.append(torch.linalg.solve(matrix, state.position))
+        chains.append((depths, torch.stack(positions)))
+    (depths, positions), (changed_depths, changed_positions) = chains
+    assert changed_depths == depths
+    assert len(set(depths)) > 1
+    assert torch.allclose(changed_positions, positions, rtol=0.0, atol=1e-4)
+
+
+@pytest.mark.usefixtures("_double_precision")
 @pytest.mark.parametrize(
     ("kernel", "mu", "tau", "step_size"),
     [
@@ -462,18 +505,18 @@ _FIXED_SEED_TOLERANCE = 1e-8
         (
             NUTSKernel(max_tree_depth=4, mass_matrix="dense"),
             [
-                0.3040881178805937,
-                0.2970807877991641,
-                0.3039251892883055,
-                0.3169293756794823,
+                0.2966358545646042,
+                0.6135329045423448,
+                0.6025245102678725,
+                0.6241455401308849,
             ],
             [
-                0.9754264376695655,
-                0.9966324679450695,
-                1.0017816468967673,
-                1.0416156575948803,
+                1.0796647558184806,
+                0.8438307524662899,
+                0.8219130536720375,
+                0.7889959529708727,
             ],
-            0.13978354773399873,
+            0.18837225897441692,
         ),
     ],
     ids=["hmc-diagonal", "nuts-dense"],

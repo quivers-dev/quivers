@@ -912,7 +912,7 @@ def _axis_kernel(
         surface=surface,
         spellings=_SPELLINGS.get(name, {}),
         positions=_positions_along(operator, "") if positional else None,
-        exact=positional,
+        exact=positional or operator == "median",
     )
 
 

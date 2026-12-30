@@ -224,7 +224,7 @@ OWN_PROGRAM = (
     + """
 object Once : FinSet 1
 
-program own() : Once -> Once
+program own() : Once -> Real 1
     let u <- draw()
     return u
 
@@ -243,7 +243,7 @@ DRAWING_IMPORTER = """import lender as L
 
 object Once : FinSet 1
 
-program imported() : Once -> Once
+program imported() : Once -> Real 1
     let u <- L.draw()
     return u
 

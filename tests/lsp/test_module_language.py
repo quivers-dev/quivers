@@ -111,3 +111,16 @@ def test_hover_names_the_module_and_the_declaring_line(tmp_path: Path) -> None:
     assert body is not None
     assert "`worlds.Discourse#W.holds`" in body
     assert "define holds(n : Int) : Bool !{}" in body
+
+
+def test_an_instance_of_a_functor_is_checked_without_an_import(
+    tmp_path: Path,
+) -> None:
+    """A document that imports and exports nothing has its modules checked."""
+    _, doc, file = _open(tmp_path)
+    assert doc.diagnostics == []
+    broken = SOURCE.replace("return 2 * half == n", "return 2 * half + n")
+    doc.update(source=broken, version=2)
+    assert [(item.line, item.message) for item in doc.diagnostics] == [
+        (5, "computation body returns Int, expected Bool")
+    ]

@@ -35,6 +35,7 @@ import random
 from typing import Protocol
 
 from quivers._values import HeldValue
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
@@ -1022,6 +1023,7 @@ class _FamilyTable:
         self.generators: dict[TypeExpr, FamilyGenerator] = {}
         self._reached: dict[TypeApplication, frozenset[TypeApplication]] = {}
         self._groups: dict[TypeApplication, frozenset[TypeApplication]] = {}
+        self._held = HeldTypes(self._opened)
         self._heights: dict[TypeApplication, dict[str, int]] = {}
 
     def family(self, type_: TypeApplication) -> FamilyDecl | None:
@@ -1045,6 +1047,36 @@ class _FamilyTable:
             ),
             None,
         )
+
+    def _opened(self, type_: TypeApplication) -> OpenedFamily | None:
+        """The family an applied type is an instance of, with its constructors.
+
+        Parameters
+        ----------
+        type_ : TypeApplication
+            The type.
+
+        Returns
+        -------
+        OpenedFamily | None
+            The family, with no constructors when its values are not built
+            from them, or ``None`` for any other type.
+        """
+        family = self.family(type_)
+        if family is None:
+            return None
+        constructors = tuple(
+            item
+            for item in self.evaluator.module.constructors
+            if item.id in family.constructors
+        )
+        if (
+            not family.closed
+            or family.indices
+            or any(item.telescope for item in constructors)
+        ):
+            constructors = ()
+        return OpenedFamily(family=family, constructors=constructors)
 
     def generator(self, type_: TypeApplication) -> FamilyGenerator | None:
         """The generator of a family instance.
@@ -1188,7 +1220,9 @@ class _FamilyTable:
         ------
         GenerationError
             If a family holds ever larger instances of itself, so that they
-            are infinitely many.
+            are infinitely many. A family that merely holds itself, or one
+            that is met again at a larger argument without holding itself,
+            has finitely many.
         """
         known = self._reached.get(type_)
         if known is not None:
@@ -1203,9 +1237,10 @@ class _FamilyTable:
                 for instance in instances:
                     if instance in found:
                         continue
-                    if any(
+                    if self._held.holds_ever_larger(instance) and any(
                         earlier.constructor == instance.constructor
-                        and _extent(instance) > _extent(earlier)
+                        and earlier != instance
+                        and _extent(instance) >= _extent(earlier)
                         for earlier in (*path, current)
                     ):
                         name = instance.constructor.name

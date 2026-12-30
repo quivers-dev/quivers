@@ -22,9 +22,11 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.modules import MODULE_STATEMENT_TYPES
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
@@ -41,7 +43,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 
 
-class SignatureConstraint(dx.TaggedUnion, discriminator="kind"):
+class SignatureConstraint(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A sharing constraint refining a signature."""
 
 
@@ -89,7 +91,7 @@ class AlphabetSharing(SignatureConstraint):
     kind: Literal["alphabet_sharing"] = "alphabet_sharing"
 
 
-class SignatureExpr(dx.Model):
+class SignatureExpr(SettledModel):
     """A signature reference refined by sharing constraints.
 
     Exactly one of ``base`` and ``core`` is given.
@@ -137,7 +139,7 @@ class SignatureExpr(dx.Model):
             raise ValueError("a deduction bound takes no sharing constraints")
 
 
-class ModuleExpr(dx.TaggedUnion, discriminator="kind"):
+class ModuleExpr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A module expression: a path, an application, or a sealing."""
 
 
@@ -198,7 +200,7 @@ class ModuleSeal(ModuleExpr):
     kind: Literal["module_seal"] = "module_seal"
 
 
-class ModuleParameter(dx.Model):
+class ModuleParameter(SettledModel):
     """One parameter of a functor or of a computation.
 
     Attributes
@@ -221,7 +223,7 @@ class ModuleParameter(dx.Model):
     col: int = 0
 
 
-class LawDecl(dx.Model):
+class LawDecl(SettledModel):
     """A law of a signature: ``name : lhs = rhs [when guard] [within tolerance]``.
 
     The sides, the guard and the tolerance are value expressions in the
@@ -624,12 +626,24 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
 """Module-language statements, which static interpretation consumes."""
 
 
+INTERPRETED_STATEMENT_TYPES: tuple[type[Statement], ...] = (
+    *MODULE_STATEMENT_TYPES,
+    *MODULE_LANGUAGE_STATEMENT_TYPES,
+    QiecFamilySpec,
+)
+"""Every statement a flat run-time program is without.
+
+A family with no constructors is among them: an abstract one is a
+signature's item, and a defined one is a name for the type it equals."""
+
+
 __all__ = [
     "AlphabetSpec",
     "RelationSpec",
     "DeductionSpec",
     "DistributionSpec",
     "ImplicitDecl",
+    "INTERPRETED_STATEMENT_TYPES",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "ModuleApplication",
     "ModuleDecl",

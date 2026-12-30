@@ -90,7 +90,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("composition_decl", "name"): "composition",
     ("index_decl", "name"): "index",
     ("index_map_decl", "name"): "index_map",
-    ("qiec_index_constructor", "name"): "constructor",
+    ("qiec_index_constructor", "name"): "index_constructor",
     ("indexed_family_decl", "name"): "family",
     ("qiec_constructor_decl", "name"): "constructor",
     ("effect_decl", "name"): "effect",
@@ -122,6 +122,11 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("semiring_decl", "name"): "semiring",
 }
 """Positions declaring a module-level name, mapped to the declaration kind."""
+
+CONSTRUCTOR_KINDS: frozenset[str] = frozenset({"constructor", "index_constructor"})
+"""The kinds of a constructor: of a family or a syntax, whose applications
+are values, and of an index sort, whose applications are static terms that
+the arguments of a type may hold."""
 
 VALUE_DECLARATION_KINDS: frozenset[str] = frozenset(
     {"morphism", "define", "contraction", "program", "object", "category"}
@@ -210,6 +215,17 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_indexed_weight", "indices"),
         ("relation_label", "<child>"),
         ("relation_offset", "base"),
+        ("relation_offset", "offset"),
+        ("relation_range", "low"),
+        ("relation_range", "high"),
+        ("relation_vector_domain", "extent"),
+        ("relation_call", "arguments"),
+        ("relation_product", "left"),
+        ("relation_product", "right"),
+        ("relation_component", "index"),
+        ("relation_component", "vector"),
+        ("relation_vector", "elements"),
+        ("relation_term_group", "term"),
         # a string graph's fixed word names symbols of its variable's
         # alphabet, which no module scope binds either
         ("string_graph_observation", "symbols"),
@@ -405,6 +421,36 @@ INSTANCE_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
 ``request`` position. Instances are named apart from the module's other
 declarations, so such a position reads a name only as an instance."""
 
+TYPE_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("qiec_type_name", "name"),
+        ("qiec_type_application", "constructor"),
+        ("constructor_argument", "sort"),
+        ("deriving_decl", "family"),
+        ("object_atom", "<child>"),
+        ("object_effect_apply", "effect"),
+        ("object_features", "atom"),
+    }
+)
+"""Reference positions that name a type, or a static term where a type's
+argument is written. Types and the constructors of values are named apart, so
+such a position reads no value constructor."""
+
+CALLEE_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("family_call_arg", "family"),
+        ("let_call", "func"),
+        ("morphism_call", "callee"),
+        ("morphism_init_family", "family"),
+        ("option_call", "func"),
+        ("qiec_call_computation", "callee"),
+        ("qiec_constructor_pattern", "constructor"),
+        ("qiec_constructor_value", "constructor"),
+    }
+)
+"""Reference positions that name what is applied to values. A type is applied
+to static arguments alone, so such a position reads no family of types."""
+
 OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("notation_decl", "syntax"),
@@ -525,6 +571,10 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_join_recipe", "source"),
         ("relation_projection_recipe", "source"),
         ("relation_tape_decl", "alphabet"),
+        ("relation_decl", "template"),
+        ("relation_decl", "actuals"),
+        ("relation_vector_domain", "alphabet"),
+        ("relation_call", "function"),
         ("relation_guard_member", "set"),
         ("relation_indexed_weight", "name"),
         ("relation_schema_binder", "domain"),
@@ -772,6 +822,44 @@ class Occurrence(dx.Model):
             The segments, outermost first.
         """
         return tuple(self.text.split("."))
+
+
+def admits_kinds(occurrence: Occurrence, kinds: Iterable[str]) -> bool:
+    """Whether a token's position can name a declaration of some kinds.
+
+    Effect instances, types, and what is applied to values are named apart, so
+    a bare name reads only the declarations of its position's namespace, and a
+    declaration of another one hides neither a declaration nor a builtin
+    there. A dotted name states where its declaration is, so its head may be
+    any declaration.
+
+    Parameters
+    ----------
+    occurrence : Occurrence
+        A reference token.
+    kinds : Iterable[str]
+        The declaration kinds of the name its head finds, none when they are
+        not known.
+
+    Returns
+    -------
+    bool
+        ``False`` when the position names only an effect instance and no kind
+        is one, when it names a type and every kind is a value constructor,
+        or when it names what is applied to values and every kind is a family.
+    """
+    found = frozenset(kinds)
+    place = (occurrence.parent_kind, occurrence.field)
+    requested = occurrence.position == "request"
+    if len(occurrence.segments) != 1 + requested:
+        return True
+    if requested or place in INSTANCE_REFERENCE_POSITIONS:
+        return "instance" in found
+    if place in TYPE_REFERENCE_POSITIONS:
+        return found != {"constructor"}
+    if place in CALLEE_REFERENCE_POSITIONS:
+        return found != {"family"}
+    return True
 
 
 class Declared(dx.Model):
@@ -1416,11 +1504,11 @@ class _Walk:
             # resolver decides (`pattern_label`); the value position marks it,
             # as it marks an argument that may be a sort another module's
             # syntax declares.
-            # A name in a constraint on a schema's instances is a label of the
-            # terms the schema's patterns are written in.
-            guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
-                vid
-            )
+            # Any other name in a guard, and a name in a constraint on a
+            # schema's instances, is a label of the terms the rule's or the
+            # schema's patterns are written in.
+            in_guard = self.in_rule_guard(vid)
+            guard_call = in_guard and (kind, field) == ("let_call", "func")
             self.occurrences.append(
                 Occurrence(
                     role="label",
@@ -1428,7 +1516,7 @@ class _Walk:
                         "value"
                         if guard_call or argument == "undecided"
                         else "pattern"
-                        if self.in_schema_condition(vid)
+                        if in_guard or self.in_schema_condition(vid)
                         else "other"
                     ),
                     **common,
@@ -1815,7 +1903,9 @@ class _Walk:
                 self.closed_depth -= 1
                 continue
             if sequential is not None and (
-                edge == sequential or self.tree.kind(child) == "return_step"
+                edge == sequential
+                or self.tree.kind(child)
+                in ("return_step", "qiec_case_computation", "qiec_pure_binding")
             ):
                 self.visit(child, running, exported=exported)
                 running = running | self.step_binders(child)
@@ -2267,7 +2357,7 @@ def declared_constructors(tree: _Tree) -> frozenset[str]:
         if tree.kind(vid) != "identifier":
             continue
         kind, field = walk.position_of(vid)
-        if DECLARATION_POSITIONS.get((kind, field)) == "constructor":
+        if DECLARATION_POSITIONS.get((kind, field)) in CONSTRUCTOR_KINDS:
             names.add(tree.text(vid))
     return frozenset(names)
 
@@ -2352,7 +2442,9 @@ def analyze_names(
 
 __all__ = [
     "BINDER_POSITIONS",
+    "CALLEE_REFERENCE_POSITIONS",
     "CLOSED_KINDS",
+    "CONSTRUCTOR_KINDS",
     "DECLARATION_POSITIONS",
     "Declared",
     "ExportedName",
@@ -2378,9 +2470,11 @@ __all__ = [
     "SEQUENTIAL_SCOPES",
     "SiteShare",
     "TREE_SCOPES",
+    "TYPE_REFERENCE_POSITIONS",
     "VALUE_DECLARATION_KINDS",
     "WHOLE_SCOPES",
     "WRAPPER_KINDS",
+    "admits_kinds",
     "analyze_names",
     "declared_constructors",
     "top_level_statements",

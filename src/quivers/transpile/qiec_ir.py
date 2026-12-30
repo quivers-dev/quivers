@@ -42,7 +42,12 @@ from quivers.qiec import types as ty
 from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
-from quivers.qiec.rules import RulePresentation
+from quivers.qiec._program_scope import (
+    core_dependencies,
+    declared_member_ids,
+    dependency_closure,
+    omit_declarations,
+)
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.transpile._api import UnsupportedConstruct
@@ -3284,7 +3289,7 @@ def _lower_target_ir(module: QiecModule) -> IRQiecModule:
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "structures", "checking", "abstract")
+        if name not in ("tag", "structures", "checking", "abstract", "erasure")
     }
     values["programs"] = tuple(
         _id(identity)
@@ -3337,7 +3342,10 @@ def project_for_target(
     """
     supported = capabilities or capabilities_for_target(target)
     scoped = first_order_module(outcome_target_scope(module))
-    refusals = outcome_capability_diagnostics(scoped, target)
+    refusals = (
+        *outcome_capability_diagnostics(scoped, target),
+        *_charted_entry_diagnostics(scoped, target),
+    )
     if refusals:
         raise UnsupportedConstruct(
             f"qvr-{target.removeprefix('qvr-')}", [item.kind for item in refusals]
@@ -3571,6 +3579,7 @@ type QiecFeature = Literal[
     "search",
     "deduction-outcomes",
     "deduction-linear-goal",
+    "judgment-query",
     "text-relation-query",
     "string-graph-query",
     "deduction-rule-guard",
@@ -4317,7 +4326,7 @@ def analyze_qiec_capabilities(
         required = _required_features(computation)
         if computation.id.text in recursive:
             required.add("recursion")
-        handler_ids = _dependency_closure(graph, {computation.id.text})
+        handler_ids = dependency_closure(graph, {computation.id.text})
         for handler in module.handlers:
             if handler.id.text not in handler_ids:
                 continue
@@ -4359,58 +4368,9 @@ def _is_structural_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
     return bool(path) and path[0] == "structural"
 
 
-def _dependency_closure[T](graph: dict[T, set[T]], roots: set[T]) -> frozenset[T]:
-    """Close a set of declarations over calls and installed handlers."""
-    found: set[T] = set()
-    pending = list(roots)
-    while pending:
-        identity = pending.pop()
-        if identity in found:
-            continue
-        found.add(identity)
-        pending.extend(graph.get(identity, ()))
-    return frozenset(found)
-
-
-def _core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
-    """Build the checked computation graph, including handler callbacks."""
-
-    def references(body: tm.Computation) -> set[StableId]:
-        return {*m.called_computations(body), *m.installed_handlers(body)}
-
-    graph: dict[StableId, set[StableId]] = {
-        item.id: references(item.body) for item in module.computations
-    }
-    for handler in module.handlers:
-        dependencies = {
-            identity
-            for clause in (*handler.clauses, handler.return_clause)
-            if clause is not None and clause.body is not None
-            for identity in references(clause.body)
-        }
-        foreign = handler.foreign
-        if isinstance(foreign, fo.DeductionProofs):
-            foreign = foreign.chart
-        if isinstance(
-            foreign, fo.DeductionOutcomes | fo.DeductionWitness
-        ) and isinstance(foreign.presentation, RulePresentation):
-            dependencies.update(guard.id for guard in foreign.presentation.conditions)
-        graph[handler.id] = dependencies
-    return graph
-
-
-def _declared_member_ids(module: QiecModule) -> set[StableId]:
-    """The computations named by nominal distribution and bijector declarations."""
-    return {
-        member.computation
-        for declaration in (*module.declared_families, *module.declared_bijectors)
-        for member in declaration.members
-    }
-
-
 def _validate_target_dependencies(module: QiecModule) -> None:
     """Check that every reference in the renderer's graph resolves."""
-    graph = _core_dependencies(module)
+    graph = core_dependencies(module)
     names: dict[StableId, str] = {
         item.id: item.name for item in (*module.computations, *module.handlers)
     }
@@ -4422,7 +4382,7 @@ def _validate_target_dependencies(module: QiecModule) -> None:
                 "qiec-unbound",
             )
     _validate_entry_wiring(module, signatures=False)
-    if not _declared_member_ids(module) <= graph.keys():
+    if not declared_member_ids(module) <= graph.keys():
         raise KernelError(
             "a target distribution or bijector has an undeclared member",
             "qiec-declared-law",
@@ -4473,13 +4433,13 @@ def _runtime_roots(
     roots = ordinary | entries | structural
     if isinstance(module, IRQiecModule):
         return {cast(IRQiecId, item).text for item in roots}
-    return {cast(StableId, item) for item in roots} | _declared_member_ids(module)
+    return {cast(StableId, item) for item in roots} | declared_member_ids(module)
 
 
 def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
     """The renderer's execution graph from the selected entries."""
     roots = _runtime_roots(module)
-    reachable = _dependency_closure(_ir_dependencies(module), roots)
+    reachable = dependency_closure(_ir_dependencies(module), roots)
     return reachable - {
         item.id.text
         for item in module.computations
@@ -4490,7 +4450,7 @@ def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
 def _core_host_runtime_root_ids(module: QiecModule) -> frozenset[StableId]:
     """The checked execution graph from the selected entries."""
     roots = _runtime_roots(module)
-    reachable = _dependency_closure(_core_dependencies(module), roots)
+    reachable = dependency_closure(core_dependencies(module), roots)
     return reachable - {
         item.id
         for item in module.computations
@@ -4504,7 +4464,7 @@ def _target_deduction_scope(module: QiecModule) -> QiecModule:
         return module
     roots = {
         *m.program_computations(module),
-        *_declared_member_ids(module),
+        *declared_member_ids(module),
         *(item.id for item in module.handlers),
         *(
             item.id
@@ -4514,7 +4474,7 @@ def _target_deduction_scope(module: QiecModule) -> QiecModule:
             and _is_search_entry(item.name, item.origin)
         ),
     }
-    retained = _dependency_closure(_core_dependencies(module), roots)
+    retained = dependency_closure(core_dependencies(module), roots)
     computations = tuple(item for item in module.computations if item.id in retained)
     if len(computations) == len(module.computations):
         return module
@@ -4536,8 +4496,27 @@ def _outcome_dependents(
     module: QiecModule,
     semantics: type | UnionType | None,
     computations: tuple[StableId, ...] = (),
+    *,
+    beyond: frozenset[StableId] = frozenset(),
 ) -> frozenset[StableId]:
-    """Find computations and handlers depending on a native deduction path."""
+    """Find computations and handlers depending on a native deduction path.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    semantics : type, UnionType, or None
+        The foreign semantics whose handlers start a path.
+    computations : tuple of StableId
+        Further declarations that start one.
+    beyond : frozenset of StableId
+        Declarations a path does not pass through.
+
+    Returns
+    -------
+    frozenset of StableId
+        The starting declarations and every declaration a path reaches.
+    """
     pending: list[StableId] = [
         handler.id
         for handler in module.handlers
@@ -4547,15 +4526,72 @@ def _outcome_dependents(
     if not pending:
         return frozenset()
     dependents: dict[StableId, set[StableId]] = defaultdict(set)
-    for owner, dependencies in _core_dependencies(module).items():
+    for owner, dependencies in core_dependencies(module).items():
         for dependency in dependencies:
             dependents[dependency].add(owner)
     found = set(pending)
     while pending:
-        for dependent in dependents[pending.pop()] - found:
+        for dependent in dependents[pending.pop()] - found - beyond:
             found.add(dependent)
             pending.append(dependent)
     return frozenset(found)
+
+
+def _charted_entries(module: QiecModule) -> tuple[m.NamedComputation, ...]:
+    """The search entries of deductions an indexed chart evaluates.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Returns
+    -------
+    tuple of NamedComputation
+        Each deduction's ``run`` that depends on a chart handler, in the
+        module's order.
+    """
+    dependents = _outcome_dependents(module, fo.DeductionChart)
+    return tuple(
+        computation
+        for computation in module.computations
+        if computation.id in dependents
+        and _is_search_entry(computation.name, computation.origin)
+    )
+
+
+def _charted_entry_diagnostics(
+    module: QiecModule, target: str
+) -> tuple[QiecCapabilityDiagnostic, ...]:
+    """Refuse each search entry an indexed chart evaluates and a root reaches.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module, in the target's scope.
+    target : str
+        The target's name.
+
+    Returns
+    -------
+    tuple of QiecCapabilityDiagnostic
+        One refusal per entry, at the entry.
+    """
+    charted = _charted_entries(module)
+    if not charted:
+        return ()
+    reached = _core_host_runtime_root_ids(module)
+    return tuple(
+        QiecCapabilityDiagnostic(
+            target=target,
+            feature="search",
+            computation=computation.name,
+            origin=cast(IRQiecSourceOrigin, _convert(computation.origin)),
+            detail="has no search runtime to enumerate its derivations",
+        )
+        for computation in charted
+        if computation.id in reached
+    )
 
 
 def _contains_rule_weight_guard(body: tm.Computation) -> bool:
@@ -4669,38 +4705,17 @@ def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
     )
 
 
-def _omit_target_declarations(
-    module: QiecModule, affected: frozenset[StableId]
-) -> QiecModule:
-    """Omit declarations outside the selected target scope."""
-    computations = tuple(
-        computation
-        for computation in module.computations
-        if computation.id not in affected
-    )
-    return module.with_(
-        entries=tuple(
-            entry for entry in module.entries if entry.computation not in affected
-        ),
-        computations=computations,
-        abstract=module.abstract_among(computations),
-        handlers=tuple(
-            handler for handler in module.handlers if handler.id not in affected
-        ),
-    )
-
-
 def _selected_program_scope(module: QiecModule, selected: str | None) -> QiecModule:
     """Retain the selected program and helper paths the renderer can enter."""
     if selected is None or len(module.entries) < 2:
         return module
     roots = _runtime_roots(module, selected)
     roots.update(handler.id for handler in module.handlers)
-    reachable = _dependency_closure(_core_dependencies(module), roots)
+    reachable = dependency_closure(core_dependencies(module), roots)
     other_programs = m.program_computations(module) - reachable
     if not other_programs:
         return module
-    return _omit_target_declarations(module, other_programs)
+    return omit_declarations(module, other_programs)
 
 
 def _native_scope_roots(
@@ -4710,7 +4725,7 @@ def _native_scope_roots(
     if not module.entries:
         return _runtime_roots(module)
     return {
-        *_declared_member_ids(module),
+        *declared_member_ids(module),
         *(
             entry.computation
             for entry in module.entries
@@ -4725,7 +4740,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
     roots = _native_scope_roots(module, selected)
     intervals = _outcome_dependents(module, None, _interval_handlers(module))
     if intervals and roots.isdisjoint(intervals):
-        module = _omit_target_declarations(module, intervals)
+        module = omit_declarations(module, intervals)
     computed_weights: tuple[StableId, ...] = (
         tuple(
             computation.id
@@ -4736,14 +4751,15 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         if selected is not None
         else ()
     )
+    charted = roots & {item.id for item in _charted_entries(module)}
     affected = _outcome_dependents(
         module,
         _OUTCOME_SEMANTICS
         | fo.DeductionLinearGoal
-        | fo.DeductionBooleanChart
+        | fo.DeductionChart
         | fo.DeductionWitness
-        | fo.DeductionQuotient
         | fo.TextRelationQuery
+        | fo.JudgmentQuery
         | fo.TapeSymbols
         | fo.StringGraphQuery
         | fo.StringGraphBeliefQuery,
@@ -4754,10 +4770,13 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
             *_dpp_bodies(module),
             *_directed_tree_bodies(module),
         ),
+        beyond=charted,
     )
+    if charted:
+        affected -= dependency_closure(core_dependencies(module), charted)
     if not affected or not roots.isdisjoint(affected):
         return module
-    return _omit_target_declarations(module, affected)
+    return omit_declarations(module, affected)
 
 
 def outcome_capability_diagnostics(
@@ -4799,10 +4818,10 @@ def outcome_capability_diagnostics(
 
     entries = _native_scope_roots(module)
     guards = _guarded_deduction_bodies(module)
-    graph = _core_dependencies(module) if guards else {}
+    graph = core_dependencies(module) if guards else {}
 
     def guard_detail(root: StableId, detail: str) -> str:
-        reachable = _dependency_closure(graph, {root})
+        reachable = dependency_closure(graph, {root})
         names = sorted({name for body in reachable for name in guards.get(body, ())})
         return detail + " " + ", ".join(repr(name) for name in names)
 
@@ -4816,6 +4835,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, fo.DeductionLinearGoal),
             "deduction-linear-goal",
             "has no checked runtime for certified linear deduction goals",
+        ),
+        (
+            _outcome_dependents(module, fo.JudgmentQuery),
+            "judgment-query",
+            "has no checked runtime for structural judgment inference or checking",
         ),
         (
             _outcome_dependents(module, fo.TextRelationQuery | fo.TapeSymbols),
@@ -4835,14 +4859,13 @@ def outcome_capability_diagnostics(
             "has no checked runtime for finite deduction certificates",
         ),
         (
-            _outcome_dependents(module, fo.DeductionBooleanChart),
+            _outcome_dependents(
+                module,
+                fo.DeductionChart,
+                beyond=frozenset(item.id for item in _charted_entries(module)),
+            ),
             "deduction-outcomes",
-            "has no checked runtime for indexed Boolean charts",
-        ),
-        (
-            _outcome_dependents(module, fo.DeductionQuotient),
-            "deduction-outcomes",
-            "has no checked runtime for deductions taken modulo structural laws",
+            "has no checked runtime for indexed deduction charts",
         ),
         (
             _outcome_dependents(module, None, tuple(guards)),

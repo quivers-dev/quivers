@@ -61,10 +61,11 @@ A `data` sort may also hold the values of any closed type in scope whose equalit
 named, as in `Tag : data [type=Mark]`, or applied to its arguments, as in `Gloss : data
 [type=std.data.Option[Int]]`, and a constructor argument may name such a type directly, another
 syntax's sort among them, as `Given : Types.Type -> Annotation` does. Either is a constant of the
-signature: an opaque leaf that a derived `Fold` or `Quote` passes to its clause whole, and that
-equality compares as `==` compares values of its type, structurally for a closed family of exact
-values and otherwise by the type's `eq` instance, declared or derived. A type with neither is
-refused at the option or argument that names it. A binder binds only the sorts of its own syntax, so
+signature: an opaque leaf that a derived `Fold` or `Quote` passes to its clause whole. Equality
+compares it as `==` compares values of its type, by constructor and fields, when the type is a closed
+family of exact values, whether or not `Eq` is derived for it, and otherwise by the type's `eq`
+instance, declared or derived. A family applied to arguments compares by its `eq` instance when it
+has one. A type with neither equality is refused at the option or argument that names it. A binder binds only the sorts of its own syntax, so
 shifting, substitution and instantiation leave a constant as written, together with every variable
 of its own syntax inside it, and binding a variable of another syntax's sort is refused. A
 deduction's slot may hold a term with a constant inside. A constant states no vocabulary, and an
@@ -388,6 +389,10 @@ When the rules are in the supported fragment, the module also contains `Σ.S.rew
 `Σ.S.normalize`, `Σ.S.equal_modulo`, `Σ.S.step` under `strategy=outermost`, and the normalizing
 builders `Σ.S.build.C` under `strategy=nodewise`
 ([Equations and normalization §8](../../semantics/equations.md#8-generated-computations)).
+For all arguments, `build.C(args)` is equal to `C(args)` modulo the equations. For arguments in
+normal form, such as the results of other builders, it is in normal form too: it is
+`normalize(C(args))`. Quivers does not check that an argument is in normal form, so a caller that
+holds terms built in another way normalizes them first.
 
 ## Judgments
 
@@ -414,10 +419,97 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
 | `rule r[a, b] : ...` | a rule whose names `a`, `b` are schematic, renamed apart at each use |
 | `#[weight=w]` | the rule's weight on the chart |
 
-The option `[lexicon=G]` after the argument list types every lexical entry of the deduction `G` in the empty context at
-compile time, and an entry without a typing fails `qvr check` at the entry. The words `judgment` and
+Two options can follow the argument list, separated by a comma.
+
+| Option | Meaning |
+| --- | --- |
+| `lexicon=G` | every lexical entry of the deduction `G` is typed in the empty context at compile time, and an entry without a typing fails `qvr check` at the entry |
+| `budget=n` | the greatest height of a derivation, a positive integer, where an axiom or a `lookup` fact has height 1 |
+
+A premise may be any judgment over the same syntax or over one that syntax `extends`. The sorts of a
+judgment and of the judgments its rules use must all belong to one syntax.
+
+A judgment needs a `budget` only if some cycle of its premises makes no input smaller
+([the criterion](../../semantics/judgments.md#6-guarantees-and-limits)). Without one, a call of the
+judgment, or a lexicon it checks, is refused with the cycle. A search that ends at the budget makes
+`J.infer` return an error value. A Bool could not say so, and thus `J.check` is refused for a judgment
+that states a budget or has a premise that does; `J.explain` takes the same arguments.
+
+The words `judgment` and
 `out` are keywords only where a judgment declaration or a mode can start, and `syntax` only where a
 declaration can start, so each can still name a program, a parameter, or an atom.
+
+We can use the rules above to ask whether a term has a particular type. For instance,
+the constant `c` has type `o`, so we cannot apply it to itself.
+
+<!-- compile: cumulative -->
+```qvr
+define constant_has_base_type() : Bool !{} =
+    Ty.check(Const("c"), Base("o"))
+
+define self_application_fails() : Bool !{} =
+    let r <- Ty.infer(App(Const("c"), Const("c")))
+    case r
+        Err(_) =>
+            return true
+        Ok(_) =>
+            return false
+```
+
+`Ty.check` asks whether there is a derivation with the given output. `Ty.infer` asks
+for the output of the first derivation. The solver tries rules in declaration
+order. If two rules assign different types to the same term, `Ty.check` accepts
+both types and `Ty.infer` picks the first. Two proofs of the same typing give
+the same answer. Inference returns `Ok(ty)` if the first derivation
+determines a type, and `Err(failure)` if search fails or leaves a variable unsolved.
+Thus a polymorphic constant may check at a particular type even when inference
+alone cannot determine its type.
+
+`Ty.explain` takes the arguments of `Ty.check` and returns `Ok` where `Ty.check` is
+true, and otherwise `Err(failure)`. A failure is a value of a family generated under the judgment's
+name:
+
+| Constructor of `Ty.Failure` | Meaning |
+| --- | --- |
+| `Within(rule, premise, failure)` | the premise of the rule, counted from 0, fails for the reason inside |
+| `Concluding(rule, failure)` | the rule matches the inputs and its conclusion has another output |
+| `Unbound(index, size)` | a `lookup` in a context with `size` entries names no entry |
+| `Clash(left, right)` | the term a rule requires and the one it met have no common instance |
+| `Cyclic(unknown, part, left, right)` | an equation asks for a term that contains itself |
+| `NoRule(judgment, inputs)` | no rule concludes the judgment from the inputs |
+| `Exhausted(judgment, budget)` | a derivation would be higher than the stated budget |
+| `OutsideFragment(left, right)` | an equation is not one of higher-order patterns |
+| `Undetermined(result)` | the output keeps unknowns, for `infer` only |
+
+The failure is that of the first failing premise of the first rule in declaration order whose
+conclusion matches the inputs ([the definition](../../semantics/judgments.md)). A rule is a value of
+`Ty.Rule`, such as `Ty.Rule.app`, and `Ty.Rule.K.r` is the rule `r` of another judgment `K`. The
+terms are values of `Ty.Open`, which has a constructor for each one of the syntax, such as
+`Ty.Open.Arr`, one for the variables and one for the data values of a sort, `Ty.Open.Term.var(i)` and
+`Ty.Open.Name.value(s)`, and `Ty.Unknown(n)` for an unknown. The inputs are a list of `Ty.Inputs.Nil`
+and `Ty.Inputs.Cons`, where a context is `Ty.Context(entries)`. A program can thus find the rule and
+the term at fault, and `Ty.Failure.show(failure)` writes them out:
+
+<!-- compile: cumulative -->
+```qvr
+define missing_function() : String !{} =
+    let r <- Ty.infer(App(Const("c"), Const("c")))
+    case r
+        Err(Ty.Failure.Within(Ty.Rule.app, 0, Ty.Failure.Concluding(_, Ty.Failure.Clash(Ty.Open.Base(Ty.Open.Name.value(b)), _)))) =>
+            return b + " is no function type"
+        Err(failure) =>
+            Ty.Failure.show(failure)
+        Ok(_) =>
+            return "typed"
+```
+
+Both calls of `Ty.check` and `Ty.infer` above use the empty context. With `import std.data as D`, the explicit
+context is a `D.List[Lambda.Type]` in order of introduction. The last entry
+corresponds to index zero. For instance, `Ty.check(D.Cons(Base("o"), D.Nil),
+Lambda.Term.var(0), Base("o"))` succeeds. Both forms of inference return the
+same variant with labels `Ok` and `Err`, whether or not the module imports
+`std.data`. The [generated members](generated-computations.md#judgment-declarations)
+use the same rules as the Python interface.
 
 The compiled judgment is `Program.judgments[name]`, a
 [`JudgmentSystem`][quivers.structural.theories.judgments.JudgmentSystem] with `solve`, `infer`, and `chart`

@@ -16,6 +16,8 @@ from quivers.dsl import QiecDiagnosticError, check_module_language, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import ModuleError, interpret_source
 from quivers.dsl.parser import ParseError
+from quivers.modeling import Model
+from quivers.qiec.entries import HostValue
 
 HEADER = "distribution Flip(p : Real) [support=boolean, p=unit_interval] : Int"
 
@@ -53,11 +55,11 @@ module Coin : Law
 
 USE_ALONE = """
 module Use(L : Law)
-    export program observed(y : Int) : Trial -> Trial
+    export program observed(y : Int) : Trial -> Int
         observe y <- L.Flip(p=0.25)
         return y
 
-    export program drawn : Trial -> Trial
+    export program drawn : Trial -> Int
         let z <- sample L.Flip(p=0.25)
         return z
 """
@@ -65,11 +67,11 @@ module Use(L : Law)
 USE = f"""{USE_ALONE}
 module Applied = Use(Coin)
 
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> Int
     let r <- Applied.observed(y)
     return r
 
-program sampled : Trial -> Trial
+program sampled : Trial -> Int
     let r <- Applied.drawn()
     return r
 
@@ -124,7 +126,7 @@ def test_a_sealed_distribution_item_is_drawn_from_by_name() -> None:
         SIGNATURE
         + MODULE.replace("Coin : Law", "Coin :> Law")
         + """
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> Int
     observe y <- Coin.Flip(p=0.25)
     return y
 
@@ -217,3 +219,125 @@ def test_a_member_with_a_body_is_not_a_header() -> None:
     """A block states headers or bodies, and does not mix them."""
     with pytest.raises(ParseError):
         parse(SIGNATURE + DENSITY.replace("        define", "        define", 1))
+
+
+RECORD_LAW = """object Trial : FinSet 1
+
+signature Law
+    family Params : Type
+    distribution Flip(p : Params) [support=nonnegative_integer] : Int
+
+module Coin : Law
+    export family Params : Type = {bias : Real}
+    export distribution Flip(p : Params) [support=nonnegative_integer] : Int
+        define log_density(y : Int) : Real !{} =
+            return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+
+module Use(L : Law)
+    export program observed(y : Int, p : L.Params) : Trial -> Int
+        observe y <- L.Flip(p=p)
+        return y
+
+module Applied = Use(Coin)
+
+program scored(y : Int) : Trial -> Int
+    let r <- Applied.observed(y, {bias = 0.25})
+    return r
+
+export scored
+"""
+
+
+def test_a_distribution_item_accepts_a_record_family() -> None:
+    """Observe through a signature, including erasure of the one-field record."""
+    observed = loads(RECORD_LAW).run("scored", data={"y": 1})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(0.25))
+
+
+def test_a_declared_law_checks_record_fields_and_static_arguments() -> None:
+    """A first-class application has the same telescope as an observation."""
+    source = """record Coin {bias : Real}
+
+distribution Flip[n : Nat](p : Coin) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+
+export define heads() : Real !{} =
+    return exp(weight_value(log_prob(Flip[2](p={bias = 0.25}), 1)))
+"""
+    assert loads(source).run("heads").value == pytest.approx(0.25)
+    assert "bias" in _refused(source.replace("bias = 0.25", "flag = true"))
+    assert "static argument" in _refused(source.replace("Flip[2]", "Flip[2, 3]"))
+    assert "constraint" in _refused(
+        source.replace("[support=", "[p=positive, support=")
+    )
+
+
+def test_distribution_declared_in_a_functor_over_a_record() -> None:
+    """The functor refers to its parameter's type in the distribution header."""
+    source = """object Trial : FinSet 1
+signature Rating
+    family Params : Type
+    define bias(p : Params) : Real !{}
+
+module RatingImpl : Rating
+    export family Params : Type = {prob : Real}
+    export define bias(p : Params) : Real !{} =
+        return p.prob
+
+module Rated(R : Rating)
+    export distribution Flip(p : R.Params) [support=nonnegative_integer] : Int
+        define log_density(y : Int) : Real !{} =
+            let b <- R.bias(p)
+            return log(select(y == 1, b, select(y == 0, 1.0 - b, 0.0)))
+
+module Instance = Rated(RatingImpl)
+
+program scored(y : Int) : Trial -> Int
+    observe y <- Instance.Flip(p={prob = 0.25})
+    return y
+export scored
+"""
+    observed = loads(source).run("scored", data={"y": 1})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(0.25))
+
+
+DIRECT_RECORD = """record Coin {bias : Real}
+object Trial : FinSet 3
+object Response : Int
+distribution Flip(p : Coin) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+program scored(y : Int[Fin Trial]) : Trial -> Response
+    observe y : Trial <- Flip(p={bias = 0.25})
+    return y
+export scored
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "data", "mass"),
+    [(DIRECT_RECORD, [1, 0, 1], 0.25 * 0.75 * 0.25), (RECORD_LAW, 1, 0.25)],
+    ids=["direct", "functor"],
+)
+def test_both_runtimes_score_a_record_distribution(
+    source: str, data: HostValue, mass: float
+) -> None:
+    """The reference machine and the compiled program give the Bernoulli mass.
+
+    The compiled program computes in single precision.
+    """
+    observed = loads(source).run("scored", data={"y": data})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(mass), rel=1e-12)
+    trace = Model(source, entry="scored").bind({"y": data}).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(math.log(mass), rel=1e-6)
+
+
+def test_record_distribution_cannot_be_omitted() -> None:
+    """The module must implement the distribution its signature names."""
+    missing = RECORD_LAW.split("    export distribution Flip")[0]
+    assert "Flip" in _refused(missing)

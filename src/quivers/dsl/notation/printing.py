@@ -331,13 +331,15 @@ class _Printer:
         -------
         str
             Its name, or for a variable outside the scope ``#k``, after its
-            sort's name when the signature has variables of several sorts.
+            sort's name when the signature has variables of several sorts. A
+            negative index names no variable and is written as it is.
         """
         own = [name for name, of in names if of == sort]
-        if index < len(own):
+        if 0 <= index < len(own):
             return own[-1 - index]
         several = len(info.signature.variable_sorts) > 1
-        return f"{sort if several else ''}#{index - len(own)}"
+        beyond = index if index < 0 else index - len(own)
+        return f"{sort if several else ''}#{beyond}"
 
     def constructor(
         self, term: Term, info: SyntaxInfo, names: tuple[Binding, ...]

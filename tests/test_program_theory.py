@@ -27,6 +27,7 @@ from quivers.continuous.spaces import (
     Euclidean,
     HermitianCovariance,
     LowerTriangular,
+    OpenSimplex,
     Orthogonal,
     PositiveReals,
     ProductSpace,
@@ -328,7 +329,7 @@ def test_diff_sees_a_changed_site() -> None:
     )
 
 
-@pytest.mark.parametrize("protocol", ["qvr_program", "qvr_program_2"])
+@pytest.mark.parametrize("protocol", ["qvr_program", "qvr_program_2", "qvr_program_3"])
 def test_a_diff_between_two_wire_forms_is_refused(protocol: str) -> None:
     new = extract_program_schema(Compiler(parse(PROGRAM_ONLY)))
     stored = json.loads(new.to_json())
@@ -369,6 +370,7 @@ SAMPLES: tuple[SetObject | ContinuousSpace, ...] = (
     Euclidean(name="O", dim=1, intrinsic_shape=()),
     ComplexEuclidean(name="C", dim=3),
     Simplex(name="S", dim=3),
+    OpenSimplex(name="W"),
     PositiveReals(name="R", dim=2),
     CholeskyFactor(name="L", dim=2),
     ProductSpace(components=(Simplex(name="S", dim=3), Euclidean(name="E", dim=1), _A)),
@@ -508,6 +510,7 @@ export model
 WIRE_FORMS = {
     "qvr_program_2": "77bc472aff1fc6d0",
     "qvr_program_3": "06444f634c9f68af",
+    "qvr_program_4": "da376cbef006151d",
 }
 
 

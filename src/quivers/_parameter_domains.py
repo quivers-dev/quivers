@@ -21,6 +21,7 @@ from functools import cache
 from types import MappingProxyType
 
 import torch
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints
 
 from quivers._domain_errors import ParameterDomainError
@@ -31,13 +32,18 @@ from quivers._positions import (
     mapped_interval,
     reject_unless,
 )
-from quivers._simplex import demand_simplex
+from quivers._simplex import SIMPLEX_DESCRIPTIONS, SIMPLEX_SETS, demand_simplex
 from quivers._values import ValueModel
 from quivers.continuous._complex import (
     ComplexConstraint,
     complex_lower_cholesky,
     complex_symmetric,
     hermitian_positive_definite,
+)
+from quivers.continuous.param_transforms import (
+    category_logits,
+    record_check,
+    recorded_checks,
 )
 from quivers.core.exact import RationalTensor
 from quivers.qiec.families import ParameterConstraint
@@ -76,7 +82,8 @@ IMPLIED_CONSTRAINTS: Mapping[str, tuple[constraints.Constraint, ...]] = (
             "unit_interval_half_open": (constraints.unit_interval,),
             "unit_interval_open_left": (constraints.unit_interval,),
             "simplex": (constraints.simplex,),
-            "category_logits": (constraints.real_vector,),
+            "simplex_open": (constraints.simplex,),
+            "category_logits": (constraints.real_vector, category_logits),
             "lower_cholesky": (constraints.lower_cholesky,),
             "positive_definite": (constraints.positive_definite,),
         }
@@ -100,7 +107,7 @@ DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
         "integer": "an integer",
         "nonnegative_integer": "a nonnegative integer",
         "boolean": "a Boolean",
-        "simplex": "a point of the probability simplex",
+        **SIMPLEX_DESCRIPTIONS,
         "category_logits": "a vector with a finite maximum",
         "lower_cholesky": "a lower triangular matrix with a positive diagonal",
         "positive_definite": "a symmetric positive definite matrix",
@@ -338,6 +345,29 @@ def _positive_finite(entries: torch.Tensor) -> bool:
 _CERTIFICATES = {"real": _finite, "positive": _positive_finite}
 
 
+def constraint_event_dim(constraint: str) -> int:
+    """The number of trailing axes that hold one point of a set.
+
+    Parameters
+    ----------
+    constraint : str
+        The set, as `demand_parameter` takes it.
+
+    Returns
+    -------
+    int
+        Two for a set of matrices, one for a set of vectors, zero for a set
+        of numbers.
+    """
+    if constraint in STRUCTURED_SETS:
+        return STRUCTURED_SETS[constraint].event_dim
+    if constraint in SIMPLEX_SETS:
+        return constraints.simplex.event_dim
+    if constraint == "category_logits":
+        return category_logits.event_dim
+    return 0
+
+
 def demand_parameter(
     value: torch.Tensor,
     family: str,
@@ -359,7 +389,7 @@ def demand_parameter(
         The parameter, for the diagnostic.
     constraint : str
         The set: a name of `NAMED_SUPPORTS` or `STRUCTURED_SETS`, or
-        ``"simplex"`` or ``"category_logits"``.
+        one of `SIMPLEX_SETS` or ``"category_logits"``.
     precision : torch.dtype or None
         The floating dtype a simplex point was computed in, when a caller
         has since widened it; ``None`` reads the value's own dtype.
@@ -374,8 +404,8 @@ def demand_parameter(
     KeyError
         If no set has the name.
     """
-    if constraint == "simplex":
-        demand_simplex(value, family, parameter, precision)
+    if constraint in SIMPLEX_SETS:
+        demand_simplex(value, family, parameter, precision, constraint)
         return
     if constraint == "category_logits":
         # A finite maximum allows impossible categories (-inf), but a NaN,
@@ -385,7 +415,7 @@ def demand_parameter(
                 f"{family} {parameter} needs a nonempty trailing axis"
             )
         with torch.no_grad():
-            member = torch.isfinite(value.amax(-1))
+            member = category_logits.check(value)
     elif constraint in STRUCTURED_SETS:
         with torch.no_grad():
             whole = (
@@ -418,6 +448,9 @@ def demand_parameters(
 ) -> None:
     """Refuse every numeric argument outside the set its parameter's record names.
 
+    The torch constraints each check implies are recorded, so a law built
+    from the arguments while `recorded_checks` is open need not repeat them.
+
     Parameters
     ----------
     family : str
@@ -439,11 +472,84 @@ def demand_parameters(
         value = arguments.get(name)
         if isinstance(value, torch.Tensor) and is_numeric(constraint):
             demand_parameter(value, family, name, constraint)
+            for implied in IMPLIED_CONSTRAINTS.get(constraint, ()):
+                record_check(value, implied)
     for condition in conditions:
         related = [arguments.get(name) for name in CONDITION_PARAMETERS[condition]]
         given = tuple(value for value in related if isinstance(value, torch.Tensor))
         if len(given) == len(related):
             demand_condition(family, condition, given)
+
+
+def demand_scored(
+    family: str,
+    constraints: tuple[tuple[str, str], ...],
+    conditions: tuple[str, ...],
+    proved: tuple[tuple[str, str], ...],
+    arguments: Mapping[str, torch.Tensor],
+    score: Callable[[], torch.Tensor],
+) -> torch.Tensor:
+    """Score a law, refusing what `demand_parameters` refuses of its arguments.
+
+    A finite density proves some parameters of some laws to be in their sets
+    (`quivers.continuous.family_spec.density_proves`). Those are checked only
+    when the density leaves them open: when it is infinite or NaN, when it
+    reads no entry, or when it varies along a mapped axis and so has no one
+    truth value. Whatever else scoring refuses, an argument outside its set is
+    refused before it, with the first such parameter named.
+
+    Parameters
+    ----------
+    family : str
+        The family.
+    constraints : tuple[tuple[str, str], ...]
+        Each parameter's name and its constraint.
+    conditions : tuple[str, ...]
+        The conditions the family's record states on several parameters.
+    proved : tuple[tuple[str, str], ...]
+        The members of ``constraints`` a finite density proves.
+    arguments : Mapping[str, torch.Tensor]
+        The arguments given, by parameter name.
+    score : Callable[[], torch.Tensor]
+        Builds the law from the arguments and scores its point. Its checks of
+        the arguments are recorded as made.
+
+    Returns
+    -------
+    torch.Tensor
+        The density.
+
+    Raises
+    ------
+    ValueError
+        If an argument is outside its parameter's set, the arguments fail a
+        condition, or the law cannot score the point.
+    """
+    if not proved or any(map(is_functorch_wrapped_tensor, arguments.values())):
+        with recorded_checks():
+            demand_parameters(family, constraints, conditions, arguments)
+            return score()
+    try:
+        with recorded_checks():
+            if len(proved) < len(constraints) or conditions:
+                rest = tuple(item for item in constraints if item not in proved)
+                demand_parameters(family, rest, conditions, arguments)
+            for name, constraint in proved:
+                for implied in IMPLIED_CONSTRAINTS.get(constraint, ()):
+                    record_check(arguments[name], implied)
+            density = score()
+    except Exception:
+        demand_parameters(family, constraints, conditions, arguments)
+        raise
+    # A sum with an infinite or NaN term is not finite. One that overflows
+    # leaves the parameters to their own checks, which members pass.
+    if (
+        density.numel() == 0
+        or is_functorch_wrapped_tensor(density)
+        or not bool(torch.isfinite(density.detach().sum()))
+    ):
+        demand_parameters(family, proved, (), arguments)
+    return density
 
 
 def _low_rank_covariance(factor: torch.Tensor, diagonal: torch.Tensor) -> torch.Tensor:

@@ -71,6 +71,7 @@ from quivers.formulas._ast import (
     _positional,
     _var,
 )
+from quivers.formulas._blocks import product_space
 from quivers.formulas._brms_priors import flat_prior_step
 from quivers.formulas._design import SymbolicColumn
 from quivers.formulas._joint_compile import (
@@ -84,6 +85,7 @@ from quivers.formulas._missing import (
     bind_latent_response,
 )
 from quivers.formulas._multivariate import MultivariateFormula, ResponseModel
+from quivers.formulas._observation import REAL_NUMBERS
 from quivers.formulas._predictor import data_terms
 from quivers.formulas._row_source import RowSource, finite_inputs
 from quivers.formulas._term import bind_inputs
@@ -1269,6 +1271,7 @@ def apply_missing(
     inputs: dict[str, torch.Tensor] = {}
     removed: set[str] = set()
     returns = list(program.return_vars)
+    codomain = program.codomain
     targets: list[PriorTarget] = []
     if fresh is None and plan.measurements:
         assert prior is not None
@@ -1462,6 +1465,7 @@ def apply_missing(
         else:
             removed.add(JOINT_SITE)
         returns = [f"mi_{label}__completed" for label in plan.responses]
+        codomain = product_space([REAL_NUMBERS for _ in returns])
     for item in plan.inputs:
         consumer = emission.responses[item.consumer]
         axis = consumer.objects.get("Resp", consumer.prefix + "Resp")
@@ -1512,6 +1516,7 @@ def apply_missing(
                 *statements,
                 program.with_(
                     draws=tuple(steps),
+                    codomain=codomain,
                     return_vars=tuple(returns),
                     value_parameters=tuple(parameters),
                 ),

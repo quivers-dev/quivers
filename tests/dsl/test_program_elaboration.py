@@ -1283,7 +1283,7 @@ def test_a_draw_reading_the_latent_inside_a_block_is_refused() -> None:
 @pytest.mark.parametrize(
     ("draw", "shape"),
     [
-        ("let pc <- sample Dirichlet(concentration=1.0)", (3,)),
+        ("let pc <- sample Dirichlet(concentration=1.0) [over=Cat]", (3,)),
         ("let pc : Cat <- sample Dirichlet(concentration=1.0)", (3,)),
         ("let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0])", (5, 2)),
         ("let pc : Item <- sample Dirichlet(concentration=1.0) [over=Cat]", (5, 3)),
@@ -1295,11 +1295,53 @@ def test_a_vector_family_gathers_its_spread_literals(
 ) -> None:
     source = (
         "object Cat : FinSet 3\nobject Item : FinSet 5\n"
-        f"program prog : Cat -> Cat\n    {draw}\n    return pc\nexport prog\n"
+        f"program prog : Cat -> Real 1\n    {draw}\n    return pc\nexport prog\n"
     )
     module = _module(source)
     sampled = _sampled_types(module, "prog")["pc"]
     assert sampled == "Real[" + ", ".join(f"Fin {item}" for item in shape) + "]"
+
+
+@pytest.mark.parametrize(
+    ("codomain", "returned"),
+    [
+        ("Real 1", "pc"),
+        ("Real 1", "sum(pc)"),
+        ("Real 3", "2.0 * pc"),
+        ("Real 1 * Real 3", "(pc, [1.0, 2.0, 3.0])"),
+    ],
+)
+def test_a_vector_draw_of_one_number_needs_its_length(
+    codomain: str, returned: str
+) -> None:
+    source = (
+        f"object Cat : FinSet 3\nprogram prog : Cat -> {codomain}\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
+        f"    return {returned}\nexport prog\n"
+    )
+    with pytest.raises(QiecDiagnosticError, match="nothing fixes how many entries") as (
+        refusal
+    ):
+        _module(source)
+    assert "[over=K]" in refusal.value.message
+    written = source.replace("1.0)", "1.0) [over=Cat]")
+    assert _sampled_types(_module(written), "prog")["pc"] == "Real[Fin 3]"
+
+
+@pytest.mark.parametrize(
+    ("codomain", "returned"),
+    [("Real 3", "pc"), ("Real 1 * Real 3", "(rate, pc)")],
+)
+def test_a_vector_draw_takes_the_length_of_the_row_it_is_returned_at(
+    codomain: str, returned: str
+) -> None:
+    module = _module(
+        f"object Cat : FinSet 2\nprogram prog : Cat -> {codomain}\n"
+        "    let rate <- sample Gamma(concentration=2.0, rate=1.0)\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
+        f"    return {returned}\nexport prog\n"
+    )
+    assert _sampled_types(module, "prog")["pc"] == "Real[Fin 3]"
 
 
 def test_an_integer_atom_beside_an_integer_family_shares_its_element() -> None:
@@ -1611,9 +1653,32 @@ def test_an_embedding_fan_and_bundle_elaborate_as_sites() -> None:
         "h": output.unsqueeze(0),
     }
     assert monadic.site_names() == sites.keys()
+    location, log_scale = (
+        parameters[root + name][2] for name in ("centers", "log_sigma")
+    )
+    factors = [td.Normal(location, log_scale.exp()).log_prob(embedded)]
+    for index, head in enumerate((first, second)):
+        net = f"_step_h_chain_2_par_{index}_{index + 3}.param_source.net."
+        weights = {
+            name: parameters[net + name]
+            for name in ("0.weight", "0.bias", "2.weight", "2.bias")
+        }
+        hidden = torch.tanh(weights["0.weight"] @ embedded + weights["0.bias"])
+        location, log_scale = (weights["2.weight"] @ hidden + weights["2.bias"]).chunk(
+            2
+        )
+        factors.append(td.Normal(location, log_scale.exp()).log_prob(head))
+    linear = "_step_h.param_source.linear."
+    location, log_scale = (
+        parameters[linear + "weight"] @ torch.cat([first, second])
+        + parameters[linear + "bias"]
+    ).chunk(2)
+    factors.append(td.Normal(location, log_scale.exp()).log_prob(output))
+    assert [factor.numel() for factor in factors] == [3, 2, 2, 3]
+    expected = float(torch.cat(factors).sum())
     classic = monadic.log_joint(torch.tensor([[2]]), sites)
-    torch.testing.assert_close(classic, monadic.log_joint(torch.tensor([[2]]), sites))
-    assert run.log_joint == pytest.approx(float(classic.sum()), rel=1e-5)
+    assert float(classic.detach().sum()) == pytest.approx(expected, rel=1e-5)
+    assert run.log_joint == pytest.approx(expected, rel=1e-5)
     assert host_value(run.value) == _nested(output)
 
 

@@ -341,7 +341,7 @@ define asked(x : RuleSet) : RuleVerdict !{} =
 def test_generic_code_takes_only_an_obliged_calculus() -> None:
     generic = """
 define asked(module K : Deduction[W = std.semiring.Boolean] extends Conserving) : K.WitnessResult !{} =
-    K.Certificate.search(K.weighted_nil, K.nothing, 10, 100)
+    K.Certificate.search(K.weighted_nil, K.nothing, 10, 100, K.SearchOrder.Earliest)
 
 define used() : Bool !{} =
     let found <- asked(G)

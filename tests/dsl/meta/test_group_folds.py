@@ -740,15 +740,60 @@ def test_fold_acts_on_every_entry_of_a_tensor(
     assert as_int(run(compile_source(source), entry)) == expected
 
 
-def test_a_field_at_the_constructor_s_own_binders_is_refused_where_derived() -> None:
-    message = _refusal(
-        """family Expr[A : Type, B : Type] : Type deriving (Fold)
-    constructor Atom : String, (A -> B) -> Expr[A, B]
+EXPRESSION = """family Expr[A : Type, B : Type] : Type deriving (Fold)
+    constructor Atom : String, (A -> B !{}) -> Expr[A, B]
     constructor Compose[M : Type] : Expr[A, M], Expr[M, B] -> Expr[A, B]
+    constructor Combine[L : Type, R : Type] : Expr[A, L], Expr[A, R], String, (L * R -> B !{}) -> Expr[A, B]
+
+define count[A : Type, B : Type](term : Expr[A, B]) : Int !{} =
+    Expr.fold[A, B, Int](atom, compose, combine, term)
+where
+    define atom(args : Atom.Fields[Int]) : Int !{} =
+        let Atom.fields[X, Y](name, _) = args
+        return 1
+    define compose(left : Int, right : Int) : Int !{} =
+        return 10 + left + right
+    define combine(args : Combine.Fields[Int]) : Int !{} =
+        let Combine.fields[X, Y, L, R](left, right, name, _) = args
+        return 100 + left + right
+
+define larger(x : Int) : Bool !{} =
+    return x > 0
+
+define increment(x : Int) : Int !{} =
+    return x + 1
+
+define keep(test : Bool, value : Int) : Int !{} =
+    return select(test, value, 0)
+
+define go() : Int !{} =
+    let test = Atom[Int, Bool]("larger", larger)
+    let inc = Atom[Int, Int]("increment", increment)
+    let serial = Compose[Int, Bool, Int](inc, test)
+    let both = Combine[Int, Int, Bool, Int](serial, inc, "keep", keep)
+    count[Int, Int](both)
 """
+
+
+def test_algebras_bind_the_hidden_types_of_composition_and_combination() -> None:
+    """Each atom contributes one, a composition ten and a combination a hundred."""
+    assert as_int(run(compile_source(EXPRESSION), "go")) == 113
+
+
+def test_a_composition_alone_can_change_the_parameter_of_a_recursive_call() -> None:
+    """There is no combining function here to force the choice of algebra."""
+    source = EXPRESSION.split("    constructor Combine")[0]
+    module = compile_source(source)
+    assert any(computation.name == "Expr.fold" for computation in module.computations)
+
+
+def test_a_growing_argument_at_a_bound_variable_is_refused_where_derived() -> None:
+    source = EXPRESSION.split("    constructor Combine")[0].replace(
+        "Expr[A, M]", "Expr[A, M * M]"
     )
+    message = _refusal(source)
     assert "constructor Compose" in message
-    assert "at arguments other than its parameters" in message
+    assert "field arg0" in message
 
 
 def _refusal(source: str) -> str:

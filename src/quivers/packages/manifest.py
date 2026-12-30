@@ -1276,6 +1276,36 @@ def find_workspace_root(start: Path) -> Path | None:
     )
 
 
+def member_workspace_root(directory: Path) -> Path | None:
+    """The directory of the workspace a package is a member of.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    Path | None
+        The directory of the nearest workspace manifest at or above the
+        package when it lists the package's directory among its members;
+        ``None`` otherwise.
+
+    Raises
+    ------
+    ManifestError
+        If that workspace manifest is malformed.
+    """
+    root = find_workspace_root(directory)
+    if root is None:
+        return None
+    resolved = directory.resolve()
+    members = read_workspace_manifest(root).members
+    return (
+        root if any((root / name).resolve() == resolved for name in members) else None
+    )
+
+
 def inherit_workspaces(
     manifest: Manifest, inherited: tuple[WorkspaceDependency, ...], *, where: str
 ) -> Manifest:
@@ -1378,17 +1408,12 @@ def with_member_workspaces(manifest: Manifest, directory: Path) -> Manifest:
         If the workspace manifest is malformed or conflicts with the
         package's own entries.
     """
-    root = find_workspace_root(directory)
-    if root is None:
-        return manifest
-    resolved = directory.resolve()
-    workspace = read_workspace_manifest(root)
-    if not workspace.workspaces or not any(
-        (root / member).resolve() == resolved for member in workspace.members
-    ):
+    root = member_workspace_root(directory)
+    inherited = () if root is None else read_workspace_manifest(root).workspaces
+    if root is None or not inherited:
         return manifest
     return inherit_workspaces(
-        manifest, workspace.workspaces, where=str(root / WORKSPACE_MANIFEST_NAME)
+        manifest, inherited, where=str(root / WORKSPACE_MANIFEST_NAME)
     )
 
 

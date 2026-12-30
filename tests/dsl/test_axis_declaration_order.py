@@ -183,9 +183,7 @@ def test_reverting_to_declaration_order_breaks_both_repros(
     ) -> tuple[Telescope, RecordType] | None:
         return self.record_types.get(name)
 
-    def no_walk(
-        self: _AxisElaboration, axis: AxisType, visiting: frozenset[str]
-    ) -> None:
+    def no_walk(self: _AxisElaboration, axis: AxisType) -> None:
         return None
 
     def given_order(

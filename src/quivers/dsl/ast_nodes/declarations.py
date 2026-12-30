@@ -33,6 +33,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import (
     CompositionLevel,
     OpenedName,
@@ -76,6 +77,7 @@ from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
     QiecBinder,
+    QiecComputation,
     QiecTypeExpr,
     QiecValueParameter,
 )
@@ -106,7 +108,7 @@ from quivers.dsl.ast_nodes.objects import ObjectExpr
 # ---------------------------------------------------------------------------
 
 
-class CompositionRuleEntry(dx.Model):
+class CompositionRuleEntry(SettledModel):
     """One entry of a ``composition`` body block.
 
     Function-valued entries (``tensor_op``, ``join``, ``negation``,
@@ -186,7 +188,7 @@ class RuleDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class SchemaParameter(dx.Model):
+class SchemaParameter(SettledModel):
     """One ``names : type`` group inside a schema's parameter list."""
 
     names: tuple[str, ...]
@@ -213,7 +215,7 @@ class SchemaDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class TypeInitializer(dx.TaggedUnion, discriminator="kind"):
+class TypeInitializer(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of ``type NAME : VALUE`` value shapes.
 
     The grammar's ``_object_value`` choice corresponds 1:1 to this
@@ -347,7 +349,7 @@ explicit.
 """
 
 
-class MorphismInitFamily(dx.Model):
+class MorphismInitFamily(SettledModel):
     """``~ Family(args)`` distribution-family initializer."""
 
     family: str
@@ -415,7 +417,7 @@ class BundleDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class ContractionInput(dx.Model):
+class ContractionInput(SettledModel):
     """One input wire of a `ContractionDecl` declaration."""
 
     name: str
@@ -492,7 +494,7 @@ class ExportDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class DeductionView(dx.Model):
+class DeductionView(SettledModel):
     """An operation through which a pattern matches a value of an abstract type.
 
     A deduction declared in the body of a functor can hold values of a
@@ -526,7 +528,7 @@ class DeductionView(dx.Model):
     member: str
 
 
-class RuleView(dx.Model):
+class RuleView(SettledModel):
     """A value a rule computes from the values it matched, and its pattern.
 
     A pattern ``K(...)`` written where a value of an abstract type is
@@ -573,7 +575,7 @@ class RuleView(dx.Model):
     computation: str = ""
 
 
-class SequentRule(dx.Model):
+class SequentRule(SettledModel):
     """A named sequent inside a deduction block.
 
     ``rule NAME : premises |- conclusion [pragma]``. Premise and
@@ -645,7 +647,7 @@ class SequentRule(dx.Model):
         )
 
 
-class LexiconCategory(dx.TaggedUnion, discriminator="kind"):
+class LexiconCategory(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Category position in a lexicon entry. Three shapes:
 
     * `LexiconCategoryFixed` -- a known category, e.g. ``Det``.
@@ -691,7 +693,7 @@ class LexiconCategoryPolymorphic(LexiconCategory):
     kind: Literal["polymorphic"] = "polymorphic"
 
 
-class LexiconEntry(dx.Model):
+class LexiconEntry(SettledModel):
     """One lexicon-block entry: ``"word", ... : CAT = LF``.
 
     Each word maps to the same category and logical form. A typed entry
@@ -929,7 +931,7 @@ class LossDecl(Statement):
 # ---------------------------------------------------------------------------
 
 
-class ProgramParam(dx.TaggedUnion, discriminator="kind"):
+class ProgramParam(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Program-specific specialization and scalar-application metadata.
 
     Parameters
@@ -988,7 +990,8 @@ class ProgramDecl(Statement):
     ``return (a: x, b: y)``, or a returned value ``return_value`` that is
     not a name or a tuple of names, such as ``return 0``. A returned value
     is also the final step, a let of `RETURNED_VALUE`, which
-    ``return_vars`` names.
+    ``return_vars`` names. A final case or pattern binding instead binds
+    that local to the checked ``return_computation``.
     """
 
     name: str
@@ -1003,6 +1006,7 @@ class ProgramDecl(Statement):
     return_vars: tuple[str, ...] = ()
     return_labels: tuple[str, ...] | None = None
     return_value: LetExprNode | None = None
+    return_computation: QiecComputation | None = None
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

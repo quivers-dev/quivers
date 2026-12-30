@@ -22,13 +22,17 @@ from quivers.dsl._effect_law_declarations import (
     AssumedEffectInterchange,
     AssumedEffectLaw,
 )
-from quivers.dsl.compiler._checked_lowerings import lowering_key
+from quivers.dsl.compiler._checked_lowerings import (
+    DirectLowerings,
+    lowering_key,
+    using_checked_lowerings,
+)
 from quivers.dsl.compiler._checked_verdicts import VERDICT_TAG, checked_verdicts
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 from quivers.qiec.holes import HoleError, refuse_holes
 
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.types import TypeExpr, render_static
 
 
@@ -41,12 +45,12 @@ from quivers.dsl.modules import (
     interpret,
     interpret_file,
     interpret_source,
-    module_error,
 )
 
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.emit import _emit_let_expr
+from quivers.dsl.modules.interpret import refuse_unfilled
 from quivers.dsl.modules.signature_laws import SignatureLawText, theory_equation
 from quivers.dsl.modules.elaborate import (
     LawObligation,
@@ -71,6 +75,7 @@ from quivers.dsl.theories.carriers import CarrierError
 from quivers.testing.laws import LawFailure, LawUntestable, law_at_instance
 
 
+from quivers.dsl.program_elaboration import CodomainRefusal, codomain_refusals_last
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 
@@ -83,34 +88,6 @@ from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
 
 from quivers.stochastic.agenda import DeductionSystem
-
-
-def refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
-    """Refuse a flat program that needs a hole no link fills.
-
-    Such a program is checked through its checking program, but has no
-    run-time program to compile or run.
-
-    Parameters
-    ----------
-    flat : FlatProgram
-        The interpreted module graph.
-    file_path : str
-        The root module's file.
-
-    Raises
-    ------
-    ModuleError
-        With code ``hole-unfilled`` naming every unfilled hole.
-    """
-    if flat.unfilled:
-        raise module_error(
-            "hole-unfilled",
-            "the program needs holes no link fills: "
-            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
-            + "; fill each with `link <hole> = <module>`",
-            SourceLocation(file=file_path),
-        )
 
 
 def _compile_flat(
@@ -260,7 +237,11 @@ def check_module_language(
                     code="module-abstraction",
                     message="an abstract family of a functor parameter or a "
                     "sealed module is used as a concrete type: "
-                    f"[{reported.code}] {reported.message}",
+                    f"[{reported.code}] {reported.message}; code over a "
+                    "signature uses of an abstract family only what the "
+                    "signature declares: declare the operation it needs, or, "
+                    "for a vector, its axis as `family Axis : FinSet`, and write "
+                    "the vector's type `Real[Axis]`",
                     location=location,
                 )
             ) from error
@@ -1137,6 +1118,61 @@ def check_flat_program(
     )
 
 
+def check_past_codomains(
+    flat: FlatProgram,
+    refusals: list[CodomainRefusal],
+    *,
+    module_name: str,
+    file_path: str,
+) -> CheckedFlatProgram:
+    """Check a program as `check_flat_program` does, listing its codomain misfits.
+
+    The rest of the program is checked before the first program whose
+    returned values do not fit its codomain is refused, so the accepted
+    programs are those `check_flat_program` accepts. Neither the verdict nor
+    a lowering is kept, since one made past a refusal is not a checked one.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    refusals : list[CodomainRefusal]
+        An empty list, filled with those refusals in the order found.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root module's file.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        The checked cores, when the program is accepted.
+
+    Raises
+    ------
+    ModuleError, CompileError, QiecDiagnosticError
+        As `check_flat_program` raises them.
+    """
+
+    def locate(error: QiecDiagnosticError) -> QiecDiagnosticError:
+        located = located_error(error, flat)
+        assert isinstance(located, QiecDiagnosticError)
+        return located
+
+    with (
+        codomain_refusals_last(refusals, locate),
+        using_checked_lowerings(DirectLowerings()),
+    ):
+        return _checked(
+            flat,
+            module_name=module_name,
+            file_path=file_path,
+            data=None,
+            members=(),
+            compiled=False,
+        )
+
+
 def _checked(
     flat: FlatProgram,
     *,
@@ -1186,6 +1222,7 @@ def _checked(
                     checking,
                     action="compilation to PyTorch",
                     write=name_writer((flat.checking or flat.module).spellings),
+                    names=instance_names(checking),
                 )
             except HoleError as error:
                 raise CompileError(str(error), 0, 0) from error

@@ -132,6 +132,7 @@ def test_a_deduction_without_laws_records_no_step() -> None:
     assert _families(module, "Plain") == (
         "Certificate",
         "CertificatePath",
+        "SearchOrder",
         "WitnessResult",
         "StructuralPosition",
         "StructuralSubstitution",
@@ -153,6 +154,7 @@ def test_a_deduction_with_laws_records_its_steps() -> None:
     assert _families(module, "D") == (
         "Certificate",
         "CertificatePath",
+        "SearchOrder",
         "WitnessResult",
         "StructuralPosition",
         "StructuralSubstitution",

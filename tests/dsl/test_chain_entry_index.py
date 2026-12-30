@@ -282,9 +282,9 @@ def test_a_chain_whose_cell_names_another_entry_object_is_refused() -> None:
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert ("feeds 'step_cell' entries of Fin Saccade, not the Fin 1 it reads") in str(
-        raised.value
-    )
+    assert (
+        "the type of an entry of the sequence is Fin Saccade and the type of 'k' is Fin 1"
+    ) in str(raised.value)
 
 
 LITERAL_STATES = """\

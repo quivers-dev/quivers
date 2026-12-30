@@ -57,7 +57,7 @@ object Comp : FinSet {COMPONENTS}
 object Row : FinSet {ROWS}
 object One : FinSet 1
 
-program constrained(center : Real[Fin Dim]) : One -> One
+program constrained(center : Real[Fin Dim]) : One -> Real 1
     let rate <- sample Gamma(concentration=2.0, rate=3.0)
     let share <- sample Beta(concentration1=2.0, concentration0=5.0)
     let weights <- sample Dirichlet(concentration=1.5) [over=Comp]

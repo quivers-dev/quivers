@@ -54,7 +54,7 @@ from quivers.structural.signature import Signature, Term, TermArg, bound_var
 from quivers.structural.theories.theory import SignatureTheory
 
 _EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing", "extension"})
-_JUDGMENT_OPTIONS = frozenset({"lexicon"})
+_JUDGMENT_OPTIONS = frozenset({"budget", "lexicon"})
 _RULE_OPTIONS = frozenset({"weight"})
 
 
@@ -353,32 +353,71 @@ def _require_reflection(
     )
 
 
-def judgment_signature(
-    declaration: surface.JudgmentDecl, signatures: Mapping[str, Signature]
-) -> Signature:
-    """The one signature whose sorts a judgment's arguments use.
+def _reached_declarations(
+    declaration: surface.JudgmentDecl,
+    declarations: Mapping[str, surface.JudgmentDecl],
+) -> tuple[surface.JudgmentDecl, ...]:
+    """A judgment and those its rules use, directly or through others.
 
     Parameters
     ----------
     declaration : JudgmentDecl
         The judgment.
+    declarations : Mapping of str to JudgmentDecl
+        The module's judgments by name.
+
+    Returns
+    -------
+    tuple of JudgmentDecl
+        The judgment first, each of the others once.
+    """
+    reached = {declaration.name: declaration}
+    pending = [declaration]
+    while pending:
+        for rule in pending.pop().rules:
+            for premise in rule.premises:
+                used = declarations.get(premise.name)
+                if used is not None and used.name not in reached:
+                    reached[used.name] = used
+                    pending.append(used)
+    return tuple(reached.values())
+
+
+def judgment_signature(
+    declaration: surface.JudgmentDecl,
+    declarations: Mapping[str, surface.JudgmentDecl],
+    signatures: Mapping[str, Signature],
+) -> Signature:
+    """The signature a judgment is derived over.
+
+    Its rules use the terms of its own arguments and of its premises'
+    arguments, so the signature has the sorts of every judgment it reaches.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+    declarations : Mapping of str to JudgmentDecl
+        The module's judgments by name.
     signatures : Mapping of str to Signature
         The module's signatures.
 
     Returns
     -------
     Signature
-        The signature that has every argument sort, and of a signature and
-        its extensions the one the others extend.
+        The signature that has every such sort, and of a signature and its
+        extensions the one the others extend.
 
     Raises
     ------
     CompileError
-        If no signature, or more than one, has every argument sort.
+        If no signature, or more than one, has every such sort.
     """
+    reached = _reached_declarations(declaration, declarations)
     wanted = {
         argument.argument if argument.sort == "Context" else argument.sort
-        for argument in declaration.arguments
+        for item in reached
+        for argument in item.arguments
     }
     having = [
         signature for signature in signatures.values() if wanted <= set(signature.sorts)
@@ -393,8 +432,11 @@ def judgment_signature(
     ]
     if len(owners) != 1:
         found = sorted(s.name for s in owners)
+        used = ", ".join(repr(item.name) for item in reached[1:])
         raise CompileError(
-            f"judgment {declaration.name!r}: its sorts {sorted(s for s in wanted if s)} "
+            f"judgment {declaration.name!r}: its sorts"
+            f"{f' and those of {used}, which its rules use,' if used else ''} "
+            f"{sorted(s for s in wanted if s)} "
             f"must all belong to one signature, found {found or 'none'}",
             declaration.line,
             declaration.col,
@@ -451,7 +493,49 @@ def _form(declaration: surface.JudgmentDecl) -> JudgmentForm:
         arguments.append(
             JudgmentArgument(name=argument.name, sort=argument.sort, mode=argument.mode)
         )
-    return JudgmentForm(name=declaration.name, arguments=tuple(arguments))
+    return JudgmentForm(
+        name=declaration.name,
+        arguments=tuple(arguments),
+        budget=_budget(declaration),
+    )
+
+
+def _budget(declaration: surface.JudgmentDecl) -> int | None:
+    """The greatest height of derivations a judgment states.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+
+    Returns
+    -------
+    int or None
+        The value of its option ``budget``, ``None`` without one.
+
+    Raises
+    ------
+    CompileError
+        If the option is stated twice or is not a positive integer.
+    """
+    stated = [option for option in declaration.options if option.key == "budget"]
+    if not stated:
+        return None
+    option = stated[-1]
+    value = option.value
+    if (
+        len(stated) > 1
+        or not isinstance(value, surface.OptionNumber)
+        or not float(value.value).is_integer()
+        or value.value < 1
+    ):
+        raise CompileError(
+            f"judgment {declaration.name!r}: budget is one positive integer, the "
+            "greatest height of a derivation",
+            option.line,
+            option.col,
+        )
+    return int(value.value)
 
 
 def compile_judgments(
@@ -460,8 +544,10 @@ def compile_judgments(
 ) -> dict[str, JudgmentSystem]:
     """Build and mode-check the judgment systems of a module.
 
-    Judgments over one signature form one system, so a rule of one may use
-    another as a premise.
+    The system of a signature holds the judgments over it and those over the
+    signatures it extends, so a rule of one may use another as a premise. An
+    inherited sort has the same terms in the extension, and a judgment over it
+    the same derivations.
 
     Parameters
     ----------
@@ -481,12 +567,22 @@ def compile_judgments(
         If a judgment is ill-formed or ill-moded, located at its rule or
         declaration.
     """
-    groups: dict[str, list[surface.JudgmentDecl]] = {}
     owners: dict[str, Signature] = {}
+    own: dict[str, str] = {}
+    by_name = {declaration.name: declaration for declaration in declarations}
     for declaration in declarations:
-        signature = judgment_signature(declaration, signatures)
+        signature = judgment_signature(declaration, by_name, signatures)
         owners[signature.name] = signature
-        groups.setdefault(signature.name, []).append(declaration)
+        own[declaration.name] = signature.name
+    groups = {
+        name: [
+            declaration
+            for declaration in declarations
+            if own[declaration.name]
+            in {name, *(item.owner for item in signature.inherited)}
+        ]
+        for name, signature in owners.items()
+    }
     systems: dict[str, JudgmentSystem] = {}
     for name, group in groups.items():
         signature = owners[name]
@@ -510,7 +606,8 @@ def compile_judgments(
                 str(error), located[0], located[1], code="qiec-kind"
             ) from error
         for declaration in group:
-            systems[declaration.name] = system
+            if own[declaration.name] == name:
+                systems[declaration.name] = system
     return systems
 
 
@@ -736,7 +833,7 @@ def discharge_lexicon(
                     arguments.append(term)
                 else:
                     arguments.append(None)
-            system.infer(judgment, *arguments)
+            system.derivations(system.goal(judgment, *arguments), limit=1)
         except JudgmentFailure as error:
             raise CompileError(
                 f"deduction {deduction.name!r}: lexicon entry for {words} has no "
@@ -744,6 +841,33 @@ def discharge_lexicon(
                 entry.line,
                 entry.col,
             ) from error
+
+
+def searched_judgments(statements: Sequence[object]) -> frozenset[str]:
+    """The judgments a module's compilation searches derivations of.
+
+    Parameters
+    ----------
+    statements : Sequence[object]
+        The module's statements.
+
+    Returns
+    -------
+    frozenset of str
+        Those that check a deduction's lexicon, by their own
+        ``[lexicon=G]`` or by the deduction's ``semantics``.
+    """
+    return frozenset(
+        statement.name
+        for statement in statements
+        if isinstance(statement, surface.JudgmentDecl)
+        and any(option.key == "lexicon" for option in statement.options)
+    ) | frozenset(
+        statement.semantics.judgment
+        for statement in statements
+        if isinstance(statement, surface.DeductionDecl)
+        and statement.semantics is not None
+    )
 
 
 def check_object_languages(
@@ -780,7 +904,8 @@ def check_object_languages(
     ------
     CompileError
         If a judgment is ill-formed or ill-moded, a theory's typing
-        judgment is missing, or a checked lexical entry has no typing.
+        judgment is missing, a judgment that checks a lexicon neither
+        descends nor states a budget, or a checked entry has no typing.
     """
     systems = compile_judgments(declarations, signatures)
     for theory in theories.values():
@@ -812,7 +937,14 @@ def check_object_languages(
                     option.col,
                     code="qiec-unbound",
                 )
-            discharge_lexicon(declaration.name, systems[declaration.name], deduction)
+            system = systems[declaration.name]
+            try:
+                system.require_bounded(declaration.name)
+            except JudgmentError as error:
+                raise CompileError(
+                    str(error), declaration.line, declaration.col, code="qiec-kind"
+                ) from error
+            discharge_lexicon(declaration.name, system, deduction)
     return systems
 
 
@@ -823,4 +955,5 @@ __all__ = [
     "discharge_lexicon",
     "judgment_signature",
     "logical_form",
+    "searched_judgments",
 ]

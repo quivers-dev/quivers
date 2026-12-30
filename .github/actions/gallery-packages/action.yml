@@ -1,0 +1,50 @@
+name: Restore the gallery packages
+description: >-
+  Unpack the gallery's published packages as the "Read gallery packages" jobs of
+  this run locked, fetched and migrated them. Migrating them takes longer than a
+  job has, so the step fails unless the packages of every group are there, and
+  unless this environment can read the migrated copies.
+
+inputs:
+  groups:
+    description: The groups of examples as JSON, one artifact to a group.
+    required: true
+  environment:
+    description: >-
+      The environment the packages were read in, `tests` or `comparison`. The
+      job must have the same distributions installed.
+    default: tests
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: gallery-packages-${{ inputs.environment }}-*
+        path: ${{ runner.temp }}/gallery-packages
+        merge-multiple: true
+    - name: Unpack every group
+      shell: bash
+      env:
+        GROUPS_WANTED: ${{ inputs.groups }}
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        mkdir -p ~/.cache/quivers
+        python -c 'from quivers.incremental.engine import engine_identity
+        print(engine_identity())' > "$RUNNER_TEMP/this-engine"
+        for group in $(jq -r '.[][0]' <<< "$GROUPS_WANTED"); do
+          archive="$RUNNER_TEMP/gallery-packages/$ENVIRONMENT-$group.tar.gz"
+          tar -xzf "$archive" -C ~/.cache/quivers surfaces
+          tar -xzf "$archive" -C "$RUNNER_TEMP" engine
+          tar -xzf "$archive" -C docs/examples/source --exclude surfaces --exclude engine
+          if ! cmp "$RUNNER_TEMP/engine" "$RUNNER_TEMP/this-engine"; then
+            echo "::error::The packages of $group were read by an engine with" \
+              "another identity, so this job would migrate them all again."
+            exit 1
+          fi
+        done
+        # Every example that depends on a package is locked now.
+        for example in $(jq -r '.[][]' <<< "$GROUPS_WANTED"); do
+          test -s "docs/examples/source/$example/qvr.lock"
+          test -d "docs/examples/source/$example/.qvr"
+        done

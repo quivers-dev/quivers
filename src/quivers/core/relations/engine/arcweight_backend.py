@@ -11,6 +11,9 @@ every field of a `StructuralPlan` with a work budget, is bound.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib import import_module
 from types import ModuleType
 from typing import Protocol
@@ -43,6 +46,29 @@ _UNBOUNDED = 1 << 62
 """The budget passed to ArcWeight for a limit Quivers leaves unbounded."""
 
 
+_CLOSED: ContextVar[bool] = ContextVar("arcweight_closed", default=False)
+
+
+@contextmanager
+def without_arcweight() -> Iterator[None]:
+    """Refuse every look for ArcWeight while the block runs.
+
+    A result stored for environments that may or may not have ArcWeight must
+    not depend on it. Within the block `arcweight_module` raises, so such a
+    result is one that never asked.
+
+    Yields
+    ------
+    None
+        Control, with ArcWeight refused.
+    """
+    token = _CLOSED.set(True)
+    try:
+        yield
+    finally:
+        _CLOSED.reset(token)
+
+
 def arcweight_module() -> ModuleType | None:
     """The `arcweight` module when it is installed, else None.
 
@@ -56,7 +82,13 @@ def arcweight_module() -> ModuleType | None:
     ImportError
         If the installed ArcWeight writes another interchange schema than
         the one Quivers' arrays follow.
+    RuntimeError
+        If the caller runs within `without_arcweight`.
     """
+    if _CLOSED.get():
+        raise RuntimeError(
+            "a result kept for every environment asked whether arcweight is installed"
+        )
     try:
         module = import_module("arcweight")
     except ImportError:

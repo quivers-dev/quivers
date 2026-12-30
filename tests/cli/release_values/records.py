@@ -39,6 +39,10 @@ type Decoded = (
 )
 """A value read back from its JSON form."""
 
+TOLERANCE = 1e-12
+"""The relative distance allowed between two reals, at two releases or in the
+two runtimes of one."""
+
 _DTYPES: dict[str, torch.dtype] = {
     str(dtype): dtype
     for dtype in (
@@ -111,6 +115,10 @@ class RunRecord(dx.Model):
         checked computation, or empty where there is no density.
     uncompiled
         Why that runtime gives no density, or empty.
+    rounding
+        How far other roundings of the reference machine's arithmetic move
+        its log joint density (`rounding_spread`), measured where the two
+        runtimes differ by more than `TOLERANCE`.
     """
 
     style: str
@@ -128,6 +136,7 @@ class RunRecord(dx.Model):
     compiled: str = "null"
     runtime: str = ""
     uncompiled: str = ""
+    rounding: float = 0.0
 
 
 class ProgramRecord(dx.Model):
@@ -148,6 +157,12 @@ class ProgramRecord(dx.Model):
     unfinished
         Whether its time or its process ended before its runs did, so that
         nothing can be said of it.
+    within
+        The programs of the source whose computations call it, for one that no
+        source declares.
+    limited
+        The inputs that were left out, for a program that no other input ran
+        inside the domains of its laws, or empty.
     """
 
     name: str
@@ -155,6 +170,8 @@ class ProgramRecord(dx.Model):
     aside: tuple[RunRecord, ...] = ()
     reason: str = ""
     unfinished: bool = False
+    within: tuple[str, ...] = ()
+    limited: str = ""
 
 
 class FileRecord(dx.Model):

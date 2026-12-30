@@ -182,6 +182,7 @@ _qvr_qiec_host_math.update(
         "real_to_int": lambda value: _qvr_qiec_pt.trunc(value).astype("int64"),
         "select_real": _qvr_qiec_pt.switch,
         "select_int": _qvr_qiec_pt.switch,
+        "select_bool": _qvr_qiec_pt.switch,
         "bool_to_real": lambda value: _qvr_qiec_pt.as_tensor_variable(value).astype(
             "float64"
         ),
@@ -230,7 +231,9 @@ _qvr_qiec_host_math.update(
 )
 
 
-_qvr_qiec_host_math.update({"select_real": _qvr_select, "select_int": _qvr_select})
+_qvr_qiec_host_math.update(
+    {"select_real": _qvr_select, "select_int": _qvr_select, "select_bool": _qvr_select}
+)
 
 
 _qvr_qiec_host_math["positive_parameter"] = _qvr_positive_parameter

@@ -2040,6 +2040,7 @@ class EffectPlan:
             module=source.module,
             source_protocol=source.source_protocol,
             computations=(returned,),
+            erasure=source.erasure,
         )
         discharge = discharge_module(projected)
         ir = project_for_target(projected, discharge, target)

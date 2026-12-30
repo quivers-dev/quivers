@@ -42,7 +42,7 @@ def _build_nested_program(num_levels: int, n_resp: int = 8) -> str:
         decls.append(f"object G_{i} : FinSet 2")
         decls.append(f"object K_{i} : FinSet 2")
     obj_decls = "\n        ".join(decls)
-    prog_lines = [f"program nested_{num_levels} : Resp -> Resp"]
+    prog_lines = [f"program nested_{num_levels} : Resp -> Real 1"]
     for i in range(num_levels):
         prog_lines.append(f"    let probs_{i} : K_{i} <- sample HalfNormal(scale=1.0)")
     # Only the innermost block has an index map into a response

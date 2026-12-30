@@ -65,8 +65,8 @@ refused at `3` with the code and message a definition gets, and so are a literal
 sort's vocabulary and a text an alphabet reads in two ways. A variable or a run's result keeps its
 type there: an `Int` is no `Real`. Only arithmetic written in the test is read at the type of its
 field, since the test computes it exactly: `1/2` is a `Real`, and `4/2` is a `Real` or an `Int`. A run's result is read as a
-number, a tensor, a string, a tuple, a data value, or a record, and a record compares field by
-field. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
+number, a tensor, a string, a tuple, a data value, a record, or a variant. A record compares field by
+field, and a variant by its alternative and the value it carries. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
 two functions. A
 computation over [any deduction extending a signature](composable-deductions.md) takes its
 deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`
@@ -118,7 +118,9 @@ tests.
 A test runs in one *number domain*. By default, the machine computes with exact rationals
 and the two infinities. Thus a deduction over `std.semiring.Tropical` can use `exactly`.
 The minimum of positive infinity and a finite cost is that cost. An indeterminate
-operation, such as subtracting an infinity from itself, stops the test with an error. An operation the rationals are closed under (the field operations, comparisons, rounding,
+operation, such as subtracting an infinity from itself, stops the test with an error. A result that
+leaves the run as a float reports an infinity as the float infinity. `std.math.inf()` takes a
+logarithm, so a test that calls it needs `[numbers=float64]`. An operation the rationals are closed under (the field operations, comparisons, rounding,
 sums and products along axes, indexing) is computed exactly. Any other operation, such as `exp`,
 `log`, `sqrt`, or `sigmoid`, stops the run with an error that names it, because its result is in
 general irrational.
@@ -327,7 +329,8 @@ evaluated reports `error`: a term names nothing, an argument has the wrong type,
 an inexact operation, or an option is ill-formed.
 
 The exit status is 0 when every module loads and every test passes, and 1 otherwise. A pass is
-cached under `$XDG_CACHE_HOME/quivers/tests` (or `~/.cache/quivers/tests`). A failure is never
+cached under `$XDG_CACHE_HOME/quivers/tests` (or `~/.cache/quivers/tests`), and is reused only by the
+same build of Quivers with the same dependencies. A failure is never
 cached, and `--no-cache` runs every test.
 
 ## Mutation testing

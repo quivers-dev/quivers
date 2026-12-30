@@ -10,8 +10,8 @@ null tiles the native numerical implementation declines.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import lru_cache
 
+from quivers._instances import InstanceTable
 from quivers.qiec._tensor_operands import _gather_chain
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.effects import EMPTY_ROW
@@ -379,13 +379,38 @@ def _cluster_statistic(
     return None
 
 
-@lru_cache(maxsize=16)
 def fused_cluster_null(module: QiecModule, entry: str) -> QiecModule | None:
     """Replace the effect-free null entry's final cluster statistic call.
 
     The final call's result must be the result of the whole null entry.
     This prevents a caller from consuming or discarding a declined native
     evaluation before the null can retry it through the checked module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original checked experiment module.
+    entry : str
+        The entry that evaluates the statistic at one null position.
+
+    Returns
+    -------
+    QiecModule or None
+        A copy with the final call specialized, or no candidate. Built
+        once per module and entry.
+    """
+    built = _FUSED.setdefault(module, {})
+    if entry not in built:
+        built[entry] = _fuse_cluster_null(module, entry)
+    return built[entry]
+
+
+_FUSED: InstanceTable[QiecModule, dict[str, QiecModule | None]] = InstanceTable()
+"""The specialized copy of each module seen, or ``None``, by null entry."""
+
+
+def _fuse_cluster_null(module: QiecModule, entry: str) -> QiecModule | None:
+    """Build the copy of [`fused_cluster_null`][quivers.experiments._cluster_t.fused_cluster_null].
 
     Parameters
     ----------

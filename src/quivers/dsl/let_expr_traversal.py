@@ -17,6 +17,7 @@ from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
 from quivers.dsl.ast_nodes.holes import LetExprHole
 from quivers.dsl.ast_nodes.rows import (
+    LetExprCaseBranch,
     LetExprCaseValue,
     LetExprInjection,
     LetExprProjection,
@@ -650,7 +651,8 @@ def substitute_let_expr(
     """Substitute expressions for free variables in ``expr`` without capture.
 
     A lambda parameter or factor binder that would capture a free name of a
-    replacement is renamed to a fresh name first.
+    replacement is renamed to a fresh name first. A replacement that is a
+    name without a position takes that of the name it replaces.
 
     Parameters
     ----------
@@ -748,6 +750,8 @@ def substitute_let_expr(
             table = active_indices if in_index_slot else active
             replaced = table.get(node.name)
             if replaced is not None:
+                if isinstance(replaced, surface.LetExprVar) and not replaced.line:
+                    return replaced.with_(line=node.line, col=node.col)
                 return replaced
             head, _, members = node.name.partition(".")
             if members and head in table:
@@ -1055,6 +1059,70 @@ def pattern_bound_names(
             ),
         )
     return ()
+
+
+def scoped_names(node: dx.Model) -> Mapping[str, tuple[str, ...]]:
+    """The value names a node binds, by the field they scope over.
+
+    A bare name in a pattern is counted as a variable, as
+    `pattern_bound_names` reads it.
+
+    Parameters
+    ----------
+    node : dx.Model
+        A node of an expression, of a computation, or of a declaration of one.
+
+    Returns
+    -------
+    Mapping[str, tuple[str, ...]]
+        For each field of the node that is in the scope of a binder the
+        node introduces, the names it binds there; empty for a node that
+        binds none.
+    """
+    if isinstance(node, surface.QiecPureBinding | surface.QiecBindComputation):
+        return {"then": (node.binder.name,)}
+    if isinstance(node, surface.QiecPatternBinding | surface.QiecPatternBind):
+        return {"then": _pattern_variables(node.pattern)}
+    if isinstance(node, surface.QiecCaseBranch):
+        names = _pattern_variables(node.pattern)
+        return {"guard": names, "body": names}
+    if isinstance(node, surface.LetExprLambda):
+        return {"body": (node.param,)}
+    if isinstance(node, surface.LetExprFactor):
+        names = tuple(binder.var for binder in node.binders)
+        return {"body": names, "cases": names}
+    if isinstance(node, LetExprTabulation | LetExprReduction):
+        return {"body": tuple(binder.name for binder in node.binders)}
+    if isinstance(node, LetExprCaseBranch):
+        return {} if node.binder is None else {"body": (node.binder,)}
+    if isinstance(node, surface.QiecHandlerReturnClause):
+        return {"body": (node.binder.name,)}
+    if isinstance(node, surface.QiecHandlerOperationClause):
+        return {"body": tuple(item.name for item in node.parameters)}
+    if isinstance(node, surface.QiecComputationDecl):
+        names = tuple(item.name for item in node.parameters)
+        return {"body": names, "locals": names}
+    return {}
+
+
+def _pattern_variables(pattern: surface.QiecPattern) -> tuple[str, ...]:
+    """The value variables a pattern may bind.
+
+    Parameters
+    ----------
+    pattern : surface.QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names `pattern_bound_names` gives, without the static ones.
+    """
+    return tuple(
+        item.name
+        for item in pattern_bound_names(pattern)
+        if isinstance(item, surface.QiecLocalBinding)
+    )
 
 
 def _member_access(

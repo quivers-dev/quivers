@@ -1181,23 +1181,45 @@ def _uturn(
     z_plus: torch.Tensor,
     p_minus: torch.Tensor,
     p_plus: torch.Tensor,
-    mass: _MassMatrix,
 ) -> bool:
-    """U-turn termination criterion (Hoffman-Gelman 2014 equation 8)
-    using the mass-corrected momentum so the test is invariant to
-    the mass matrix."""
+    """Whether a trajectory turns back at either end.
+
+    This is the criterion of Hoffman and Gelman (2014, equation 1): the
+    distance between the ends shrinks when either end moves on. Its rate
+    is the inner product of the displacement and the momentum. A position
+    and a momentum transform oppositely under a linear change of
+    coordinates, so the product, and with it the trajectory, does not
+    depend on the coordinates when the metric is carried along.
+
+    Parameters
+    ----------
+    z_minus : torch.Tensor
+        Position of the backward end, shape ``(D,)``.
+    z_plus : torch.Tensor
+        Position of the forward end, shape ``(D,)``.
+    p_minus : torch.Tensor
+        Momentum of the backward end, shape ``(D,)``.
+    p_plus : torch.Tensor
+        Momentum of the forward end, shape ``(D,)``.
+
+    Returns
+    -------
+    bool
+        Whether the product is negative at either end.
+    """
     delta = z_plus - z_minus
-    return bool(
-        (delta * mass.inv_times(p_minus)).sum().item() < 0
-        or (delta * mass.inv_times(p_plus)).sum().item() < 0
-    )
+    return bool((delta * p_minus).sum().item() < 0 or (delta * p_plus).sum().item() < 0)
 
 
 class NUTSKernel(_HamiltonianKernel):
-    """No-U-Turn Sampler with multinomial sampling and the standard
-    U-turn termination (Hoffman-Gelman 2014 algorithms 3 + 6,
-    Betancourt 2017's generalized slice variant for multinomial
-    sampling).
+    """No-U-Turn Sampler with multinomial sampling of the trajectory.
+
+    A trajectory doubles until it turns back (Hoffman and Gelman 2014,
+    equation 1), diverges, or reaches the maximum depth. Its next state
+    is drawn by the weights ``exp(-H)`` of its points (Betancourt 2017):
+    within a subtree each half is taken in proportion to its weight, and
+    each doubling takes the new subtree with probability
+    ``min(1, w_new / w_old)``.
 
     Parameters
     ----------
@@ -1429,9 +1451,7 @@ class NUTSKernel(_HamiltonianKernel):
             g_prop = left.grad_proposal
         assert self._mass is not None
         turning = (
-            left.turning
-            or right.turning
-            or _uturn(z_minus, z_plus, p_minus, p_plus, self._mass)
+            left.turning or right.turning or _uturn(z_minus, z_plus, p_minus, p_plus)
         )
         diverged = left.diverged or right.diverged
         return _NUTSBuildTreeResult(
@@ -1532,12 +1552,11 @@ class NUTSKernel(_HamiltonianKernel):
             sum_accept_prob += subtree.sum_accept_prob
             n_accept_steps += subtree.n_accept_steps
             if not subtree.turning and not subtree.diverged:
-                # Multinomial choice between current proposal and
-                # the new subtree. ``log_total = log(e^a + e^b)``
-                # via the numerically-stable logaddexp form:
-                # ``max(a, b) + log1p(exp(min - max))``. This avoids
-                # log(0) when both terms underflow to zero, which
-                # happens routinely on ill-conditioned posteriors.
+                # Extending the trajectory takes the new subtree's proposal
+                # with probability min(1, w_new / w_old), which favours
+                # draws far from the start (Betancourt 2017, section
+                # A.3.2). The weights are summed in log space, since both
+                # can underflow.
                 if math.isfinite(log_weight) and math.isfinite(subtree.log_weight):
                     a = max(log_weight, subtree.log_weight)
                     b = min(log_weight, subtree.log_weight)
@@ -1545,7 +1564,7 @@ class NUTSKernel(_HamiltonianKernel):
                 else:
                     log_total = max(log_weight, subtree.log_weight)
                 if math.isfinite(log_total):
-                    prob_new = math.exp(subtree.log_weight - log_total)
+                    prob_new = math.exp(min(0.0, subtree.log_weight - log_weight))
                 else:
                     prob_new = 0.0
                 if torch.rand((), generator=self._generator).item() < prob_new:
@@ -1558,7 +1577,7 @@ class NUTSKernel(_HamiltonianKernel):
             terminated = (
                 subtree.turning
                 or subtree.diverged
-                or _uturn(z_minus, z_plus, p_minus, p_plus, self._mass)
+                or _uturn(z_minus, z_plus, p_minus, p_plus)
             )
             depth += 1
         accept_prob = (

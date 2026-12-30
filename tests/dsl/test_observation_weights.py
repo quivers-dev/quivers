@@ -357,9 +357,10 @@ def test_weights_do_not_invent_data_bindings_for_static_objects() -> None:
 def test_event_axes_cannot_receive_independent_observation_weights() -> None:
     source = (
         HEAD
-        + """program main(w : Real[Fin Row]) : Row -> Out
-    observe y <- Normal(loc=0.0, scale=1.0) [over=Row, weights=w]
-    return y
+        + """program main(m : Real[Fin Row], c : Real[Fin Row, Fin Row], w : Real[Fin Row]) : Row -> Out
+    observe y <- MultivariateNormal(loc=m, scale_tril=c) [over=Row, weights=w]
+    let r = sum(y)
+    return r
 export main
 """
     )

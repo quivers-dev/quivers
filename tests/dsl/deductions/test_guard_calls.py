@@ -36,7 +36,7 @@ object Token : FinSet 2
 QUERY = """
 define proved(t : String[Fin 2]) : Bool !{} =
     let goal = Licensed.span(0, 2, Licensed.S)
-    let found <- Licensed.Certificate.search(t, Licensed.weighted_nil, goal, 100, 10000)
+    let found <- Licensed.Certificate.search(t, Licensed.weighted_nil, goal, 100, 10000, Licensed.SearchOrder.Earliest)
     case found
         Licensed.WitnessResult.Proved(proof) =>
             let checked <- Licensed.Certificate.check(t, Licensed.weighted_nil, goal, proof)
@@ -335,7 +335,7 @@ module {name} = Linking({argument})
 define {name}_proves_{words}() : Bool !{{}} =
     let t = [{tokens}]
     let goal = {name}.Chart.span(0, 2, {name}.Chart.S)
-    let found <- {name}.Chart.Certificate.search(t, {name}.Chart.weighted_nil, goal, 100, 10000)
+    let found <- {name}.Chart.Certificate.search(t, {name}.Chart.weighted_nil, goal, 100, 10000, {name}.Chart.SearchOrder.Earliest)
     case found
         {name}.Chart.WitnessResult.Proved(proof) =>
             let checked <- {name}.Chart.Certificate.check(t, {name}.Chart.weighted_nil, goal, proof)

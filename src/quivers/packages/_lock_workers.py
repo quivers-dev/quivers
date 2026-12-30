@@ -9,7 +9,6 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager, nullcontext
 from multiprocessing import get_context
 from pathlib import Path
-from typing import NamedTuple
 
 import torch
 
@@ -26,28 +25,22 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.incremental.bodies import StoredBodies
 from quivers.incremental.engine import engine_identity
 from quivers.incremental.store import ArtifactStore, StoreError
+from quivers.packages._checked_pins import LockCheck
 from quivers.packages.lockfile import LockedModule
 from quivers.packages.resolve import Resolution
 from quivers.packages.workspace import PackageError, Workspace
 
 
-class LockCheck(NamedTuple):
-    """The parts of a checked module that enter the lock."""
-
-    holes: tuple[str, ...]
-    pin: LockedModule
-
-
+_read: Callable[[str], LockCheck]
 _workspace: Workspace
-_resolution: Resolution
 _bodies: HeldBodies = ProcessBodies()
 
 
 def _initialize(root: Path, stdlib: Path, resolution: str) -> None:
-    global _workspace, _resolution, _bodies
+    global _workspace, _read, _bodies
     torch.set_num_threads(1)
     _workspace = Workspace(root, standard_library_root=stdlib)
-    _resolution = Resolution.model_validate_json(resolution)
+    _read = _workspace._pin_reader(Resolution.model_validate_json(resolution))
     try:
         store = ArtifactStore.for_project(root)
     except StoreError:
@@ -66,7 +59,7 @@ def _check(path: str) -> tuple[tuple[str, ...], str] | None:
 
     try:
         with persistence, using_held_bodies(_bodies):
-            built = _workspace.build_module(path, _resolution)
+            built = _read(path)
     except (
         CompileError,
         ModuleError,
@@ -78,7 +71,7 @@ def _check(path: str) -> tuple[tuple[str, ...], str] | None:
         # Some diagnostics cannot cross a process boundary. Reproduce the first
         # one in the parent so callers receive the original exception and location.
         return None
-    return built.holes, built.pin().model_dump_json()
+    return built.holes, built.pin.model_dump_json()
 
 
 @contextmanager

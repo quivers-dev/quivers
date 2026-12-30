@@ -62,7 +62,7 @@ def test_observed_lkj_uses_intrinsic_square_axes_not_their_flattened_product(
     header = "(alpha:Real[Fin Obs])" if learned else ""
     source = f"""object Dim : FinSet {dimension}
 object Obs : FinSet {rows}
-program model{header} : Obs -> Obs
+program model{header} : Obs -> Real 1
     observe y : Obs <- LKJCholesky(concentration={argument}) [over=[Dim,Dim]]
     return y
 export model

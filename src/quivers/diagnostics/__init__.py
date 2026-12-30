@@ -71,6 +71,7 @@ if TYPE_CHECKING:
         PosteriorCovariance,
         PosteriorSummary,
         WAICResult,
+        require_scores,
         waic,
     )
     from quivers.diagnostics.regression import bayesian_r2
@@ -150,7 +151,6 @@ if TYPE_CHECKING:
         pointwise_lpd,
         psis_weights,
         require_psis_draws,
-        require_scores,
         response_hash,
         stacking_weights,
         subsample_estimate,
@@ -261,7 +261,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "pointwise_lpd": "quivers.diagnostics.elpd",
     "psis_weights": "quivers.diagnostics.elpd",
     "require_psis_draws": "quivers.diagnostics.elpd",
-    "require_scores": "quivers.diagnostics.elpd",
+    "require_scores": "quivers.diagnostics.posterior",
     "response_hash": "quivers.diagnostics.elpd",
     "stacking_weights": "quivers.diagnostics.elpd",
     "subsample_estimate": "quivers.diagnostics.elpd",

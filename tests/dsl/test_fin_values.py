@@ -364,7 +364,6 @@ def test_a_tensor_of_elements_gathers_entrywise() -> None:
     ("parameters", "selection"),
     [
         ("m : Real[Fin 2, Bool], ks : Bool[Fin 4], i : Fin 2", "m[ks, i]"),
-        ("m : Real[Fin 2, Bool], ks : Bool[Fin 4], i : Fin 2", "m[i, ks]"),
         ("m : Real[Fin 2, Bool], ks : Bool[Fin 4]", "m[ks]"),
         ("m : Real[Fin 2, Fin 3], ks : (Fin 3)[Fin 4], i : Fin 2", "m[ks, i]"),
         ("m : Real[Fin 2, Fin 3], ks : (Fin 3)[Fin 4]", "m[ks]"),
@@ -374,10 +373,19 @@ def test_a_tensor_of_elements_keeps_the_order_of_the_axes(
     parameters: str, selection: str
 ) -> None:
     source = f"define f({parameters}) : Real[Fin 4] !{{}} =\n    return {selection}\n"
-    if selection == "m[i, ks]":
-        loads(source)
-        return
     _refused(source, "gathers entrywise along the axes in their order")
+
+
+def test_a_tensor_of_elements_gathers_after_a_selected_axis() -> None:
+    """Row one is (3, 5), and the positions take its entries in their order."""
+    source = (
+        "define f(m : Real[Fin 2, Bool], ks : Bool[Fin 4], i : Fin 2) "
+        ": Real[Fin 4] !{} =\n"
+        "    return m[i, ks]\n"
+        "define g() : Real[Fin 4] !{} =\n"
+        "    f([[-1.0, 2.0], [3.0, 5.0]], [true, false, false, true], 1)\n"
+    )
+    assert _tensor(_run(source, "g")).tolist() == [5.0, 3.0, 3.0, 5.0]
 
 
 def test_a_refused_selection_is_observed_without_positions() -> None:

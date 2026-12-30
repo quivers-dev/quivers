@@ -71,6 +71,8 @@ def _refusal(source: str) -> str:
         "seconds(later(by = x, t = t)) - x = seconds(t)",
         "sum([seconds(s), seconds(t)]) = seconds(t) + seconds(s)",
         "before(s, t) || before(t, s) = true",
+        "not before(s, t) = select(before(s, t), false, true)",
+        "select(before(s, t), true, false) = before(s, t)",
         "seconds(t) = seconds(t) when seconds(t) > 0.0",
         "before(r, t) = true when before(r, s) && before(s, t)",
         "1.0 / seconds(t) * seconds(t) = 1.0 when seconds(t) != 0.0",
@@ -166,6 +168,72 @@ def test_a_law_that_cannot_be_tested_is_refused_with_the_reason(
         "law 'law' of signature Clock cannot be checked in module Seconds: " in message
     )
     assert reason in message
+
+
+ANCHORED = """\
+signature Anchored
+    family Parameters : Type
+    define valid(p : Parameters) : Bool !{}
+    define low(p : Parameters) : Real !{}
+    define integral(p : Parameters, lag : Real) : Real !{}
+    equations
+        anchored : integral(p, low(p)) = 0.0 when valid(p) within 1.0e-9
+
+module Gamma : Anchored
+    export family Parameters : Type = {shape : Real, scale : Real}
+    export define valid(p : Parameters) : Bool !{} =
+        return p.scale > 0.0 && p.shape > 0.0
+    export define low(p : Parameters) : Real !{} =
+        return 0.0
+    export define integral(p : Parameters, lag : Real) : Real !{} =
+        return gammainc(p.shape, max(0.0, lag / p.scale))
+"""
+
+AT_REST = """\
+signature AtRest
+    family Parameters : Type
+    define valid(p : Parameters) : Bool !{}
+    define rest_rate(p : Parameters) : Real !{}
+    equations
+        stationary : rest_rate(p) = 0.0 when valid(p) within 1.0e-9
+
+module Outflow : AtRest
+    export family Parameters : Type = {transit : Real, stiffness : Real}
+    export define valid(p : Parameters) : Bool !{} =
+        return p.transit > 0.0 && p.stiffness > 0.0
+    export define rest_rate(p : Parameters) : Real !{} =
+        let outflow = exp(log(1.0) / p.stiffness)
+        return (1.0 - outflow) / p.transit
+"""
+
+
+@pytest.mark.parametrize("source", [ANCHORED, AT_REST], ids=["anchor", "rest"])
+def test_a_law_of_a_record_is_tested_at_its_valid_values(source: str) -> None:
+    """Both laws hold for positive parameters and divide by one that may be zero."""
+    (report,) = _reports(source)
+    assert report.status == "tested"
+    assert report.cases > 0
+
+
+@pytest.mark.parametrize(
+    ("source", "old", "new", "fragment"),
+    [
+        (ANCHORED, " when valid(p)", "", "divides by zero"),
+        (AT_REST, " when valid(p)", "", "divides by zero"),
+        (ANCHORED, "return p.scale > 0.0 && p.shape > 0.0", "return true", "zero"),
+        (ANCHORED, " within 1.0e-9", "", "within"),
+        (AT_REST, " within 1.0e-9", "", "within"),
+        (ANCHORED, "max(0.0, lag / p.scale)", "1.0 + lag / p.scale", "anchored"),
+        (AT_REST, "log(1.0)", "log(2.0)", "stationary"),
+    ],
+)
+def test_a_law_of_a_record_is_refused_without_its_guard_or_tolerance(
+    source: str, old: str, new: str, fragment: str
+) -> None:
+    """Dropping the guard reaches an invalid value, dropping the tolerance asks
+    for exact arithmetic, and a wrong implementation fails at a valid value."""
+    assert old in source
+    assert fragment in _refusal(source.replace(old, new))
 
 
 LOGIC = """\

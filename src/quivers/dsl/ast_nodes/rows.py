@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.qiec import (
@@ -32,7 +32,7 @@ class QiecRowKind(QiecKindExpr):
     kind: Literal["qiec_row_kind"] = "qiec_row_kind"
 
 
-class QiecRowField(dx.Model):
+class QiecRowField(SettledModel):
     """One entry ``label : T`` of a row; a bare label carries ``Unit``.
 
     Parameters
@@ -168,7 +168,7 @@ class QiecRecordDecl(Statement):
     kind: Literal["record_decl"] = "record_decl"
 
 
-class LetExprRecordField(dx.Model):
+class LetExprRecordField(SettledModel):
     """One field ``label = value`` of a record expression.
 
     Parameters
@@ -266,7 +266,7 @@ class LetExprInjection(LetExprNode):
     kind: Literal["let_expr_injection"] = "let_expr_injection"
 
 
-class LetExprCaseBranch(dx.Model):
+class LetExprCaseBranch(SettledModel):
     """One branch ``l(x) => body`` of a ``case`` function.
 
     A branch ``inj[k](x) => body`` of a function on a positional sum names

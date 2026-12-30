@@ -431,8 +431,8 @@ def rejects_position(error: BaseException) -> bool:
 
     A ``ValueError`` raised by a Torch distribution validator marks a
     constraint violation, as does whatever `reject_unless` raises: the
-    inline parameter validators, the truncation-mass and
-    finite-parameter checks of recorded events, the COM-Poisson
+    inline parameter validators, the check that a restricted measure has
+    mass, the truncation-mass and finite-parameter checks of recorded events, the COM-Poisson
     modal-capacity and normalizer-budget refusals, which brms's Stan code
     also rejects (``nu is too close to zero``, ``cannot handle y >
     10000``), and the incomplete Beta continued fraction exhausting its

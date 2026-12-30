@@ -119,7 +119,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(goal : G.Item) : String !{} =
     let facts = G.weighted_cons(G.start(0), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, goal, 200, 20000)
+    let r <- G.Certificate.search(facts, goal, 200, 20000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(facts, goal, proof)

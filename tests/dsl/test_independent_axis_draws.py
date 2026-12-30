@@ -27,6 +27,8 @@ from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler.programs import _entry_layout
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import INT, REAL
 
 _DTYPE = torch.float64
 _EXTENTS = {"A": 3, "B": 2, "C": 2, "K": 4}
@@ -57,6 +59,23 @@ _FAMILIES: dict[str, tuple[str, Law, str]] = {
     "poisson": ("Poisson(rate=u)", lambda u: Poisson(u), ""),
     "dirichlet": ("Dirichlet(concentration=u)", lambda u: Dirichlet(u), "K"),
 }
+
+
+def _codomain(text: str) -> str:
+    """The space of a table of a law's values.
+
+    Parameters
+    ----------
+    text : str
+        The law as the source writes it.
+
+    Returns
+    -------
+    str
+        The codomain of a program that returns the law's draw.
+    """
+    element = FAMILIES[text.partition("(")[0]].element
+    return {REAL: "Real 1", INT: "Int"}[element]
 
 
 def _shape(axes: str) -> list[int]:
@@ -122,7 +141,7 @@ def _source(family: str, observed: bool, plate: str, over: str, axes: str) -> st
     site = f"v : {plate}" if plate else "v"
     bind = f"observe {site} <-" if observed else f"let {site} <- sample"
     return (
-        f"{_OBJECTS}export program many({parameter}) : A -> A\n"
+        f"{_OBJECTS}export program many({parameter}) : A -> {_codomain(text)}\n"
         f"    {bind} {text} [over={clause}]\n"
         f"    return v\n"
     )
@@ -197,7 +216,7 @@ def test_a_plate_refuses_an_input_that_states_no_rows_parameters() -> None:
     """An input of neither one row per element nor one shared row is an error."""
     program = loads(
         "object A : FinSet 3\n"
-        "export program m(u : Real[Fin A]) : A -> A\n"
+        "export program m(u : Real[Fin A]) : A -> Real 1\n"
         "    let v : A <- sample Normal(loc=u, scale=0.5)\n"
         "    return v\n"
     ).morphism
@@ -232,7 +251,7 @@ def test_an_arguments_axes_alone_give_a_draw_its_entries(
     own = ", ".join(f"Fin {axis}" for axis in axes + event)
     bind = "observe v <-" if observed else "let v <- sample"
     program = loads(
-        f"{_OBJECTS}export program many(u : Real[{own}]) : A -> A\n"
+        f"{_OBJECTS}export program many(u : Real[{own}]) : A -> {_codomain(text)}\n"
         f"    {bind} {text}\n    return v\n"
     )
     score = program.morphism.log_joint(
@@ -261,7 +280,7 @@ def test_each_run_reads_its_own_drawn_parameters(argument: str, clause: str) -> 
         The independent axes.
     """
     program = loads(
-        f"{_OBJECTS}export program many : A -> A\n"
+        f"{_OBJECTS}export program many : A -> Real 1\n"
         "    let z <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let w : C <- sample Normal(loc=0.0, scale=1.0)\n"
         f"    let v : A <- sample Normal(loc={argument}, scale=0.5) [over={clause}]\n"
@@ -310,7 +329,7 @@ def test_an_unplated_observation_is_scored_whole_in_each_run(
         How many axes the observation has.
     """
     program = loads(
-        f"{_OBJECTS}export program many(u : Real[Fin A, Fin B]) : A -> A\n"
+        f"{_OBJECTS}export program many(u : Real[Fin A, Fin B]) : A -> {_codomain(text)}\n"
         f"    observe v <- {text}{clause}\n    return v\n"
     ).morphism
     torch.manual_seed(23)
@@ -374,7 +393,7 @@ def test_an_annotation_that_repeats_a_clauses_axis_adds_none(
     site = f"v : {annotation}" if annotation else "v"
     bind = f"observe {site} <-" if observed else f"let {site} <- sample"
     program = loads(
-        f"{_OBJECTS}export program many(u : Real[Fin K]) : A -> A\n"
+        f"{_OBJECTS}export program many(u : Real[Fin K]) : A -> {_codomain(text)}\n"
         f"    {bind} {text} [{clause}]\n    return v\n"
     )
     given = _nested(value.long() if family == "poisson" else value)
@@ -406,7 +425,7 @@ def test_a_repeated_observation_is_weighted_by_row(text: str, annotation: str) -
         The annotation, an axis of the clause or none.
     """
     program = loads(
-        f"{_OBJECTS}export program many(w : Real[Fin A]) : A -> A\n"
+        f"{_OBJECTS}export program many(w : Real[Fin A]) : A -> Real 1\n"
         f"    observe v{annotation} <- {text} [over=B, iid_over=A, weights=w]\n"
         "    return v\n"
     ).morphism
@@ -438,10 +457,13 @@ def test_an_argument_with_other_axes_is_refused() -> None:
 def test_an_argument_is_laid_out_only_from_its_checked_axes() -> None:
     """A value of as many entries in another layout is refused, and one run's read."""
     table = torch.arange(6.0, dtype=_DTYPE).reshape(3, 2)
-    laid_out = _entry_layout("u", (3, 2), (3, 2), (2, 3, 2), 12, ())
+    laid_out = _entry_layout("u", (3, 2), (3, 2), (0, 1), (2, 3, 2), 12, ())
     expected = table.expand(2, 3, 2).flatten()
     assert torch.equal(laid_out({"u": table}), expected)
     assert torch.equal(laid_out({"u": table[None]}), expected)
+    crossed = _entry_layout("u", (2, 1, 3), (3, 2), (1, 0), (2, 4, 3), 24, ())
+    expected = table.T[:, None].expand(2, 4, 3).flatten()
+    assert torch.equal(crossed({"u": table}), expected)
     for other in (table.T, table.flatten()):
         with pytest.raises(ValueError, match=r"the checked program gives it \(3, 2\)"):
             laid_out({"u": other})
@@ -461,7 +483,7 @@ def test_rows_gathered_by_an_index_vector_are_laid_out() -> None:
     """Each entry reads the row its position in the index vector names."""
     program = loads(
         f"{_OBJECTS}export program many(t : Real[Fin K, Fin C], g : Int[Fin B])"
-        " : A -> A\n"
+        " : A -> Real 1\n"
         "    let v : A <- sample Normal(loc=t[g], scale=0.5) [over=[B, C]]\n"
         "    return v\n"
     )
@@ -479,7 +501,7 @@ def test_rows_gathered_by_an_index_vector_are_laid_out() -> None:
 def test_a_gathered_argument_is_read_at_each_entry() -> None:
     """A table row chosen by an index is laid out over the draw's axes."""
     program = loads(
-        f"{_OBJECTS}export program many(t : Real[Fin K, Fin C], g : Fin K) : A -> A\n"
+        f"{_OBJECTS}export program many(t : Real[Fin K, Fin C], g : Fin K) : A -> Real 1\n"
         "    let v : A <- sample Normal(loc=t[g], scale=0.5) [over=[B, C]]\n"
         "    return v\n"
     )

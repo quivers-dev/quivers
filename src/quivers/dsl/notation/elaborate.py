@@ -52,7 +52,11 @@ from quivers.dsl.ast_nodes.notation import (
     QiecQuotation,
     QiecQuotationPattern,
 )
-from quivers.dsl.compiler.structural import _signature_from_declaration
+from quivers.dsl.compiler.structural import (
+    _signature_from_declaration,
+    syntax_refusal,
+)
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.notation.code import CODE_FAMILIES, code_quotation
 from quivers.dsl.notation.enforest import (
     ParseAntiquote,
@@ -660,6 +664,11 @@ def notation_program(
     -------
     NotationProgram
         Its notations and signatures.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a syntax of the program does not build.
     """
     statements = _composed(Module(statements=tuple(statements)), file).statements
     from_files = dict(files or {})
@@ -670,8 +679,12 @@ def notation_program(
             notations[statement.name] = statement
             from_files.setdefault(statement.name, file)
         elif isinstance(statement, SyntaxDecl):
+            try:
+                signature = _signature_from_declaration(statement)
+            except CompileError as error:
+                raise syntax_refusal(error, file) from error
             syntaxes[statement.name] = SyntaxInfo(
-                name=statement.name, signature=_signature_from_declaration(statement)
+                name=statement.name, signature=signature
             )
     return NotationProgram(notations, syntaxes, from_files)
 

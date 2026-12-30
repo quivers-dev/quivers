@@ -11,6 +11,7 @@ from quivers.dsl._relation_specs import (
     _alphabet,
     _cascade,
     relation_declarations,
+    specialize_relations,
 )
 from quivers.dsl.ast_nodes import (
     Module,
@@ -84,6 +85,7 @@ def authored_string_graph_specs(
         if isinstance(statement, ObjectDecl)
         for name in statement.names
     }
+    syntax = specialize_relations(syntax, file_path)
     declarations = relation_declarations(syntax.statements)
     primitive = {
         name: relation

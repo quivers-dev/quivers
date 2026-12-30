@@ -292,3 +292,33 @@ def test_an_imported_deriving_signature_reaches_its_inherited_constructors(
     flat = interpret_source(ROOT, loader=MappingLoader({"grammar.ccg": library}))
     outcomes = _outcomes(flat.module)
     assert outcomes == {_law("G", "grammar.ccg.Reified"): "passed"}
+
+
+def test_lexicon_fixes_inherited_span_without_a_span_rule():
+    from quivers.dsl import loads
+
+    program = loads("""
+import std.semiring
+object Word : FinSet 2
+family Category : Type
+    constructor Sent : Category
+deduction signature Chart
+    atoms S, span
+meta define plan : Morph !{} =
+    let s = MorphClause("Chart.S", ValueCall("Sent", SeqNil))
+    let span = MorphClause("Chart.span", ValueVar("arg2"))
+    return Morph(SeqCons(s, SeqCons(span, SeqNil)))
+deduction signature Reified deriving (Quote[Category via plan])
+    extends Chart
+deduction Annotated[W = std.semiring.Boolean] : Word -> Word [start=S]
+    extends Reified
+    lexicon
+        "x" : S = S
+
+define quoted() : Bool !{} =
+    let category <- Annotated.Item.quote(Annotated.span(0, 1, Annotated.S))
+    case category
+        Sent =>
+            return true
+""")
+    assert bool(program.run("quoted").value)

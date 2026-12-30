@@ -441,7 +441,7 @@ def test_checked_truncated_response_all_parameter_gradients_match_reference(
     declarations = ", ".join(name + ":Real" for name in parameters)
     arguments = ", ".join(f"{name}={name}" for name in parameters)
     source = f"""object Row : FinSet 1
-program model({declarations}, y:Real[Fin Row]) : Row -> Row
+program model({declarations}, y:Real[Fin Row]) : Row -> Real 1
     observe y:Row <- {family}({arguments}) [trunc_lower={low},trunc_upper={high}]
     return y
 export model

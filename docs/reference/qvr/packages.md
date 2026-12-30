@@ -502,9 +502,13 @@ migrated package describe its modules as the build reads them, so they differ fr
 record publishes, which describe the modules as written. A build with a compiler of another surface
 refuses the lockfile as `package-lock-stale` and asks for `qvr lock`.
 
-A migrated copy is stored in `$XDG_CACHE_HOME/quivers/surfaces` (`~/.cache/quivers/surfaces` by
-default) under the digest of the package's modules, the two surfaces, the compiler, and its
-dependencies, so each package is migrated once for every project on a machine. `qvr fetch` stores
+A migrated copy is stored in the directory `$QVR_SURFACE_DIR` names, else in
+`$XDG_CACHE_HOME/quivers/surfaces` (`~/.cache/quivers/surfaces` by default), under the digest of
+the package's modules, the two surfaces, the compiler, and its
+dependencies, so each package is migrated once for every project on a machine. The compiler is the
+source of Quivers and the distributions it requires
+([`compiler_identity`][quivers.incremental.engine.compiler_identity]), so environments that differ
+only in the packages of its extras share a copy. `qvr fetch` stores
 the copies an offline build needs. The first read of a large package may take several minutes.
 
 Publishing needs a released Quivers: a development compiler whose surface no release names refuses
@@ -1236,8 +1240,53 @@ releases the workspace the pin names. A `[workspaces]` entry of a staged
 manifest, or one its `qvr-workspace.toml` adds to a member, must name a pinned
 workspace by the publisher that releases it (its DID, or its `handle`), and the
 pinned `[release].version` must satisfy the entry's minimum. Each member then
-becomes a path dependency. A pin key outside `repository`, `commit`, `path`,
+becomes a dependency.
+
+A pinned package is fetched source, so a source check reads it as a build reads
+any [fetched package](#language-surface): its modules are migrated from the
+surface its `language` or `quivers` constraint states to the running one, and
+the lock records both. The staged manifest names it as a git dependency on a
+commit of the staged checkout, whose tree is the package's directory at the
+pinned commit with its dependencies relinked to other pins. The packages of the
+repository itself are source under development and are read as written. A pinned
+package that depends on a package of the repository, and pinned packages that
+depend on each other in a cycle, are refused. A pin key outside `repository`, `commit`, `path`,
 and `workspace` is refused, as is a `workspace` value that is not a boolean.
+
+One member's source check can be divided among jobs. The first prepares it, and
+each of the others tests a share of the member from what the first wrote:
+
+```console
+$ qvr ci source --member NAME --prepare DIR | tail -n 1
+["1/3", "2/3", "3/3"]
+$ qvr ci source --member NAME --prepared DIR --share 2/3
+```
+
+`--prepare` stages, locks, fetches, and builds the member into `DIR`, a
+directory outside the repository that is absent or empty, and runs no test. It
+prints, as its last line, the shares to divide the tests into, about twelve
+declared tests to a share, and writes them as the `shares` output under GitHub Actions, for a job
+matrix. The parts of the tests are the module files the member owns, whether or
+not they declare a test, and its `checks` directory as one part. Each part is in
+exactly one share. The parts with the most declared tests are placed first, each
+in the share with the fewest so far, so the division is the same in every job,
+and none of the printed shares is empty.
+
+`--prepared` resolves and fetches nothing. It refuses a directory prepared for
+another commit, member, or Quivers version, or whose preparation did not finish.
+Both options refuse a repository whose tracked files have uncommitted changes.
+`DIR` holds the lock, the fetched sources, and the migrated copies of the
+dependencies, and it can be moved to another machine. Archive it with `tar`
+first, since an artifact upload may leave out the hidden files it needs. The
+checked modules the build stored are [signed with a key of the
+account](execution-and-tooling.md), so a run under another account ignores them
+and checks those modules again. `--share` without `--prepared` prepares in a
+temporary directory and runs one share.
+
+A release requires one job of the name `source_job` gives for each member, so a
+divided check ends in a job of that name that fails unless every share passed.
+A job of a called workflow has the name `<calling job> / <called job>`, which
+`source_job` may state, as in `"Check {member} ({system}) / Result"`.
 
 A workspace whose root directory is also a package lists `.` in
 `[source].packages`. The root package is then a further package like any
@@ -1254,7 +1303,7 @@ needs no source check.
 | Mode | What it checks or does |
 | --- | --- |
 | `layout` | Each further package: a manifest that a build accepts, a name no other source check has, and no module file below it that belongs to a package no source check runs. Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Checks declaration files, their release versions, target members, and witness names. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
-| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each package pin's `path` names the pinned package and that each workspace pin's configuration releases the pinned workspace, and rewrites every dependency of every member, further package, and pinned package to a path dependency whose version must satisfy the declared minimum. Each `[workspaces]` entry becomes a path dependency on every member of its pinned workspace and is removed, with those of the staged `qvr-workspace.toml` files, so no build resolves a workspace from the network. Checks the form of the declarations before staging. A dependency with neither a sibling nor a pin, a workspace dependency with no workspace pin or on another publisher, a package that two pins (or a pin and the repository) provide, and a pin nothing reaches are refused. Then, in the package's directory: `qvr lock --package .`, `qvr fetch --package .`, `qvr build --offline --package .`, `qvr test --no-cache` over the module files the package owns, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. Every command sees `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, through which a check finds a sibling or a pinned package, and `QVR_CI_SOURCE_ROOT`, the checkout whose manifests were staged. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each package pin's `path` names the pinned package and that each workspace pin's configuration releases the pinned workspace, and rewrites every dependency of every member, further package, and pinned package: a sibling becomes a path dependency and a pinned package a git dependency on its staged commit, and either's version must satisfy the declared minimum. Each `[workspaces]` entry becomes a git dependency on every member of its pinned workspace and is removed, with those of the staged `qvr-workspace.toml` files, so no build resolves a workspace from the network. Checks the form of the declarations before staging. A dependency with neither a sibling nor a pin, a workspace dependency with no workspace pin or on another publisher, a package that two pins (or a pin and the repository) provide, a pinned package that depends on a package of the repository or on itself through other pins, and a pin nothing reaches are refused. Then, in the package's directory: `qvr lock --package .`, `qvr fetch --package .`, `qvr build --offline --package .`, `qvr test --no-cache` over the module files the package owns, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. Every command sees `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, through which a check finds a sibling or a pinned package (a sibling's directory has its source as written, and a pinned package's is the one the build reads it from, [at the running language surface](#language-surface), without the modules a dependent cannot import; a member of a pinned workspace that nothing in the repository depends on is left out), and `QVR_CI_SOURCE_ROOT`, the checkout whose manifests were staged. With `--prepare`, `--prepared`, and `--share`, the check of one member is divided among jobs. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
 | `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, builds declared sources and local targets, checks package and workspace claims, includes the resolved bodies and evidence policies in the plan, and writes the plan with its SHA-256 as the `sha256` output. |
 | `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release, resolves and publishes the approved claims and their declared index attestations, then requests the remaining member grants. |
@@ -1373,6 +1422,26 @@ review target symbols that have no source. Remove the reviewed entries
 from `unaccounted`, then list the file in `[provenance].claims` and commit
 it with the release. CI refuses a draft while its `unaccounted` section
 still lists a path.
+
+Check declarations before the release exists.
+
+```bash
+qvr ci provenance-check .github/provenance/split-models.json
+```
+
+`qvr ci provenance-check FILE...` checks each declaration as `qvr ci plan`
+does, against the published sources and the members in the working tree.
+It needs no tag and no credentials, and writes no record. A file need not
+be listed in `[provenance].claims`, and must declare the release that
+`qvr-ci.toml` configures. A pair may omit its `relation`, and an adapted
+pair its `change`: the command computes both and prints the completed
+declaration, one JSON object for each file. It refuses a stated value that
+differs from the computed one, a path that a release does not export, and a
+pair of different kinds. If a check fails, it prints the problems and exits
+with status 1. For a workspace declaration, also give the files of the
+package claims that its `witnesses` name. A move that republishes this
+release's own version is refused, since that comparison needs the planned
+package record.
 
 For claims about sources from other accounts set `"evidence": "index"`
 to record a content-checked attestation, or set `"evidence": "endorsement"`

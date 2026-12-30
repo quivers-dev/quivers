@@ -614,6 +614,44 @@ def _carrier_at(
     return substitute_type(carrier, instantiate_telescope(indices, arguments))
 
 
+def constructor_arguments(
+    telescope: Telescope, constructor: Rule | AxiomSlot
+) -> tuple[IndexVariable, ...]:
+    """Bind an operation's static parameters to a constructor's telescope.
+
+    An operation that reads the indices of a constructor takes its whole
+    telescope, in the declared order and at the declared sorts. Its own
+    names for the binders carry no meaning.
+
+    Parameters
+    ----------
+    telescope
+        The operation's binders that stand for the constructor's.
+    constructor
+        The rule or axiom slot being interpreted.
+
+    Returns
+    -------
+    tuple[IndexVariable, ...]
+        The constructor's binders as the arguments of those binders.
+
+    Raises
+    ------
+    TypeError, ValueError
+        If the constructor binds something other than indices, or the two
+        telescopes differ in length or in a sort.
+    """
+    arguments = tuple(
+        IndexVariable(name=binder.name, sort=binder.sort)
+        for binder in constructor.telescope
+        if isinstance(binder, IndexBinder)
+    )
+    if len(arguments) != len(constructor.telescope):
+        raise TypeError("an operation reads the index binders of a constructor only")
+    instantiate_telescope(telescope, arguments)
+    return arguments
+
+
 def _check_operation(
     source: Rule | AxiomSlot,
     signature: ComputationSignature,
@@ -657,20 +695,12 @@ def _check_operation(
     )
     conclusion = source.conclusion if isinstance(source, Rule) else source.judgment
     error = f"operation {signature.name!r} does not match the closed interpretation of {source.name!r}"
-    if signature.telescope and not all(
-        isinstance(binder, IndexBinder) for binder in source.telescope
-    ):
-        raise KernelError(error, "qiec-call")
-    arguments = (
-        tuple(
-            IndexVariable(name=binder.name, sort=binder.sort)
-            for binder in source.telescope
-            if isinstance(binder, IndexBinder)
-        )
-        if signature.telescope
-        else ()
-    )
     try:
+        arguments = (
+            constructor_arguments(signature.telescope, source)
+            if signature.telescope
+            else ()
+        )
         substitution = instantiate_telescope(signature.telescope, arguments)
     except (KernelError, TypeError, ValueError) as exc:
         raise KernelError(error, "qiec-call") from exc

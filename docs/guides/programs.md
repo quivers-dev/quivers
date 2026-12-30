@@ -256,8 +256,8 @@ and extent parameters use a preceding bracketed telescope; see the
 
 ## Named parameters
 
-When the domain is a product, `params` names its components so that steps can read
-them by name:
+`params` names the components of the domain, one name for each factor of a product or
+one name for a domain that is not a product, so that steps can read them by name:
 
 <!-- python: skip -->
 ```python
@@ -275,6 +275,11 @@ program = MonadicProgram(
     params=("a", "b"),
 )
 ```
+
+The input lays the components side by side on its last axis. A finite component is read
+back as a position even beside a real one, which gives the whole input a floating dtype.
+A position outside its set, or one that is not an integer, is refused before any run is
+made, with the run it was given to.
 
 At run time the program splits the input along its last axis and binds each part to
 its name. In QVR the names follow the program's name, `program f(a, b) : A * B -> Z`:
@@ -383,7 +388,7 @@ source. The step records are:
 | [`Draw`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Draw) | `let x <- program f(a, b)` | `names`, `morphism`, `args` |
 | [`Observe`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Observe) | `observe y <- f(a, b)` | `names`, `morphism`, `args`, and `law` inside a `marginalize` block |
 | [`Let`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Let) | `let w = expression` | `name`, `value`, `batched` |
-| [`Score`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Score) | a `marginalize` block | `name`, `score`, `role`, `batched`, `units` |
+| [`Score`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Score) | a `score` step, or a `marginalize` block: one record for its observations, and one for the scores in its body when it has any | `name`, `score`, `role`, `batched`, `units` |
 
 A draw's `args` are names of earlier bindings or
 [`Indexed`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Indexed)

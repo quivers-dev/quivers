@@ -47,26 +47,55 @@ receives by the factor's value type:
 | Codomain factor | Its values | A returned name fits when |
 | --- | --- | --- |
 | `Real N`, `Complex N` | vectors of `N` real or complex numbers, `Real[Fin N]` or `Complex[Fin N]` | its numbers are of that type and, for `N > 1`, its trailing axis has `N` entries |
+| a finite set: `FinSet K`, an object of it, a static size `n`, an alphabet, or `M.T` where `T` is finite | the elements of the set: `Fin K`, `Fin n`, or the letters | its entries are elements of that set |
 | a value type `T`, or an object of it, `object P : T`, where `T` is declared (`Meaning.Proofs`), a record, or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
 
 At width one the trailing axis may be written or left out: `Real` and `Real[Fin 1]` are each one
-value of `Real 1`, and `Real[Fin G]` is `G` such values over a plate. An axis of a returned vector
-or square matrix that only the data would size takes the width, so a covariance draw returned at
-`Real 3` is three vectors of three entries. A returned value that does not fit is refused at the
+value of `Real 1`, and a returned vector of any length is a table of them. For `N > 1` a returned
+vector or square matrix that only the data would size takes the width, so a covariance draw returned at
+`Real 3` is three vectors of three entries. `Real 1` gives no length, so an input that sizes the vector
+is declared: `program p(mu : Real[Fin 2], L : Real[Fin 2, Fin 2]) : Row -> Real 1` returns the draw of
+`MultivariateNormal(loc=mu, scale_tril=L)`. A returned value that does not fit is refused at the
 program, with `qiec-program`.
 
-A finite codomain holds the elements of a finite set: `object X : FinSet K` holds those of `Fin K`,
-and a type named where an object stands is the object of its values: `program p : Row -> Bool`
-returns a boolean, as it does at an `object Flags : Bool`. A name `family T : Type = U` is read as
-`U` is, so a program returns at a `Real[Fin 2]` under that name what it returns at `Real 2`. In a
-functor body, `program step : O.State -> O.State` over an abstract `family State : Type` is checked
-once, against the values of `O.State`, and each application reads the type its argument supplies. A
-finite set written `FinSet K` also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
-observation per row, so it is not compared with the returned values. One case is refused: a value whose elements are
-positions of `Fin K`, such as a class kernel's draws, returned at a finite set whose size is known
-and is not `K`. Comparing a finite codomain with the values it holds is open work. It needs a separate object for
-each table a program returns over a plate, so that the plate and the values are no longer named by
-the same object. The refused form for other codomains:
+An object means the same values on both sides of the arrow, so what `p : A -> X` returns can be
+passed to `q : X -> B`. A finite codomain holds the elements of a finite set: `object X : FinSet K`
+holds those of `Fin K`, and an alphabet holds its own letters and no others. A type named where an
+object stands is the object of its values: `program p : Row -> Bool` returns a boolean, as it does at
+an `object Flags : Bool`. A name `family T : Type = U` is read as `U` is, so a program returns at a
+`Real[Fin 2]` under that name what it returns at `Real 2`. In a functor body,
+`program step : O.State -> O.State` over an abstract `family State : Type` is checked once, against
+the values of `O.State`, and each application reads the type its argument supplies.
+
+The codomain says what one value is. The plates of the draws lead the returned table and are not
+written in it: a program that observes one real for each `Row` returns values of `Real 1`, and a
+program that draws one class for each `Row` returns values of `Class`.
+
+```qvr
+object Class : FinSet 3
+object Row : FinSet 4
+
+program measured : Row -> Real 1
+    observe y : Row <- Normal(loc=0.0, scale=1.0)
+    return y
+
+program sorted : Row -> Class
+    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    return z
+
+export sorted
+```
+
+Three results are not the elements of a set, though a set has some part in them:
+
+- A `Dirichlet` draw over `K` classes is a vector of `K` real numbers, which `Real K` holds. A program
+  that draws `theta` and then returns a class drawn from it says at the draw how long `theta` is, as
+  `let theta <- sample Dirichlet(concentration=1.0) [over=Class]`, since the class does not.
+- A class whose number of alternatives only the data fix, as in `Categorical(logits=scores)` with
+  `scores` an input, belongs to no set the program names. Return its position, `int(z)`, at `Int`.
+- A count is an integer, even when its largest value is known. Return it at `Int`.
+
+A returned value that is not an element of its codomain is refused:
 
 <!-- compile: refused "program 'p' returns 'z' of type" -->
 ```qvr
@@ -119,7 +148,12 @@ export two_rows
 ```
 
 A codomain that names a static parameter is compared with the returned value where the program is
-declared, for every value of the parameter. The program's options follow the codomain in a bracket
+declared, for every value of the parameter. A codomain that names none, such as `Real 1` in a
+program that returns its input `x : A`, is compared at each instance, where `A` is a type. A program
+over a type may draw another at its own parameter, as `same[B](x)`, and the instances of the
+outer program then decide the inner one as well.
+
+The program's options follow the codomain in a bracket
 of their own, `Weights[R, 3] [effects=[Pure]]`: a bracket that holds `key=value` entries holds
 options, and any other holds arguments. A morphism's header takes bare options, so the bracket
 after its codomain holds options in either case, and its codomain is an object without arguments.
@@ -135,12 +169,51 @@ after its codomain holds options in either case, and its codomain is an object w
 | `let x = expression` | pure binding |
 | `let x : T = expression` | the binding `let x = (expression : T)`, its value checked against `T` |
 | `report x = expression` | pure binding whose value a fit reports at each draw |
-| `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
+| `let x <- program template[static](args)` | run a program once and bind its return |
+| `let xs : A <- program template[static](args)` | run a program independently at each position of `A` |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
 | `let x <- computation(args)` | bind the result of an addressed call |
 | `let xs <- traverse(values, x -> computation(x))` | call a computation once per value, in order |
 | `marginalize z : K <- FAMILY(...)` | sum the finite latent `z` out of the weight of the block it scopes |
+| `case value` | the final computation, with a branch for each case |
+| `let Constructor(x) = value` | the start of the final computation, if the pattern covers every possible value |
 | `return expression` | the program's value |
+
+A program may end with a `case` or a constructor or record binding. The branches
+and the steps after a pattern binding are computations, as in a `define`. They
+can read earlier draws. The coverage check applies here, too. For instance,
+`let D.Ok(x) = result` misses `D.Err(_)` at a `D.Result` type. To refuse the
+run on that branch, declare an instance of `Abort` at the error type.
+
+```qvr
+import std.data as D
+
+object Row : FinSet 1
+object Out : Real 1
+instance stop : Abort[String]
+
+define positive(x : Real) : D.Result[String, Real] !{} =
+    if x > 0.0 then
+        return D.Ok(x)
+    else
+        return D.Err("expected a positive value")
+
+program checked(x : Real) : Row -> Out
+    let result <- positive(x)
+    case result
+        D.Ok(v) =>
+            return v
+        D.Err(problem) =>
+            perform stop.abort[Real](problem)
+```
+
+A call to a definition may perform the same request. If no inner handler
+answers it, the program discards the rest of the run. The aborted trace has
+density zero, so `log_joint` gives it log density $-\infty$ regardless of any
+scores already accumulated. A caller asking for a value receives a
+`ProgramAborted` exception with diagnostic code `qiec-program-abort`.
+Its `payload` holds the error value. In QVR a test can install a handler
+on `stop` around the call and compare the payload with the expected error.
 
 A `let` expression may apply a family's constructor: written bare, opened from an import, or
 qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a constructor a deduction
@@ -209,9 +282,52 @@ export batched
 
 Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
 the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
-differ are refused at the draw unless an `over` clause names the draw's axes. With
-`u : Real[Fin A, Fin B]` and `s : Real[Fin B]`, `Normal(loc=u, scale=s) [over=[A, B]]` reads `s` at
-the position along `B`, since the axes an argument has are the last of the draw's.
+differ are refused at the draw unless an `over` clause names the draw's axes.
+
+### Which axis a parameter reads
+
+A parameter of a draw that names its axes is read along the axes that range over the same objects as
+its own. With `u : Real[Fin B, Fin A]` and `s : Real[Fin A]`, each entry of
+`Normal(loc=u, scale=s) [over=[A, B]]` reads `u` at its positions along `B` and `A`, and `s` at its
+position along `A`:
+
+```qvr
+object A : FinSet 3
+object B : FinSet 3
+object Val : Real 1
+
+program crossed(u : Real[Fin B, Fin A], s : Real[Fin A]) : A -> Val
+    let x <- sample Normal(loc=u, scale=exp(s)) [over=[A, B]]
+    let total = sum(x)
+    return total
+export crossed
+```
+
+The sizes of the objects play no part: `A` and `B` have three elements each here, and the program
+means the same as it would with any other sizes. An axis takes its object from the type of the input
+it belongs to, from the axes its draw names, or from the binder that forms it (`for i : Fin A. ...`),
+and a `let` keeps the objects of the values it combines. A second name of an object, `object C : A`,
+is that object.
+
+A declared object tells apart axes that a size alone does not, which gives three refusals, all with
+the code `qiec-axis`:
+
+- an axis over an object the draw does not name has no place in it;
+- an axis no declared object gives, such as that of `u : Real[Fin 3]`, is the draw's one axis
+  of its size, and is refused when several have that size;
+- an elementwise operation, such as `u + v` with `u : Real[Fin A]` and `v : Real[Fin B]`, relates the
+  two operands entry by entry, which two different objects do not.
+
+[`reindex_axis[Fin A](v)`](finite-axes.md#sum-axes) reads `v` over the axis of `A`, position by
+position, where that is what the program means.
+
+A program drawn over a plate, `let r : A <- program one(m)`, reads each parameter along the axes
+`one` itself gives its draws. The plate is the caller's and is none of them, so `one` means the same
+over a plate of any object, including one it uses. A draw in `one` whose parameter has axes and that
+names none of its own, as in `let v <- sample Normal(loc=u, scale=1.0)` with `u : Real[Fin B]`, needs
+an `over` clause to be drawn over a plate. A program that ends in `case` or in a pattern `let` cannot be
+drawn over a plate, since a pattern reads the value of one run; it is drawn without one, or called by
+a definition, as any other program is.
 
 ### A draw's shape
 
@@ -671,7 +787,7 @@ of $-\infty$ assigns probability zero to one category, so at least one category
 in each row must have finite log weight.
 
 A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`, the `probs` of
-`Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, takes a point of
+`Categorical`, `Multinomial` and `OneHotCategorical`, takes a point of
 the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative
 entries whose sum is one. A vector off the simplex is refused when the distribution is built, on
 the reference machine and on the compiled runtime, with a message that names its sum; it is never
@@ -683,6 +799,13 @@ where $\gamma_k(u) = ku/(1-ku)$. That is the largest error of a vector normalize
 a softmax row included, plus the error of the check's own sum [@higham2002accuracy]: for three
 entries in `float64` it is about $7.8 \times 10^{-16}$, and for a `float32` softmax row of 280
 entries about $3.3 \times 10^{-5}$.
+
+A relaxed law has no density where a category has probability zero, since its mass then lies on the
+boundary of its support. The `probs` of `RelaxedOneHotCategorical` therefore has the constraint
+`simplex_open`: every entry is positive, and the sum is held to the same bound. The `probs` of
+`RelaxedBernoulli` and `ContinuousBernoulli` lies strictly between zero and one for the same
+reason. A probability computed as a softmax can round to zero, and is then refused; the `logits`
+of the same law are finite there.
 
 <!-- compile: qiec -->
 ```qvr
@@ -717,6 +840,19 @@ $\sum_k w_k |\mu_k|$, which is $\log \sum_k w_k$ for `MixtureNormal`. A family w
 `Restrict`, `Transformed`, `Independent`) is divided by its mass at the boundary of a `sample` or
 `observe` step: a draw picks component $k$ with probability proportional to $w_k |\mu_k|$, and an
 observation scores the normalized density.
+
+A law restricted to an interval of mass zero has no normalized density. When the bounds or the base
+law's parameters leave no mass, for instance under
+`Restrict(base=Uniform(low=0.0, high=1.0), low=a, high=b)` at `a = 2` and `b = 3`, `sample` and
+`observe` steps refuse the law with
+`Normalize requires a finite positive measure mass`, and a sampler that proposes such a position
+rejects it. The mass is held as a logarithm, so an interval far in a tail keeps its density: the
+standard normal law restricted to values above `50` has log mass near $-1255$, and is scored
+exactly. Two limits remain. First, a log mass below the least float counts as mass zero, as for a
+standard normal law above `1e200`. Second, the reference machine integrates the density of a base
+law that has no tail formula, `StudentT` for instance, and may find no mass in an interval far in
+its tail that the compiled runtime scores. It refuses the law there too. A draw from `Restrict` or
+`Truncated` that has to propose from the base law is refused when no proposal lands in the interval.
 
 A family whose value is a vector takes it in one named parameter.
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and a single literal,
@@ -756,7 +892,12 @@ An undeclared `w` is inferred as a `Real` tensor over the observation's batch
 axes, or a scalar `Real` when there are no batch axes. An explicitly declared
 `w : Real` broadcasts one scalar over the batch axes. A tensor weight must
 match the batch shape exactly: components of one multivariate event share one
-weight. Value validation rejects
+weight. The axes that an `over` clause gives a scalar family hold separate
+entries, so `observe y : Row <- Normal(loc=mean, scale=1.0) [over=Item, weights=w]`
+also reads one weight for each entry, from `w : Real[Fin Row, Fin Item]`. There
+a weight over the rows alone raises the likelihood of the whole row to its power.
+The axes of `w` are matched by their objects, in the order the observation holds
+them. Value validation rejects
 Boolean, negative, and nonfinite weights. The option accepts a name or a
 numeric literal; bind a computed expression with `let` and name that binding.
 
@@ -894,13 +1035,23 @@ error located at the call. A datum with more axes than the parameter it fills is
 runtimes, located at the call that fixes its type. Declare the parameter as a tensor and `map` over
 it inside the computation, as `standardize` does.
 
-A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
-with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets. A draw from a program runs it once, so it takes
-no plate or axis annotation, and `let xs : A <- program sub(...)` is refused at the step. Independent
-runs are a `traverse` that calls the program once per index, as in
-`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`; a program with static arguments is called
-there through a program that takes none.
+A program may draw from another program once with `let x <- program sub(...)`, or destructure a
+pair with `let (a, b) <- program sub(...)`. The caller's binding prefixes the names of the callee's
+sites. For instance, a site `z` in the program bound to `x` is `x$z` on the reference machine and
+`x__z` in rendered targets.
+
+With `let xs : A <- program sub(...)`, each position of `A` gets an independent run of `sub`
+given the same arguments. Suppose `sub` draws two waiting times at a site `t` and returns the
+smaller of the two. If `A` has three elements, `t` now holds three pairs of waiting times, and
+`xs` holds three minima. The run axis precedes the axes of each site. An observation in `sub`
+contributes once per run, so the log joint is the sum of the three runs' log joints.
+
+A call with an empty effect row (`!{}`) can compute each minimum from its own pair. A call that
+reads only shared values runs once. A call that reads a draw runs at each position of a single
+run axis. QVR names the offending step if it cannot plate the program, for instance if a call
+itself draws a sample. To call a program separately at each index, one can also write
+`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`. This traverses the indices without
+collecting the draws at a single plated site.
 
 A call or draw binds the callee's input labels explicitly after its arguments.
 The labels include free host inputs such as `group_idx` or a scale, and the labels
@@ -1067,6 +1218,18 @@ A family with a fixed set of atoms has no values for the index object to name. I
 element of `Row`, whether `p` is one number or one number per element. An observation over `Row`
 reads its own element, and an observation over other rows names its index map with `via`.
 Without the index object there is one `z` for the block.
+
+When each observation or score contributes a weight for one element of `z`, QVR sums over the
+possible values of each element separately. But suppose that two coins independently come up
+heads with probability 0.25 and we observe a noisy count of heads. A single weight for that
+count depends on both coins. QVR thus sums over their **joint** values. The two ways of getting
+one head have total prior probability 0.375, and the weight for a count of one enters the sum
+with that probability.
+
+For `n` positions with `k` possibilities each, the joint sum visits $k^n$ configurations.
+For instance, `marginalize z : Class <- Categorical(probs=w) [over=Place]` has one position per
+`Place` and one possibility per `Class`. A joint block uses `logsumexp`, cannot sit inside
+a grouped marginalization, and is refused at the block if the count exceeds 65,536.
 
 The reductions are:
 

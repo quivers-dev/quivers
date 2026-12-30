@@ -44,6 +44,17 @@ a `support` option the whole carrier of its value type: the reals for `Real`, th
 `Int`, the Booleans for `Bool`. A parameter declared `Int` thus takes an integer argument, such
 as the index of a state. `TYPE` is the type of one value.
 
+A parameter can also be a record. For instance, a signature can declare
+`family Params : Type` and `distribution Flip(p : Params) [support=nonnegative_integer] : Int`.
+An implementation can take `Params` to be `{bias : Real}`. The declaration checks the
+fields of `Flip(p={bias = 0.25})` against that type. A scalar constraint such as
+`p=positive` cannot constrain an entire record. When checking this family from
+Python, pass `{"p": {"bias": 0.25}}` to `check_declared_family`.
+
+A law used as a value takes the same static arguments as a law used at a sample or
+observation site. For instance, `Flip[2](p={bias = 0.25})` fixes `n` if the declaration
+begins with `distribution Flip[n : Nat](p : Params)`.
+
 Each member is a computation that takes the declaration's binders and parameters before its own
 parameters, and the module holds it as `NAME.member`:
 
@@ -62,6 +73,34 @@ parameters, and the module holds it as `NAME.member`:
 tails together or not at all. A declaration without `sample` gives a family that can be
 observed and scored but not drawn from: a draw from it is refused when it runs, naming the
 missing member.
+
+### A waiting time that may be infinite
+
+Suppose a clock rings after an exponential wait with probability $1-p$ and never
+rings with probability $p$. The probability of observing a finite wait in a small
+interval around $t$ depends on the density $(1-p)r\exp(-rt)$. The probability of
+observing that the clock never rings is $p$.
+
+```qvr
+distribution Escaping(rate : Real, escape : Real) [rate=positive, support=extended_positive] : Real
+    define log_density(y : Real) : Real !{} =
+        return log(1.0 - escape) + log(rate) - rate * y
+    define log_cdf(y : Real) : Real !{} =
+        return log(1.0 - escape) + log(1.0 - exp(-rate * y))
+    define log_ccdf(y : Real) : Real !{} =
+        return log(escape + (1.0 - escape) * exp(-rate * y))
+```
+
+For `extended_positive`, the argument of `log_density` ranges over finite positive
+times. At $+\infty$, `log_prob` evaluates `log_ccdf` there. Both tail members at
+infinity give the limits of their finite-time values. Thus `log_cdf` there gives
+the log probability of ever finishing. A sampler must return $+\infty$ for a clock
+that never rings. This support requires a scalar `Real` and `log_ccdf`, and
+precludes finite moment declarations.
+
+`check_declared_family` adds the atom to the integral of the density, checks both
+tails against the integral and compares the empirical distribution of draws with
+the predicted one, including the jump at infinity.
 
 ## Checking
 

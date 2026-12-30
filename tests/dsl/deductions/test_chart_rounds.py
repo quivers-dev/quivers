@@ -1,7 +1,7 @@
 """The weighted chart against the iteration that recomputes every round.
 
 `_naive` is the reference: each round it recomputes the facts and every rule
-instance over the whole previous chart. The generated chart adds in a round
+instance over the whole previous chart. The chart adds in a round
 only the derivations of that round's height, so the two have to agree on the
 settled weights, on which items are listed, and on the round in which each
 item enters. A listing is ordered by that round and, within one, by the
@@ -19,8 +19,11 @@ import torch
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.entries import invoke_entry
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import Evaluator, RuntimeConstructor
+from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.module import QiecModule
+from tests.benchmarks.deduction_extensions import measure
+from tests.evidence.counters import CallCounter
 
 
 class Algebra(dx.Model):
@@ -146,9 +149,11 @@ define listed() : D.WeightedItems !{{}} =
     return module
 
 
-def _entries(module: QiecModule, name: str) -> list[tuple[RuntimeConstructor, float]]:
+def _entries(
+    module: QiecModule, name: str, given: tuple[RuntimeConstructor, ...] = ()
+) -> list[tuple[RuntimeConstructor, float]]:
     """The items and weights of a listing, in order."""
-    rows = invoke_entry(module, name, (), record_trace=False).value
+    rows = invoke_entry(module, name, given, record_trace=False).value
     entries: list[tuple[RuntimeConstructor, float]] = []
     while isinstance(rows, RuntimeConstructor) and rows.fields:
         item, weight, rows = rows.fields
@@ -257,12 +262,12 @@ ITEMS = (
 )
 
 
-def _ordered(items: Sequence[str]) -> QiecModule:
+def _ordered(items: Sequence[str], more: str = "") -> QiecModule:
     """The closure of the items as facts, given in one order."""
     facts = "D.weighted_nil"
     for item in reversed(items):
         facts = f"D.weighted_cons({item}, true, {facts})"
-    module = loads(ORDERED.replace("FACTS", facts)).qiec
+    module = loads(ORDERED.replace("FACTS", facts) + more).qiec
     assert module is not None
     return module
 
@@ -277,17 +282,22 @@ def test_the_items_of_one_round_are_listed_in_their_structural_order() -> None:
     assert mixed == straight
 
 
+PAIRED = """
+define paired(left : D.Item, right : D.Item) : D.WeightedItems !{} =
+    D.closure(D.weighted_cons(left, true, D.weighted_cons(right, true, D.weighted_nil)))
+"""
+
+
 def test_the_order_is_total_and_ties_exactly_the_equal_items() -> None:
-    module = _ordered(ITEMS)
+    """Two facts are listed in one order however they are given, and are one
+    item exactly when the deduction's equality says so."""
+    module = _ordered(ITEMS, PAIRED)
     items = [item for item, _ in _entries(module, "listed")]
     for (i, left), (j, right) in product(enumerate(items), repeat=2):
-        order = invoke_entry(
-            module, "D.$order", (left, right), record_trace=False
-        ).value
+        listed = [item for item, _ in _entries(module, "paired", (left, right))]
         equal = invoke_entry(module, "D.$eq", (left, right), record_trace=False).value
-        assert isinstance(order, torch.Tensor)
-        assert int(order) == (i > j) - (i < j)
         assert bool(equal) == (i == j)
+        assert listed == ([left] if equal else [items[min(i, j)], items[max(i, j)]])
 
 
 LEXICAL = """import std.semiring
@@ -319,12 +329,104 @@ define closed() : D.WeightedItems !{} =
 
 
 def test_the_indexed_goals_and_the_closure_list_items_in_one_order() -> None:
-    """With no start pattern every item over the sentence is a goal, so the
-    indexed chart that answers ``goals`` and the generated one that answers
-    ``closure`` list the same items."""
+    """With no start pattern every item over the sentence is a goal, so
+    ``goals`` and ``closure`` list the same items."""
     facts = "D.weighted_cons(D.word, true, D.weighted_cons(D.S, true, D.weighted_nil))"
     module = loads(LEXICAL.replace("FACTS", facts)).qiec
     assert module is not None
     goals = _entries(module, "listed")
     assert len(goals) == 7
     assert goals == _entries(module, "closed")
+
+
+_CHAIN = """import std.semiring
+
+object Domain : FinSet 1
+
+theory LP
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+    equations
+        associate : fork(fork(x, y), z) = fork(x, fork(y, z))
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature S
+    atoms nil, done
+    constructor given : String -> Item
+    constructor spent : String -> Item
+    constructor with : Item, Item -> Item
+    constructor take : String, Item -> Item
+    constructor next : String, String -> Item
+    rule step : take(X, with(given(X), R)), next(X, Y) |- take(Y, with(spent(X), R))
+
+view strings : LP -> S
+    Structure => Item
+    fork(x, y) => with(x, y)
+
+deduction C[W = std.semiring.Boolean] : Domain -> Domain
+    extends S, strings
+
+define rows(facts : C.WeightedItems) : Int !{} =
+    let items <- C.closure(facts)
+    C.WeightedItems.fold[Int](u -> 0, p -> p[2] + 1, items)
+"""
+
+
+def _chain(size: int) -> str:
+    """Build one context and the facts that consume it in order."""
+    context = "C.nil"
+    for i in range(size):
+        context = f'C.with(C.given("p{i}"), {context})'
+    facts = f'C.weighted_cons(C.take("p0", {context}), true, C.weighted_nil)'
+    for i in range(size):
+        facts = f'C.weighted_cons(C.next("p{i}", "p{i + 1}"), true, {facts})'
+    return f"\ndefine chain{size}() : Int !{{}} =\n    rows({facts})\n"
+
+
+def test_cost_per_fact_tracks_the_context_size() -> None:
+    """Count machine steps for the chain in #578, including matching modulo both laws.
+
+    The 2n+1 rows consist of n links and n+1 successive contexts.
+    Recomputing old joins and comparing rendered items cost 10,281
+    steps per row at n=8. A budget of 200n covers each measured size.
+    """
+    sizes = (2, 4, 6, 8)
+    module = loads(_CHAIN + "".join(map(_chain, sizes))).qiec
+    assert module is not None
+    for size in sizes:
+        rows = 2 * size + 1
+        with CallCounter({"steps": Evaluator._tick}) as calls:
+            result = invoke_entry(module, f"chain{size}", (), record_trace=False)
+        assert int(result.value) == rows
+        assert 0 < calls.counts["steps"] <= 200 * size * rows
+
+
+def test_an_infinite_fact_closure_never_claims_a_fixed_point() -> None:
+    """A round always adds a new ground term. Only fuel can stop the run."""
+    module = loads(
+        """import std.semiring
+
+object Domain : FinSet 1
+
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    atoms zero
+    constructor succ : Item -> Item
+    rule more : succ(X) |- succ(succ(X))
+
+define forever() : D.WeightedItems !{} =
+    D.closure(D.weighted_cons(D.succ(D.zero), true, D.weighted_nil))
+"""
+    ).qiec
+    assert module is not None
+    with pytest.raises(ExecutionFailure) as raised:
+        invoke_entry(module, "forever", (), fuel=5000, record_trace=False)
+    assert raised.value.diagnostic.code == "qiec-run-fuel"
+
+
+def test_cold_lowering_checks_shared_extensions_at_most_linearly() -> None:
+    """Eight clients cost at most eight independent checks of the richest view."""
+    one = measure(1)["body_checks"]
+    eight = measure(8)["body_checks"]
+    assert one is not None and eight is not None
+    assert 0 < one < eight <= 8 * one

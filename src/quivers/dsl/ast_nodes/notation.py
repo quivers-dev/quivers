@@ -14,13 +14,14 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.qiec import QiecPattern
 from quivers.structural.patterns import PatternSyntax
 
 
-class NotationItem(dx.TaggedUnion, discriminator="kind"):
+class NotationItem(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """One item of a quotation's token tree."""
 
 
@@ -189,7 +190,7 @@ class QiecQuotationPattern(QiecPattern):
     kind: Literal["qiec_quotation_pattern"] = "qiec_quotation_pattern"
 
 
-class NotationPatternItem(dx.Model):
+class NotationPatternItem(SettledModel):
     """One item of a production's shape: a quoted token or a hole.
 
     Parameters
@@ -211,7 +212,7 @@ class NotationPatternItem(dx.Model):
     col: int = 0
 
 
-class NotationProduction(dx.Model):
+class NotationProduction(SettledModel):
     """``name : shape [options] => template``: one mixfix production.
 
     Parameters
@@ -238,7 +239,7 @@ class NotationProduction(dx.Model):
     col: int = 0
 
 
-class NotationRelation(dx.Model):
+class NotationRelation(SettledModel):
     """``a > b`` (``a`` binds tighter) or ``a = b`` (one precedence level).
 
     Parameters
@@ -321,7 +322,7 @@ class OpenNotationDecl(Statement):
     kind: Literal["open_notation_decl"] = "open_notation_decl"
 
 
-class NameSpelling(dx.Model):
+class NameSpelling(SettledModel):
     """How the root module writes one name another module declares.
 
     Parameters

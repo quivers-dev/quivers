@@ -106,7 +106,7 @@ import torch
 from quivers.modeling import Model, VariationalMethod, load_fit, save_fit
 
 artifact_source = """object Row:FinSet _
-program regression(y:Real[Fin Row]):Row->Row
+program regression(y:Real[Fin Row]):Row->Real 1
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu

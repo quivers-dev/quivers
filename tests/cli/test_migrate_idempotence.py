@@ -59,7 +59,7 @@ def _migrated_again(paths: tuple[Path, ...]) -> tuple[dict[Path, bytes], set[str
     migrated, notes = _migrate_all(
         inputs, sources, compose_unit_migration("v0.97.0", "HEAD")
     )
-    settled = {note.path for note in notes if "already migrated" in note.message}
+    settled = {note.path for note in notes if "not rewritten" in note.message}
     return migrated, settled
 
 

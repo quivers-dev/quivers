@@ -48,6 +48,7 @@ from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
 from quivers.effects.host_layout import (
     ValueRanges,
     _host_declarations,
+    check_input,
     untensored_value,
 )
 from quivers.effects.interpreter import (
@@ -84,6 +85,7 @@ from quivers.effects.joint_plan import (
     _Sample,
     joint_signature,
     recheck_host_data,
+    signature_precision,
 )
 from quivers.effects.sites import TorchSampleable
 from quivers.effects.trace_handler import stacked_occurrences
@@ -536,6 +538,7 @@ class ForwardPlan:
         self._axis = axis
         # The given values by name and the fixed sites by label, in the
         # order the signature lists them.
+        self._literal_dtype = signature_precision(signature, kernel.weights)
         self._names = tuple(name for name, _ in signature[1])
         self._fixed = tuple(label for label, _ in signature[2])
         self._checked = False
@@ -953,6 +956,7 @@ class ForwardPlan:
                 for label, value in run_sites.items()
             },
             supplied={name: values[name] for name in self._supplied},
+            literal_dtype=self._literal_dtype,
             run_index=0,
             runs=1,
             slice_value=lambda label, value: _run_slice(kernel, label, value, 1, 0),
@@ -1315,6 +1319,7 @@ def sample_program(
     ForwardOutput
         The program's return value, with ``sample_shape`` in front.
     """
+    check_input(program, x)
     given = host_observations(observations)
     # A replay checks the declarations, names and every tensor's layout.
     # On a miss we still need to distinguish structured data from tensors.
@@ -1412,6 +1417,7 @@ def forward_runs(
     RefusedRunError
         If a check of its values refuses a run.
     """
+    check_input(program, x)
     result = _mapped_call(program, x, values, repeats)
     if isinstance(result, str):
         return result

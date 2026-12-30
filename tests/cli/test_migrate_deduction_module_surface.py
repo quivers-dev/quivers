@@ -26,7 +26,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0 import (
     signature_folds,
     structural_step_families,
 )
-from tests.cli._migration_support import parse_at
+from tests.cli._migration_support import from_v0_98, parse_at
 from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 FEATURES = (
@@ -61,7 +61,7 @@ def test_the_form_has_one_tree_and_one_text(
 @pytest.mark.parametrize("probe", PROBES, ids=[probe.name for probe in PROBES])
 def test_the_form_runs(probe: IdentityProbe) -> None:
     """A probe is a program of the language, with its tests holding."""
-    outcomes = _outcomes(probe.source.decode(), {})
+    outcomes = _outcomes(from_v0_98("root.qvr", probe.source).decode(), {})
     assert set(outcomes.values()) <= {"passed"}
 
 

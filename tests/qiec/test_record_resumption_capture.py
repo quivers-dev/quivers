@@ -123,7 +123,7 @@ define start() : Pair !{} =
     let pair : Pair = {left = 0.25, right = 0.75}
     return pair
 
-program reads_record(y : Bool) : Trial -> Trial
+program reads_record(y : Bool) : Trial -> Bool
     let pair <- start()
     let law = [0.5, 0.5]
     marginalize c : Coin <- Categorical(probs=law)

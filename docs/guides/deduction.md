@@ -237,34 +237,33 @@ calculus that means substitution there writes the variable through a rule variab
 binds, `M[T]`, which is computed and compared
 ([Terms with bound variables](../reference/qvr/composable-deductions.md#terms-with-bound-variables)).
 
-The bound variables of every sort of a syntax share one de Bruijn index space: an index counts the
-binders between the variable and its binder whatever their sorts, innermost first
-([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). In a syntax whose
-derivations bind hypotheses and whose formulas bind terms, the body `P` of
-`Implication(A, h. P)` sees the hypothesis `h` as `Derivation.var(0)` and a term variable bound
-just outside as `Term.var(1)`, not `Term.var(0)`; in `Unpack(E, x h. P)`, `x` is `Term.var(1)`
-and `h` is `Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells
-these indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the
-variables of every sort in scope, so a world entered under a hypothesis binder counts that
-hypothesis too.
+Each sort of bound variables has its own de Bruijn indices, and a binder of another sort does not
+count ([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). Suppose that
+derivations bind hypotheses and formulas bind terms. In the body `P` of `Implication(A, h. P)`,
+the hypothesis `h` is `Derivation.var(0)`, and a term variable bound just outside is still
+`Term.var(0)`. In `Unpack(E, x h. P)`, likewise, `x` is `Term.var(0)` and `h` is
+`Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells these
+indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the variables of
+that sort alone, so a world keeps its number under a hypothesis binder.
 
 ### Names below a deduction
 
 A deduction's atoms, binders and item constructors share the names below it with the members it
 generates. A program reads a name there by its position. A type position, or a path below a
 family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
-`Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`,
-`StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`,
+`StructuralSubstitution`, `SpanProof`, `Term`, `Outcomes`,
 `Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
 position reads a local binder first, then a constructor, then a computation, so `D.need` is the
 atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
-constructors of the fact list (`weighted_nil`, `weighted_cons`) and of the chart (`chart_nil`,
-`chart_cons`), and the row constructors (`outcome_end`, `outcome_entry`, `proof_end`,
-`proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of
-these names is refused where it is declared. An atom named as a family, such as `W`, stands beside
-it, the atom where a value is read and the family in a type. Every other computation the
-deduction generates, such as its derivation, its goal test and the equality `==` calls, has a
-hidden name that no source can write, so an atom `goal`, `derive` or `eq` is only the atom.
+constructors of the fact list (`weighted_nil`, `weighted_cons`), and the row
+constructors (`outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`,
+`boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of these
+names is refused where it is declared. An atom named as a family, such as `W`, stands
+beside it, the atom where a value is read and the family in a type. Every other
+computation the deduction generates, such as its derivation, its goal test and the
+equality `==` calls, has a hidden name that no source can write, so an atom `goal`,
+`derive` or `eq` is only the atom.
 
 A rule, a view's template and the image of an equation read a label in the module that writes
 them, in this order: a variable of the view's operation, a symbol of the deduction's vocabulary
@@ -685,7 +684,9 @@ empty span. Combining this span with another leaves the other span's width uncha
 so the search cannot count on smaller yields. The search by yields derives an item
 from its head symbol and its positions alone, so unary rules whose heads form a cycle,
 as `span(I, J, np) |- cat(I, J)` and `cat(I, J) |- span(I, J, S)` do, keep the yield
-around the cycle, and the chart computes the deduction. In rounded arithmetic the chart
+around the cycle, and the chart computes the deduction. A program that names `D.goals` or
+`D.closure` asks for every derived item, which the search does not visit, so the chart computes
+that deduction too. In rounded arithmetic the chart
 stops on agreeing weights only once a cycle is shown, so an acyclic
 deduction always settles with a round that adds nothing. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
@@ -976,7 +977,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let goal = D.done(D.a)
-    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000)
+    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(D.weighted_nil, goal, proof)
@@ -995,7 +996,10 @@ test "the cycle has a finite proof from its seed" =
 Here `done(b)` would return `D.WitnessResult.Refuted` once the closure is
 complete. An item limit of one would give
 `D.WitnessResult.Incomplete("item limit")` for `done(a)`, and work limits charge
-agenda and join steps. The declared `depth` belongs to the deduction rather than
+agenda and join steps. The search takes its open items in the order its last
+argument states, the earliest or the latest first
+([The order of a search](../reference/qvr/composable-deductions.md#the-order-of-a-search)).
+The declared `depth` belongs to the deduction rather than
 to the search: a conclusion deeper than the bound is not derivable, so a search
 that exhausts the bounded closure without the goal returns
 `D.WitnessResult.Refuted`, and a certificate with such a conclusion is invalid,
@@ -1164,7 +1168,8 @@ constructors are `D.classify.outcome_end` and
 `D.classify.outcome_entry(key, weight, tail)`, where `key : K`.
 
 The key type may be `Bool`, `Int`, `String`, `Unit`, or a closed algebraic
-family without parameters or indices whose fields have these key types.
+family without indices whose fields have these key types. A family with parameters is read at
+its arguments: `std.data.Option[Int]` can be a key, and `std.data.Option[Real]` cannot.
 Constructor identity and ordered field
 values determine equality, recursively. The query refuses key types whose
 equality it has not established, including `Real`, functions, and indexed
@@ -1462,8 +1467,18 @@ The mapped index also has a positional name, `x3` for category-only spans
 and `x4` for spans with a form.
 Each `axiom` clause names a lexical production. A lexical operation can
 take the word as a `String` or have no value parameters. Rule operations
-take the interpreted premises in order. The compiler instantiates their
-static parameters from the expected premise and conclusion types.
+take the interpreted premises in order. The compiler solves an operation's
+static parameters from the expected parameter and result types.
+
+An operation with a static parameter that its types do not mention reads the
+constructor's indices. Its static parameters begin with the constructor's
+full telescope, in the declared order and at the declared sorts, and its
+types determine any parameter after those. The telescope of a lexical
+entry is the two endpoints of its span, then the logical form when the
+span carries one, so `define word[i : Nat, j : Nat]() : Expr(Entity)` reads
+the positions of a word in a category-only deduction. The telescope of a rule is the rule's own variables, in the
+order in which its premises first mention them, followed by the image of
+each category variable that the interpreted types use.
 
 Call `parse_proofs(D, sentence, limit, meaning)` or
 `parse_normalized_proofs(D, sentence, limit, meaning)` to request proof

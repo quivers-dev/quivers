@@ -14,16 +14,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from numbers import Integral
-import weakref
 
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceTable
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY
 from quivers.qiec._models import QiecModel
 
 from quivers.qiec.builtins import PARAM_GET, RANDOM_SAMPLE, SCORE_ADD
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
+from quivers.qiec.canonical import ABORT, ABORT_ABORT, LOG_WEIGHT, tensor_shape
 from quivers.qiec.contracts import (
     AccuracyReport,
     FailurePolicy,
@@ -82,7 +82,7 @@ from quivers.qiec.types import (
     product_type,
     render_static,
 )
-from quivers.qiec.names import hidden_member_name, member_name
+from quivers.qiec.names import deduction_of, member_name
 
 #: The names of the wrapper's handlers, which no source may declare.
 REPLAY_HANDLER = "__program_replay"
@@ -221,15 +221,13 @@ def sample_module(module: QiecModule, name: str) -> tuple[QiecModule, str]:
     return _wrapped_module(module, name, sampling=True)
 
 
-_WRAPPERS: weakref.WeakKeyDictionary[
-    QiecModule, dict[tuple[str, str], tuple[QiecModule, str]]
-] = weakref.WeakKeyDictionary()
+_WRAPPERS: InstanceTable[QiecModule, dict[tuple[str, str], tuple[QiecModule, str]]] = (
+    InstanceTable()
+)
 """The wrapped modules built from each module, by entry and role."""
 
 
-_REACHED: weakref.WeakKeyDictionary[QiecModule, dict[str, frozenset[HandlerId]]] = (
-    weakref.WeakKeyDictionary()
-)
+_REACHED: InstanceTable[QiecModule, dict[str, frozenset[HandlerId]]] = InstanceTable()
 """The handlers a run of each computation of a module may install."""
 
 
@@ -503,6 +501,31 @@ def _build_wrapped_module(
             static_arguments=statics,
         )
         handlers.append(store)
+    for index, entry in enumerate(computation.type.effects.entries):
+        if entry.effect.id != ABORT.id:
+            continue
+        handler_name = f"__program_abort_{index}"
+        handler = HandlerDef(
+            id=HandlerId.derive(module.module, "handler", handler_name),
+            name=handler_name,
+            effect=entry.effect,
+            clauses=(
+                HandlerClauseDef(operation=ABORT_ABORT, grade=ResumptionGrade.ZERO),
+            ),
+            input_type=product_type(answer, LOG_WEIGHT),
+            output_type=product_type(answer, LOG_WEIGHT),
+            introduced=EffectRow(),
+            total=True,
+            implementation="foreign",
+            telescope=computation.telescope,
+        )
+        body = Handle(
+            instance=entry.instance,
+            handler=handler.id,
+            computation=body,
+            static_arguments=statics,
+        )
+        handlers.append(handler)
     wrapper_name = f"__{role}_{name}"
     wrapper = NamedComputation(
         id=ComputationId.owned(
@@ -1186,6 +1209,9 @@ def _run_wrapped(
         for handler_name, options in configured.items()
         if any(handler.name == handler_name for handler in extended.handlers)
     }
+    for handler in extended.handlers[len(module.handlers) :]:
+        if handler.effect.id == ABORT.id:
+            configured[handler.name] = {"kind": "program-abort"}
     if any(handler.name == PARAMS_HANDLER for handler in extended.handlers):
         configured[PARAMS_HANDLER] = {"kind": "param", "values": dict(parameters or {})}
     configured.update(
@@ -1260,9 +1286,7 @@ def foreign_handler_configuration(
     return configured
 
 
-_RUNTIMES: weakref.WeakKeyDictionary[QiecModule, dict[str, RuntimeConfiguration]] = (
-    weakref.WeakKeyDictionary()
-)
+_RUNTIMES: InstanceTable[QiecModule, dict[str, RuntimeConfiguration]] = InstanceTable()
 """The default runtime of each computation of each module seen, by name."""
 
 
@@ -1388,21 +1412,29 @@ def run_deduction(
     Raises
     ------
     KeyError
-        If the module has no such deduction.
+        If the module declares no such deduction.
     ValueError
-        If the input does not fit the deduction: tokens for one that
-        takes axioms, or the reverse.
+        If only certificate queries run the deduction, or the input does
+        not fit it: tokens for one that takes axioms, or the reverse.
     ContractNotMet
         If an iteration stopped by a control and the policy refuses.
     ExecutionFailure
         If the run fails.
     """
-    entry_name = hidden_member_name(name, "derive")
-    if not any(item.name == entry_name for item in module.computations):
+    if not any(
+        deduction_of(item.origin.structural_path) == name
+        for item in module.computations
+    ):
         raise KeyError(f"module {module.module!r} has no deduction {name!r}")
+    entry_name = member_name(name, "run")
     computation = next(
-        item for item in module.computations if item.name == member_name(name, "run")
+        (item for item in module.computations if item.name == entry_name), None
     )
+    if computation is None:
+        raise ValueError(
+            f"deduction {name!r} has no goal weight to run; only its certificate "
+            "queries run it"
+        )
     takes_tokens = len(computation.parameters) == 1
     if takes_tokens and (tokens is None or axioms is not None):
         raise ValueError(f"deduction {name!r} takes a sentence of tokens")

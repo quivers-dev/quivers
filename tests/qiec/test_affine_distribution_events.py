@@ -94,7 +94,7 @@ export model
 def test_wrong_equal_cardinality_axis_is_not_an_affine_coordinate():
     source = """object Row : FinSet 3
 object Component : FinSet 3
-program model(loc:Real[Fin Row, Fin Component], factor:Real[Fin Row, Fin Component, Fin Component], y:Real[Fin Row, Fin Component]):Row->Row
+program model(loc:Real[Fin Row, Fin Component], factor:Real[Fin Row, Fin Component, Fin Component], y:Real[Fin Row, Fin Component]):Row->Real 1
     observe y : Row <- AdditiveLogRatioNormal(loc=loc,scale_tril=factor) [over=Component]
     return y
 export model

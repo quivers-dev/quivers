@@ -48,11 +48,11 @@ from __future__ import annotations
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Edit,
     Feature,
     IdentityProbe,
     insert_at,
-    line_column,
 )
 from quivers.cli.migrations._unit import FileContext, LocatedCodomain
 from quivers.dsl.program_elaboration import CodomainElement
@@ -124,11 +124,25 @@ _DECLARES_PROGRAMS = _BODIES | {"program_decl"}
 
 
 def _unexported(view: SchemaView, vid: str) -> str:
-    """The declaration an ``export`` wraps, or the vertex itself."""
-    if view.kind(vid) != "exported_decl":
+    """The declaration an ``export`` wraps, or the vertex itself.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    vid : str
+        A member of the file or of a body.
+
+    Returns
+    -------
+    str
+        The declaration. An ``export`` holds the documentation written above
+        it too, which comes first.
+    """
+    declaration = view.field(vid, "declaration")
+    if view.kind(vid) != "exported_decl" or declaration is None:
         return vid
-    inner = view.outgoing_vids(vid)
-    return inner[0] if inner else vid
+    return declaration
 
 
 def _members(view: SchemaView, body: str | None) -> list[str]:
@@ -392,13 +406,17 @@ class _Objects:
         Raises
         ------
         MigrationError
-            If the report ends inside a product, or a component or the
-            object's name is refused.
+            If a component or the object's name is refused.
+        RuntimeError
+            If a product is followed by fewer components than it counts.
         """
         if start >= len(nodes):
-            raise MigrationError(
-                f"{_where(factor)}: the compiler's report of the returned element "
-                "type ends inside a product"
+            # The compiler writes a product's node with the number of its
+            # components and then the whole subtree of each, so a reader that
+            # consumes whole subtrees never runs out inside a product.
+            raise RuntimeError(
+                f"{_where(factor)}: a product's node is followed by fewer components "
+                "than it counts"
             )
         node = nodes[start]
         if node.kind != "product":
@@ -565,11 +583,7 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     # A report changes what the next program can name, so one program is
     # retargeted at a time; the row runs again on the result.
     first = min(factor.program_line for factor in pending)
-    program = next(
-        vid
-        for vid in programs
-        if line_column(view.source, view.span(vid)[0])[0] == first
-    )
+    program = next(vid for vid in programs if declaration_line(view, vid) == first)
     headers = _shared_headers(view, program)
     stated = view.kind(program) == "program_spec" or bool(headers)
     objects = _Objects(view, program, shared=stated)
@@ -600,10 +614,14 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
             None,
         )
         if written is None:
-            raise MigrationError(
+            # No header form that was tried reaches this: paths, products,
+            # parentheses, aliases, labels, nested values, functor members,
+            # opened names, bindings and object parameters all place their
+            # factors at a written name. That is a search, not a proof.
+            raise RuntimeError(
                 f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
-                f"compiler reports the codomain factor `{factor.object_name}` here, "
-                "and the source writes no factor"
+                f"codomain factor `{factor.object_name}` is placed where the header "
+                "of its program writes no name"
             )
         spans = [view.span(written)]
         for header in headers:

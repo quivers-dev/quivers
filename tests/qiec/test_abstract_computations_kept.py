@@ -14,7 +14,7 @@ from quivers.dsl.modules import interpret_source
 from quivers.qiec.elimination import Strategy, eliminate, is_first_order
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.module import QiecModule
-from quivers.transpile.qiec_ir import _omit_target_declarations
+from quivers.qiec._program_scope import omit_declarations
 
 import pytest
 
@@ -99,7 +99,7 @@ def test_an_omitted_computation_is_no_longer_abstract() -> None:
         if _own(item.name) == "plain"
     )
     callers = {item.id for item in module.computations if _own(item.name) == "again"}
-    kept = _omit_target_declarations(module, frozenset({omitted, *callers}))
+    kept = omit_declarations(module, frozenset({omitted, *callers}))
     assert {_own(name) for name in _abstract_names(kept)} == {"make", "both"}
 
 

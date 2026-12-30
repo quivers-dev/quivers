@@ -23,7 +23,7 @@ _TABLE = torch.tensor([[1.0, 2.0], [3.0, 4.0], [7.0, 8.0]], dtype=torch.float64)
 
 _SOURCE = """object Trial : FinSet 1
 
-export program fit(x : Real, q : Int) : Trial -> Trial
+export program fit(x : Real, q : Int) : Trial -> Real 1
     let p = q + 1
     observe y <- Normal(loc={read}, scale=1.0)
     return y
@@ -74,7 +74,7 @@ def test_a_migrated_read_at_a_kernels_draw_compiles(tmp_path: Path) -> None:
     head = (
         "object In : Real 2\nobject Out : FinSet 4\nobject Trial : FinSet 1\n"
         "morphism k : In -> Out ~ Categorical\n\n"
-        "export program fit : In -> Trial\n    let x <- sample k\n"
+        "export program fit : In -> Real 1\n    let x <- sample k\n"
     )
     tail = "    observe y <- Normal(loc=t[{}], scale=1.0)\n    return y\n"
     path = tmp_path / "drawn.qvr"

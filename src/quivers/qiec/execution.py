@@ -13,6 +13,8 @@ or ambient attachment registry is consulted by ``run_named``.
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 from operator import itemgetter
 from fractions import Fraction
@@ -22,13 +24,13 @@ from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
 import json
 from pathlib import Path
-import weakref
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceReference, InstanceTable
 from quivers._lazy import lazy_module
 from quivers._positions import evaluating, everywhere
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
@@ -58,6 +60,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.builtins import (
     BUILTIN_EFFECTS,
+    abort_handler,
     draw_handler,
     draw_scoring_handler,
     enumerate_handler,
@@ -81,14 +84,14 @@ from quivers.qiec.effects import (
     EffectRequest,
     HandlerDef,
     ResumptionGrade,
-    render_instance,
     render_row,
 )
-from quivers.qiec._boolean_chart import boolean_chart_handler
+from quivers.qiec._weighted_chart import chart_handler
 from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
 from quivers.qiec.deduction_outcomes import (
     deduction_outcomes_handler,
     deduction_proofs_handler,
+    outcome_terms,
     outcome_grouping_handler,
     outcome_law_handler,
 )
@@ -106,9 +109,9 @@ from quivers.qiec.foreign import (
     StringGraphBeliefQuery,
     StringGraphQuery,
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
+    JudgmentQuery,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -127,6 +130,7 @@ from quivers.qiec.identifiers import (
     OperationId,
     SourceOrigin,
 )
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import (
     EffectBinder,
     IndexBinder,
@@ -139,11 +143,16 @@ from quivers.qiec.kinds import (
 from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.goals import HoleGoal, check_filling, hole_goals
+from quivers.qiec.erasure import is_own_erasure
 from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
+    named_laws,
+    _recheck_bodies,
+    _value_functions,
     declaration_registry,
+    instance_names,
     validate_module,
 )
 from quivers.qiec.numbers import (
@@ -165,6 +174,7 @@ from quivers.qiec.terms import (
     Call,
     Computation,
     Local,
+    Return,
     Value,
     Var,
 )
@@ -198,7 +208,6 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_witness,
         _string_graph_queries,
-        _structural_quotient,
         _tape_symbols,
         _tensor_compile,
         _text_relation,
@@ -208,7 +217,6 @@ else:
     # fingerprint, and serialization imports this module
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
     # the structural quotient answers through the witness bridge
-    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
@@ -350,6 +358,86 @@ class ExecutionFailure(EvaluationError):
     def __init__(self, diagnostic: ExecutionDiagnostic) -> None:
         super().__init__(diagnostic.message)
         self.diagnostic = diagnostic
+
+
+class ProgramAborted(ExecutionFailure):
+    """A program discarded its continuation and has zero density.
+
+    Parameters
+    ----------
+    module
+        The module declaring the abort payload's constructors.
+    payload
+        The checked value passed to ``abort``, retained for inspection.
+    """
+
+    log_joint = -math.inf
+
+    def __init__(self, module: QiecModule, payload: object) -> None:
+        self.payload = payload
+        if isinstance(payload, RuntimeConstructor):
+            reason = next(
+                (
+                    item.name
+                    for item in module.constructors
+                    if item.id == payload.constructor
+                ),
+                "unknown constructor",
+            )
+        else:
+            reason = repr(payload)
+        super().__init__(
+            ExecutionDiagnostic(
+                code="qiec-program-abort", message=f"program aborted with {reason}"
+            )
+        )
+
+
+def program_abort_handler(
+    module: QiecModule, error_type: TypeExpr, answer: TypeExpr, key: str
+) -> RuntimeHandler:
+    """Terminate a program when its abort instance receives a request.
+
+    Parameters
+    ----------
+    module
+        The module declaring the payload.
+    error_type
+        The abort instance's argument.
+    answer
+        The computation's successful answer type.
+    key
+        The identity of this installation.
+
+    Returns
+    -------
+    RuntimeHandler
+        A zero-resumption handler raising ``ProgramAborted`` on refusal.
+    """
+
+    def refuse(payload: object) -> object:
+        """Retain the payload and discard this run.
+
+        Parameters
+        ----------
+        payload
+            The checked argument to the abort request.
+
+        Raises
+        ------
+        ProgramAborted
+            On every request. A refusal has no continuation.
+        """
+        raise ProgramAborted(module, payload)
+
+    return abort_handler(
+        error_type=error_type,
+        input_type=answer,
+        output_type=answer,
+        on_abort=refuse,
+        duplicable_context=True,
+        key=key,
+    )
 
 
 class RuntimeProvider(Protocol):
@@ -643,6 +731,17 @@ class CoreRuntimeProvider(QiecModel):
                 runtime = self._scripted(definition, raw_options, operation_names)
             elif kind == "state":
                 runtime = self._state(definition, raw_options, operation_names)
+            elif kind == "program-abort":
+                runtime = self._prelude(
+                    definition,
+                    lambda: program_abort_handler(
+                        module,
+                        cast(TypeExpr, definition.effect.arguments[0]),
+                        definition.input_type,
+                        definition.name,
+                    ),
+                    "Abort",
+                )
             elif kind == "draw":
                 runtime = self._prelude(definition, draw_handler, "Random")
             elif kind == "draw-scoring":
@@ -841,19 +940,17 @@ class CoreRuntimeProvider(QiecModel):
             )
         if isinstance(semantics, TextRelationQuery):
             return _text_relation.text_relation_handler(definition, semantics)
+        if isinstance(semantics, JudgmentQuery):
+            from quivers.qiec._judgment_query import judgment_handler
+
+            layout = _registry_of(module).layout
+            return judgment_handler(definition, semantics, module.module, layout)
         if isinstance(semantics, TapeSymbols):
             return _tape_symbols.tape_symbols_handler(definition, semantics)
         if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
             return _string_graph_queries.string_graph_handler(definition, semantics)
-        if isinstance(semantics, DeductionBooleanChart):
-            return boolean_chart_handler(
-                definition,
-                self._single_clause(definition, ResumptionGrade.LINEAR),
-                semantics,
-                module.constructors,
-            )
-        if isinstance(semantics, DeductionQuotient):
-            return _structural_quotient.quotient_handler(
+        if isinstance(semantics, DeductionChart):
+            return chart_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
@@ -865,21 +962,25 @@ class CoreRuntimeProvider(QiecModel):
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
-                module.constructors,
-                module.families,
-                module.module,
+                module,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
             return deduction_boolean_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics.chart, _registry_of(module))
+                if semantics.chart.data_types
+                else None,
             )
         if isinstance(semantics, DeductionOutcomes):
             return deduction_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics, _registry_of(module))
+                if semantics.data_types
+                else None,
             )
         if isinstance(semantics, DeductionOutcomeGrouping):
             return outcome_grouping_handler(
@@ -900,6 +1001,9 @@ class CoreRuntimeProvider(QiecModel):
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics.chart, _registry_of(module))
+                if semantics.chart.data_types
+                else None,
             )
         assert isinstance(semantics, Settlement)
         policy = options.get("on_failure", FailurePolicy.REFUSE)
@@ -2051,9 +2155,7 @@ class _TensorEntry:
     order: Callable[[tuple[object, ...]], tuple[torch.Tensor, ...]]
 
 
-_TENSOR_ENTRIES: weakref.WeakKeyDictionary[QiecModule, dict[str, _TensorEntry]] = (
-    weakref.WeakKeyDictionary()
-)
+_TENSOR_ENTRIES: InstanceTable[QiecModule, dict[str, _TensorEntry]] = InstanceTable()
 _DEFAULT_NUMBERS = NumberDomain()
 
 
@@ -2105,7 +2207,7 @@ def _remember_tensor_entry(
         return
     # The compiler checks all free tensors. Never bypass validation of an
     # unused parameter, or a binder whose type is outside this fragment.
-    region = _tensor_compile._region(weakref.ref(module), body, fused)
+    region = _tensor_compile._region(InstanceReference(module), body, fused)
     if region is None or set(region[0]) != set(params):
         return
     validate = _core_validator(result.result_type)
@@ -2289,6 +2391,129 @@ def run_named(
                 runtime="core",
                 trace=entry.trace,
             )
+    return _run_selected(
+        module,
+        selected,
+        arguments,
+        static_arguments=static_arguments,
+        config=config,
+        observer=observer,
+        record_trace=record_trace,
+        fuel=fuel,
+        numbers=numbers,
+        distributions=distributions,
+        reusable=reusable,
+    )
+
+
+def _check_expression(module: QiecModule, term: NamedComputation) -> bool:
+    """Check a single value expression against a module's declarations.
+
+    A return without nested computations cannot install handlers or
+    change the module's call graph. Check the new body in the original
+    registry, including the checks on scope, types and tunneling. The
+    registry never gains a declaration for the expression. A term that
+    needs a new declaration or another type system takes the ordinary
+    whole-module path.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original module.
+    term : NamedComputation
+        The expression with its free locals as parameters.
+
+    Returns
+    -------
+    bool
+        True if the body checks independently. Otherwise the caller must
+        check the extended module, which also reports any diagnostic.
+    """
+    if (
+        type(term) is not NamedComputation
+        or not isinstance(term.body, Return)
+        or term.telescope
+        or term.predicates
+        or term.type.effects.entries
+        or term.type.effects.tail is not None
+        or module.checking
+        or _value_functions(term.body)
+        or named_laws(term.body)
+        or holes_in(term.body)
+        or any(
+            old.name == term.name or old.id == term.id for old in module.computations
+        )
+    ):
+        return False
+    try:
+        registry = _registry_of(module)
+        fragment = QiecModule(
+            module=module.module,
+            source_protocol=module.source_protocol,
+            effects=module.effects,
+            instances=module.instances,
+            computations=(term,),
+        )
+        layout = registry.layout
+        if layout is not None and not is_own_erasure(term, layout.over(registry)):
+            return False
+        _recheck_bodies(fragment, registry)
+    except KernelError, ValueError:
+        return False
+    return True
+
+
+def _run_selected(
+    module: QiecModule,
+    selected: NamedComputation,
+    arguments: tuple[object, ...],
+    *,
+    static_arguments: tuple[StaticArgument, ...] = (),
+    config: RuntimeConfiguration,
+    observer: TraceObserver | None = None,
+    record_trace: bool = False,
+    fuel: int | None = None,
+    numbers: NumberDomain | None = None,
+    distributions: DistributionBackend | None = None,
+    reusable: bool = False,
+) -> ExecutionResult:
+    """Run one declaration or an independently checked expression.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module whose registry checks the body.
+    selected : NamedComputation
+        A member of the module or a value accepted by ``_check_expression``.
+    arguments : tuple of object
+        Host arguments in declaration order.
+    static_arguments : tuple of StaticArgument
+        The instantiation of the telescope.
+    config : RuntimeConfiguration
+        The providers to attach.
+    observer : TraceObserver or None
+        The observer of live trace events.
+    record_trace : bool
+        Whether to retain the events.
+    fuel : int or None
+        The machine step budget.
+    numbers : NumberDomain or None
+        The number domain for this invocation.
+    distributions : DistributionBackend or None
+        The optional sampling and scoring backend.
+    reusable : bool
+        Whether the named entry can keep a trace for replay.
+
+    Returns
+    -------
+    ExecutionResult
+        The checked result, with the trace if requested.
+
+    Raises
+    ------
+    ExecutionFailure
+        For a failure to convert, validate or execute, as in ``run_named``.
+    """
     recorder = ExecutionTraceRecorder()
     traced = record_trace or observer is not None
     sequence = 0
@@ -2457,6 +2682,9 @@ def run_named(
             selected.name,
             selected.origin,
         )
+    except InternalInvariantError as error:
+        emit("run.failed", {"error": type(error).__name__})
+        raise
     except Exception as error:
         emit("run.failed", {"error": type(error).__name__})
         _fail(
@@ -2669,9 +2897,7 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
     )
 
 
-_REGISTRIES: weakref.WeakKeyDictionary[QiecModule, KernelRegistry] = (
-    weakref.WeakKeyDictionary()
-)
+_REGISTRIES: InstanceTable[QiecModule, KernelRegistry] = InstanceTable()
 """The validated registry of each module a run has been given."""
 
 
@@ -3646,14 +3872,15 @@ def _unhandled_message(
         computation's row and the two ways to serve it when the instance
         is one the row leaves to the caller.
     """
-    names = {item.entry.instance: item.name for item in module.instances}
+    names = instance_names(module)
     operations = {
         operation.id: f"{effect.ref.name}.{operation.name}"
         for effect in (*BUILTIN_EFFECTS, *module.effects)
         for operation in effect.operations
     }
     operation = operations.get(request.operation, str(request.operation))
-    instance = render_instance(request.instance, names)
+    # an instance with no name in source is named by its interface
+    instance = names.get(request.instance, operation.rpartition(".")[0])
     stated = f"computation {selected.name!r} requests {operation} on the instance "
     open_entry = next(
         (
@@ -3830,13 +4057,47 @@ def _refuse_host_value(
     ExecutionFailure
         With code ``qiec-run-argument`` at the entry's origin.
     """
-    _fail(
-        "qiec-run-argument",
-        f"{_host_parameter(computation, name, entry)} does not inhabit "
-        f"{_render_type(type_)}: {error.path} does not read as {error.expected}: "
-        f"{error.detail}",
-        computation.name,
-        computation.origin,
+    raise host_value_failure(computation, name, type_, error, entry)
+
+
+def host_value_failure(
+    computation: NamedComputation,
+    name: str,
+    type_: TypeExpr,
+    error: HostValueError,
+    entry: HostEntry,
+) -> ExecutionFailure:
+    """The located failure of a host value that does not read at its type.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation.
+    name : str
+        The parameter's name.
+    type_ : TypeExpr
+        The type it was read at.
+    error : HostValueError
+        What did not read, and where in the value.
+    entry : HostEntry
+        What the entry is, as the refusal names it.
+
+    Returns
+    -------
+    ExecutionFailure
+        The failure, with code ``qiec-run-argument`` at the entry's origin.
+    """
+    return ExecutionFailure(
+        ExecutionDiagnostic(
+            code="qiec-run-argument",
+            message=(
+                f"{_host_parameter(computation, name, entry)} does not inhabit "
+                f"{_render_type(type_)}: {error.path} does not read as "
+                f"{error.expected}: {error.detail}"
+            ),
+            computation=computation.name,
+            origin=computation.origin,
+        )
     )
 
 
@@ -4145,6 +4406,7 @@ __all__ = [
     "CoreRuntimeProvider",
     "ExecutionDiagnostic",
     "ExecutionFailure",
+    "ProgramAborted",
     "ExecutionResult",
     "HoleRun",
     "ExecutionTraceEvent",

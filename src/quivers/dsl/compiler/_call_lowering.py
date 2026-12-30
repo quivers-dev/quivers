@@ -62,6 +62,7 @@ from quivers.dsl.ast_nodes import (
     LetExprRecord,
     LetExprVar,
     LetFactorBinder,
+    LetFactorCase,
     LetStep,
     MarginalizeStep,
     ObserveStep,
@@ -91,7 +92,7 @@ from quivers.qiec.canonical import (
     tensor_shape,
     tensor_type,
 )
-from quivers.qiec.discharge import discharge_module
+from quivers.qiec.discharge import discharge_first_order
 from quivers.dsl.program_templates import draw_argument_expression
 from quivers.qiec.axes import product_components
 from quivers.qiec.declarations import ConstructorDecl
@@ -99,6 +100,7 @@ from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.erasure import FiniteLayout, module_layout
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec._program_scope import program_scope
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -111,6 +113,8 @@ from quivers.qiec.terms import (
     DistributionValue,
     FromOrdinal,
     Gather,
+    Projection,
+    TupleValue,
     Handle,
     HandlerReturnAddress,
     If,
@@ -978,6 +982,21 @@ class _Lowering:
         for binding in hoisted:
             self._record_extents(binding.binder.name, binding.binder.type)
             self.steps.append(self._let_step(binding.binder.name, binding.value))
+        if self.plate is None and isinstance(body, Comprehension):
+            # A law returning a tensor of constructions and a traverse
+            # constructing one law per item have the same checked plate.
+            # Its family arguments are lifted together for a single draw.
+            if not (
+                isinstance(self.step, SampleStep | ObserveStep | MarginalizeStep)
+                and isinstance(self.step.index, TypeName)
+                and isinstance(body.extent, IndexLiteral)
+                and self.cards.get(self.step.index.name) == body.extent.value
+            ):
+                raise CallNotLowered("the tensor of laws needs a named batch axis")
+            self.plate = _Plate(
+                self.step.index.name, int(body.extent.value), body.binder
+            )
+            body = body.body
         return self.construction(body, hint)
 
     def construction(self, value: Value, hint: str) -> DrawArgDist:
@@ -1308,31 +1327,248 @@ def _program_computation(module: QiecModule, program: str) -> NamedComputation |
     )
 
 
-def holds_positions(module: QiecModule, program: str) -> bool:
-    """Whether a program's compiled steps hold finite elements as positions.
+class FirstOrderForms:
+    """The first-order forms of one checked module's programs.
 
-    They do, except in a program whose own static parameters decide which
-    types are finite: ``x : Opt[T]`` is a position at ``Bool`` and a value of
-    its own at ``Real``. Each application of such a program has a form with
-    positions; the program itself, which no application has fixed, holds
-    every element as the value it is.
+    A program is compiled from the first-order form of what it reaches: a
+    computation it does not reach, such as another program or a fixture of an
+    imported module's tests, may have no first-order form, which says nothing
+    of this one. The programs that have a form are translated together, so a
+    computation that several of them reach is translated and its handlers are
+    discharged once. A compiler makes one of these per checked module and
+    hands each program its forms (`of`).
 
     Parameters
     ----------
     module : QiecModule
         The checked module.
-    program : str
-        The program's name.
+    programs : tuple[str, ...]
+        The names of the programs compiled from it.
+    """
+
+    def __init__(self, module: QiecModule, programs: tuple[str, ...]) -> None:
+        self.module = module
+        self.programs = programs
+        self._programs: dict[str, ProgramForms] = {}
+        self._together: dict[bool, tuple[frozenset[str], QiecModule]] = {}
+        self._forms: dict[bool, tuple[QiecModule, Callees]] = {}
+
+    def of(self, program: str) -> ProgramForms:
+        """One program's first-order forms.
+
+        Parameters
+        ----------
+        program : str
+            The program's name in the module.
+
+        Returns
+        -------
+        ProgramForms
+            Its forms, the same object for the same program.
+
+        Raises
+        ------
+        ValueError
+            If the program is not one of `programs`.
+        """
+        if program not in self.programs:
+            raise ValueError(f"{program!r} is not compiled from these forms")
+        found = self._programs.get(program)
+        if found is None:
+            found = ProgramForms(self, program)
+            self._programs[program] = found
+        return found
+
+    def together(self, elements: bool) -> tuple[frozenset[str], QiecModule]:
+        """The programs that have a first-order form, and all they reach.
+
+        Every program is tried at once. When what they reach has no form,
+        each is tried by itself, which finds the ones that have none.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[frozenset[str], QiecModule]
+            The programs' names, and the module they are translated from.
+        """
+        found = self._together.get(elements)
+        if found is None:
+            programs = self.programs
+            scope = program_scope(self.module, *programs)
+            if not _has_form(scope, elements):
+                programs = tuple(
+                    program
+                    for program in programs
+                    if _has_form(self.of(program).reached, elements)
+                )
+                scope = program_scope(self.module, *programs)
+            found = (frozenset(programs), scope)
+            self._together[elements] = found
+        return found
+
+    def at(self, elements: bool) -> tuple[QiecModule, Callees]:
+        """What the programs that have a form are compiled from.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[QiecModule, Callees]
+            The first-order module, and the computations the programs call,
+            their handlers discharged.
+        """
+        found = self._forms.get(elements)
+        if found is None:
+            form = first_order_module(self.together(elements)[1], elements=elements)
+            found = (form, Callees(discharge_first_order(form), form))
+            self._forms[elements] = found
+        return found
+
+
+def _has_form(module: QiecModule, elements: bool) -> bool:
+    """Whether a module has a first-order form.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    elements : bool
+        Whether an element of a finite family or sum is its position.
 
     Returns
     -------
     bool
-        Whether the erased module keeps the program's computation.
+        Whether the translation is not refused.
     """
-    return (
-        _program_computation(module, program) is None
-        or _program_computation(first_order_module(module), program) is not None
-    )
+    try:
+        eliminate(module, elements=elements)
+    except EliminationError:
+        return False
+    return True
+
+
+class ProgramForms:
+    """The first-order forms one program is compiled from.
+
+    Parameters
+    ----------
+    forms : FirstOrderForms
+        The forms of the module's programs.
+    program : str
+        The program's name in the module.
+    """
+
+    def __init__(self, forms: FirstOrderForms, program: str) -> None:
+        self.forms = forms
+        self.module = forms.module
+        self.program = program
+
+    @cached_property
+    def reached(self) -> QiecModule:
+        """What the program reaches (`quivers.qiec._program_scope.program_scope`).
+
+        Returns
+        -------
+        QiecModule
+            The module without every other computation, handler and law.
+        """
+        return program_scope(self.module, self.program)
+
+    def scope(self, elements: bool) -> QiecModule:
+        """What the program is translated from, at one choice of elements.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        QiecModule
+            What every program that has a form reaches, when this one has,
+            and else what it reaches, whose translation is refused.
+        """
+        programs, scope = self.forms.together(elements)
+        return scope if self.program in programs else self.reached
+
+    def translated(self, elements: bool) -> QiecModule:
+        """The program's scope, translated to first order.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        QiecModule
+            The first-order module.
+
+        Raises
+        ------
+        EliminationError
+            If a computation the program reaches has no first-order form.
+        """
+        return first_order_module(self.scope(elements), elements=elements)
+
+    def at(self, elements: bool) -> tuple[QiecModule, Callees]:
+        """What the program is compiled from, at one choice of elements.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[QiecModule, Callees]
+            The first-order module, and the computations its programs call,
+            their handlers discharged.
+
+        Raises
+        ------
+        EliminationError
+            If a computation the program reaches has no first-order form.
+        """
+        self.translated(elements)
+        return self.forms.at(elements)
+
+    def holds_positions(self, compiled: str) -> bool:
+        """Whether a program's compiled steps hold finite elements as positions.
+
+        They do, except in a program whose own static parameters decide
+        which types are finite: ``x : Opt[T]`` is a position at ``Bool`` and
+        a value of its own at ``Real``. Each application of such a program
+        has a form with positions; the program itself, which no application
+        has fixed, holds every element as the value it is.
+
+        Parameters
+        ----------
+        compiled : str
+            The name of what is compiled: the program, or an application of
+            it, which is no program of the module.
+
+        Returns
+        -------
+        bool
+            Whether it is an application, or the translated module keeps the program's computation.
+
+        Raises
+        ------
+        EliminationError
+            If a computation the program reaches has no first-order form.
+        """
+        return (
+            _program_computation(self.module, compiled) is None
+            or _program_computation(self.translated(True), compiled) is not None
+        )
 
 
 def _block_computation(
@@ -1674,7 +1910,7 @@ def _reads_path(node: LetExprNode) -> bool:
 
 
 def _reads_records(expr: LetExprNode, heads: frozenset[str]) -> bool:
-    """Whether an expression builds a record or reads a field of a local.
+    """Whether an expression builds a record or reads a field of one.
 
     The compiled runtime holds a record as the product of its fields in
     declared order, which only the checked program knows, so such an
@@ -1690,11 +1926,12 @@ def _reads_records(expr: LetExprNode, heads: frozenset[str]) -> bool:
     Returns
     -------
     bool
-        Whether a record literal, or a path ``x.l`` of fields of a bound
-        name ``x``, occurs in the expression.
+        Whether a record literal, a path ``x.l`` of fields of a bound name
+        ``x``, or a field ``e.l`` of any other expression, such as
+        ``eigh(a).values``, occurs in the expression.
     """
     return any(
-        isinstance(node, LetExprRecord)
+        isinstance(node, LetExprRecord | LetExprProjection)
         or (
             isinstance(node, LetExprVar)
             and "." in node.name
@@ -1997,10 +2234,10 @@ def draws_a_law(steps: tuple[ProgramStep, ...], computations: frozenset[str]) ->
     return visit(steps)
 
 
-def draws_a_parameter_law(
-    steps: tuple[ProgramStep, ...], parameters: frozenset[str]
-) -> bool:
-    """Whether a program draws from a law one of its value parameters holds.
+def parameter_law_refusal(
+    program: str, steps: tuple[ProgramStep, ...], parameters: frozenset[str]
+) -> CompileError | None:
+    """The refusal of a draw from a law one of a program's parameters holds.
 
     A value parameter is a value and never a family, so a draw naming it,
     or naming a let that rebinds it, draws from the law the caller passes.
@@ -2009,6 +2246,8 @@ def draws_a_parameter_law(
 
     Parameters
     ----------
+    program : str
+        The program's name.
     steps : tuple[ProgramStep, ...]
         Program body and nested marginalization scopes.
     parameters : frozenset[str]
@@ -2016,13 +2255,14 @@ def draws_a_parameter_law(
 
     Returns
     -------
-    bool
-        Whether a draw names a parameter, or a let that rebinds one.
+    CompileError | None
+        The refusal, located at the first such draw and naming the
+        parameter, or ``None`` when every draw names a family.
     """
-    holders = set(parameters)
+    holders = {name: name for name in parameters}
 
-    def visit(body: tuple[ProgramStep, ...]) -> bool:
-        """Whether a body, or a block it scopes, draws from a parameter.
+    def visit(body: tuple[ProgramStep, ...]) -> CompileError | None:
+        """The refusal of the first draw from a parameter in a body.
 
         Parameters
         ----------
@@ -2031,25 +2271,35 @@ def draws_a_parameter_law(
 
         Returns
         -------
-        bool
-            Whether one of its draws names a parameter's law.
+        CompileError | None
+            The refusal, or ``None``.
         """
         for step in body:
-            if isinstance(step, LetStep):
-                if isinstance(step.value, LetExprVar) and step.value.name in holders:
-                    holders.add(step.name)
-                else:
-                    holders.discard(step.name)
+            if (
+                isinstance(step, LetStep)
+                and isinstance(step.value, LetExprVar)
+                and step.value.name in holders
+            ):
+                holders[step.name] = holders[step.value.name]
             if isinstance(step, SampleStep) and step.operation != "sample":
                 continue
             if (
                 isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
                 and step.morphism in holders
             ):
-                return True
-            if isinstance(step, MarginalizeStep) and visit(step.scope):
-                return True
-        return False
+                return CompileError(
+                    f"program {program!r} cannot be fit on the compiled "
+                    "runtime: this draw is from the law its parameter "
+                    f"{holders[step.morphism]!r} holds, which is known only "
+                    "when the program runs",
+                    step.line,
+                    step.col,
+                )
+            if isinstance(step, MarginalizeStep):
+                found = visit(step.scope)
+                if found is not None:
+                    return found
+        return None
 
     return visit(steps)
 
@@ -2201,8 +2451,8 @@ class CallLowering:
     ----------
     program : str
         The program's name.
-    module : QiecModule
-        The checked module.
+    forms : ProgramForms
+        The forms of the program, or of the one this is an application of.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -2218,21 +2468,23 @@ class CallLowering:
     def __init__(
         self,
         program: str,
-        module: QiecModule,
+        forms: ProgramForms,
         cards: dict[str, int],
         occupied: set[str],
         statics: StaticSubstitution = StaticSubstitution(),
         comprehensions: bool = False,
     ) -> None:
         self.program = program
+        module = forms.module
         self.typed_module = module
         self.statics = statics
         self.comprehensions = comprehensions
         self.local_types = _local_types(
             _at_statics(_program_computation(module, program), statics)
         )
-        self.positions = holds_positions(module, program)
-        module = first_order_module(module, elements=self.positions)
+        self.forms = forms
+        self.positions = forms.holds_positions(program)
+        module, self.computations = forms.at(self.positions)
         self.module = module
         self.families = {
             **FAMILIES,
@@ -2243,9 +2495,6 @@ class CallLowering:
         )
         self.cards = cards
         self.occupied = occupied
-        self.computations = Callees(
-            discharge_module(module, elements=self.positions), module
-        )
         self.entries = {item.name: item for item in module.entries}
         self.owner = _at_statics(_program_computation(module, program), statics)
         self.elements = (
@@ -2658,9 +2907,18 @@ class CallLowering:
                 declared=self.declared,
             )
             arguments = tuple(self.held(argument) for argument in computation.arguments)
-            law = lowering.call(
-                callee, arguments, computation.result_type, f"{site}$law", ()
-            )
+            if computation.static_arguments:
+                law = inline_call(
+                    callee,
+                    arguments,
+                    computation.result_type,
+                    self.computations,
+                    static_arguments=computation.static_arguments,
+                )
+            else:
+                law = lowering.call(
+                    callee, arguments, computation.result_type, f"{site}$law", ()
+                )
         else:
             lowering = _Lowering(
                 self.computations,
@@ -3142,7 +3400,7 @@ class CallLowering:
             The layout the module's elements are erased by.
         """
         return module_layout(
-            eliminate(self.typed_module, elements=self.positions).module
+            eliminate(self.forms.scope(self.positions), elements=self.positions).module
         )
 
     @cached_property
@@ -3398,7 +3656,10 @@ class CallLowering:
                 arguments.append(self.held(actual))
             result_type = callee.type.result
             result = lowering.call(callee, tuple(arguments), result_type, step.name, ())
-        if sampled_element(result_type) is not None:
+        shape = tensor_shape(result_type)
+        if sampled_element(result_type) is not None or (
+            shape is not None and sampled_element(shape[0]) is not None
+        ):
             # a law is held as its construction, which each draw from it
             # and each density of it reads in place
             local = binding[0] if binding is not None else None
@@ -3501,6 +3762,13 @@ class CallLowering:
             declared=self.declared,
         )
         item_type: TypeExpr | None = None
+        iterated = binding[1] if binding is not None else None
+        shared: dict[Local, Value] = {}
+        written: tuple[Local, Value] | None = None
+        if isinstance(iterated, Bind) and isinstance(iterated.first, Return):
+            # a source that is not a name is bound ahead of the calls
+            written = iterated.binder, iterated.first.value
+            iterated = iterated.then
         if isinstance(source, LetExprVar) and "." not in source.name:
             source_name = source.name
             source_type = self.local_types.get(source.name)
@@ -3516,7 +3784,15 @@ class CallLowering:
                     step.line,
                     step.col,
                 )
+            elif written is not None:
+                source_type = written[0].type
+                if _reads_records(source, frozenset()):
+                    source = lowering.expression(self.held(written[1]))
             source_name = _fresh(f"{step.name}_source", self.occupied)
+            if written is not None:
+                shared[written[0]] = Var(
+                    local=Local(name=source_name, type=written[0].type)
+                )
             lowering.steps.append(
                 LetStep(name=source_name, value=source, line=step.line, col=step.col)
             )
@@ -3537,10 +3813,92 @@ class CallLowering:
                 f"passes {len(function.body.args)} argument(s) to "
                 f"`{callee.name}`, which takes {len(callee.parameters)}"
             )
+        binders = (LetFactorBinder(var=index.name, index=TypeName(name=axis)),)
+
+        def tabulated(hint: str, type_: TypeExpr, entries: LetExprFactor) -> Value:
+            """Bind one entry per item and read the entry of the current one.
+
+            Parameters
+            ----------
+            hint : str
+                The preferred name.
+            type_ : TypeExpr
+                The type of one entry.
+            entries : LetExprFactor
+                The entries over the items.
+
+            Returns
+            -------
+            Value
+                The bound tensor at the item's index.
+            """
+            name = _fresh(hint, self.occupied)
+            lowering.steps.append(
+                LetStep(name=name, value=entries, line=step.line, col=step.col)
+            )
+            return Gather(
+                value=Var(local=Local(name=name, type=plate.lifted_type(type_))),
+                index=Var(local=index),
+                result_type=type_,
+            )
+
+        def stated(hint: str, type_: TypeExpr, values: tuple[Value, ...]) -> Value:
+            """The argument whose checked values the calls state.
+
+            Parameters
+            ----------
+            hint : str
+                The preferred name.
+            type_ : TypeExpr
+                The type of one item's argument.
+            values : tuple[Value, ...]
+                Each item's value, in order.
+
+            Returns
+            -------
+            Value
+                The value at the item's index; a product is the product of
+                its components, each tabulated by itself.
+            """
+            components = product_components(type_)
+            if components is not None:
+                return TupleValue(
+                    items=tuple(
+                        stated(
+                            f"{hint}_{position}",
+                            component,
+                            tuple(
+                                value.items[position]
+                                if isinstance(value, TupleValue)
+                                else Projection(
+                                    value=value,
+                                    position=position,
+                                    result_type=component,
+                                )
+                                for value in values
+                            ),
+                        )
+                        for position, component in enumerate(components)
+                    ),
+                    result_type=type_,
+                )
+            return tabulated(
+                hint,
+                type_,
+                LetExprFactor(
+                    binders=binders,
+                    cases=tuple(
+                        LetFactorCase(label=label, value=lowering.expression(value))
+                        for label, value in enumerate(values)
+                    ),
+                ),
+            )
+
         arguments: list[Value] = []
-        for parameter, argument in zip(
-            callee.parameters, function.body.args, strict=True
+        for position, (parameter, argument) in enumerate(
+            zip(callee.parameters, function.body.args, strict=True)
         ):
+            hint = f"{step.name}_{parameter.name}"
             applied = self.item_fields(
                 substitute_let_expr(argument, {function.param: item}),
                 item,
@@ -3548,26 +3906,28 @@ class CallLowering:
                 step.line,
                 step.col,
             )
-            lifted = plate.lifted_type(parameter.type)
-            name = _fresh(f"{step.name}_{parameter.name}", self.occupied)
-            lowering.steps.append(
-                LetStep(
-                    name=name,
-                    value=LetExprFactor(
-                        binders=(
-                            LetFactorBinder(var=index.name, index=TypeName(name=axis)),
-                        ),
-                        body=applied,
-                    ),
-                    line=step.line,
-                    col=step.col,
+            if not _reads_records(applied, frozenset()):
+                arguments.append(
+                    tabulated(
+                        hint,
+                        parameter.type,
+                        LetExprFactor(binders=binders, body=applied),
+                    )
                 )
-            )
+                continue
+            # a record built in place, or a field of one, is held in the
+            # declared order the checked call's argument states
+            values = _stated_arguments(iterated, callee, position, extent)
+            if values is None:
+                raise CallNotLowered(
+                    f"passes a record or a field of one to `{callee.name}`, "
+                    "and the checked call is unavailable"
+                )
             arguments.append(
-                Gather(
-                    value=Var(local=Local(name=name, type=lifted)),
-                    index=Var(local=index),
-                    result_type=parameter.type,
+                stated(
+                    hint,
+                    parameter.type,
+                    tuple(self.held(replace_locals(value, shared)) for value in values),
                 )
             )
         result = lowering.call(
@@ -3589,10 +3949,53 @@ class CallLowering:
         return tuple(lowering.steps)
 
 
+def _stated_arguments(
+    iterated: Computation | None,
+    callee: NamedComputation,
+    position: int,
+    extent: int,
+) -> tuple[Value, ...] | None:
+    """The checked argument a traverse's calls pass at one position.
+
+    Parameters
+    ----------
+    iterated : Computation or None
+        The checked traverse, its source's binding removed: one call per
+        item in sequence.
+    callee : NamedComputation
+        The computation called.
+    position : int
+        The argument's position.
+    extent : int
+        The number of items.
+
+    Returns
+    -------
+    tuple[Value, ...] or None
+        The argument of each item's call in order; ``None`` when the
+        checked traverse is not one call per item.
+    """
+    calls: list[Call] = []
+    pending: list[Computation] = [] if iterated is None else [iterated]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Bind):
+            pending.extend((node.then, node.first))
+        elif isinstance(node, WithTraceAddresses):
+            pending.append(node.body)
+        elif isinstance(node, Call):
+            calls.append(node)
+        elif not isinstance(node, Return):
+            return None
+    if len(calls) != extent or any(call.callee != callee.id for call in calls):
+        return None
+    return tuple(call.arguments[position] for call in calls)
+
+
 def lower_calls(
     program: str,
     steps: tuple[ProgramStep, ...],
-    module: QiecModule,
+    forms: ProgramForms,
     cards: dict[str, int],
     occupied: set[str],
     statics: StaticSubstitution = StaticSubstitution(),
@@ -3611,8 +4014,8 @@ def lower_calls(
         The program's name.
     steps : tuple[ProgramStep, ...]
         Its body.
-    module : QiecModule
-        The checked module holding its callees.
+    forms : ProgramForms
+        The forms of the program, or of the one this is an application of.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -3631,13 +4034,13 @@ def lower_calls(
         is kept in the body, or ``None`` when every call lowers; the
         checked plate of each site the lowered calls draw, by its name
         in the program; and the extents of each tensor the lowering
-        binds by a let, by name. When the module has no first-order
-        form no call lowers: the body is returned as it is, with the
+        binds by a let, by name. When a computation the program
+        reaches has no first-order form no call lowers: the body is returned as it is, with the
         elimination's refusal located at its first step.
     """
     try:
         lowering = CallLowering(
-            program, module, cards, occupied, statics, comprehensions
+            program, forms, cards, occupied, statics, comprehensions
         )
     except EliminationError as error:
         # An empty body has no step to locate the refusal at.
@@ -3649,8 +4052,8 @@ def lower_calls(
             steps,
             CompileError(
                 f"program {program!r} cannot be fit on the compiled runtime: "
-                f"its module has no first-order form, since {error}. The "
-                "program still runs on the reference machine",
+                "it reaches a computation with no first-order form, since "
+                f"{error}. The program still runs on the reference machine",
                 line,
                 col,
             ),

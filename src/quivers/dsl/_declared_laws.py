@@ -18,12 +18,24 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DistributionSpec,
+    LetExprBinOp,
+    LetExprCall,
+    LetExprLiteral,
+    LetExprUnaryOp,
+    LetExprVar,
     QiecBijectorDecl,
+    QiecCallComputation,
     QiecComputationDecl,
     QiecDistributionDecl,
+    QiecIfComputation,
+    QiecEffectBinder,
+    QiecIndexBinder,
+    QiecTypeBinder,
+    QiecTypeName,
     Statement,
 )
 from quivers.dsl.ast_nodes._shared import OptionName
+from quivers.qiec.abstract_families import hides_constructors
 from quivers.qiec.bijectors import BijectorContract, find_bijector
 from quivers.qiec.declared_bijectors import declared_bijector_entry
 from quivers.qiec.declared_families import (
@@ -74,14 +86,59 @@ def member_computations(
         One computation per member, named ``Owner.member``, taking the
         declaration's binders and parameters before its own.
     """
-    return tuple(
-        member.with_(
+    # Score the atom in the same computation on every backend. The user's
+    # density describes only finite points, so never evaluate it at infinity.
+    extended = isinstance(declaration, QiecDistributionDecl) and any(
+        option.key == "support"
+        and isinstance(option.value, OptionName)
+        and option.value.value == "extended_positive"
+        for option in declaration.options
+    )
+
+    if extended and not any(item.name == "log_ccdf" for item in declaration.members):
+        raise ValueError(
+            f"extended_positive distribution {declaration.name!r} requires log_ccdf"
+        )
+
+    def expand(member: QiecComputationDecl) -> QiecComputationDecl:
+        body = member.body
+        if extended and member.name == "log_density" and len(member.parameters) == 1:
+            arguments: list[QiecTypeName] = []
+            for binder in declaration.binders:
+                if not isinstance(
+                    binder, QiecIndexBinder | QiecTypeBinder | QiecEffectBinder
+                ):
+                    raise TypeError(
+                        f"unrecognized static binder {type(binder).__name__}"
+                    )
+                arguments.append(QiecTypeName(name=binder.name))
+            point = LetExprVar(name=member.parameters[0].name)
+            infinity = LetExprUnaryOp(
+                op="-",
+                operand=LetExprCall(
+                    func="log", args=(LetExprLiteral(value=0.0, integral=False),)
+                ),
+            )
+            body = QiecIfComputation(
+                condition=LetExprBinOp(op="==", left=point, right=infinity),
+                then=QiecCallComputation(
+                    callee=member_name(declaration.name, "log_ccdf"),
+                    static_arguments=tuple(arguments),
+                    arguments=(
+                        *(LetExprVar(name=p.name) for p in declaration.parameters),
+                        point,
+                    ),
+                ),
+                otherwise=body,
+            )
+        return member.with_(
+            body=body,
             name=member_name(declaration.name, member.name),
             binders=(*declaration.binders, *member.binders),
             parameters=(*declaration.parameters, *member.parameters),
         )
-        for member in declaration.members
-    )
+
+    return tuple(expand(member) for member in declaration.members)
 
 
 def with_declared_members(statements: Sequence[Statement]) -> tuple[Statement, ...]:
@@ -253,6 +310,11 @@ def declare_laws(elaborator: _Elaborator) -> None:
                     ),
                     value_type,
                     options.get("support"),
+                    abstract=frozenset(
+                        family.type_constructor
+                        for family in elaborator.families.values()
+                        if hides_constructors(family)
+                    ),
                 )
                 elaborator.declared_families.append(
                     DeclaredFamily(
@@ -355,6 +417,11 @@ def _match_contract(elaborator: _Elaborator, spec: DistributionSpec) -> None:
             ),
             elaborator._lower_type(spec.result_type, telescope),
             options.get("support"),
+            abstract=frozenset(
+                family.type_constructor
+                for family in elaborator.families.values()
+                if hides_constructors(family)
+            ),
         )
     except (TypeError, ValueError, dx.ValidationError) as error:
         elaborator._fail(spec, str(error), code="qiec-declared-law")

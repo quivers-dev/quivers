@@ -58,7 +58,7 @@ def _agree(source: str, data: dict[str, Host], expected: float) -> None:
 def _count_model(size: int, parameter: str = "Real") -> str:
     return (
         f"object Coin : FinSet {size}\n\n"
-        f"export program model(p : {parameter}) : Trial -> Trial\n"
+        f"export program model(p : {parameter}) : Trial -> Real 1\n"
         "    marginalize keep : Coin <- Bernoulli(probs=p)\n"
         "        let count = sum(for i : Fin Coin. select(keep[i], 1.0, 0.0))\n"
         "        observe y <- Normal(loc=count, scale=1.0)\n"
@@ -74,7 +74,7 @@ def _code_model(size: int) -> str:
     )
     counts = ", ".join(f"{float(sum(code))!r}" for code in codes)
     return (
-        "export program model(p : Real) : Trial -> Trial\n"
+        "export program model(p : Real) : Trial -> Real 1\n"
         f"    let masses = [{masses}]\n"
         f"    let counts = [{counts}]\n"
         "    marginalize code <- Categorical(probs=masses)\n"
@@ -113,7 +113,7 @@ def test_a_vector_of_classes_is_enumerated() -> None:
     )
     _agree(
         "object Place : FinSet 2\nobject Class : FinSet 3\n\n"
-        "export program model(w : Real[Fin 3]) : Trial -> Trial\n"
+        "export program model(w : Real[Fin 3]) : Trial -> Real 1\n"
         "    marginalize z : Class <- Categorical(probs=w) [over=Place]\n"
         "        let m = real(int(z[0])) - 2.0 * real(int(z[1]))\n"
         "        observe y <- Normal(loc=m, scale=1.0)\n"
@@ -131,7 +131,7 @@ def test_a_score_may_read_the_whole_vector() -> None:
     )
     _agree(
         "object Coin : FinSet 3\n\n"
-        "export program model(p : Real) : Trial -> Trial\n"
+        "export program model(p : Real) : Trial -> Real 1\n"
         "    marginalize keep : Coin <- Bernoulli(probs=p)\n"
         "        let count = sum(for i : Fin Coin. select(keep[i], 1.0, 0.0))\n"
         "        score w = 0.0 - count * count\n"
@@ -153,7 +153,7 @@ def test_a_joint_weight_beside_a_weight_of_each_element() -> None:
     )
     _agree(
         "object Coin : FinSet 2\n\n"
-        "export program model(p : Real) : Trial -> Trial\n"
+        "export program model(p : Real) : Trial -> Real 1\n"
         "    marginalize keep : Coin <- Bernoulli(probs=p)\n"
         "        let m = for i : Fin Coin. select(keep[i], 1.0, 0.0)\n"
         "        observe x : Coin <- Normal(loc=m, scale=1.0)\n"
@@ -169,7 +169,7 @@ def test_a_block_of_separate_elements_is_still_summed_by_element() -> None:
     size = 40
     source = HEAD + (
         f"object Coin : FinSet {size}\nobject Class : FinSet 3\n\n"
-        "export program model(w : Real[Fin 3], t : Real[Fin 3]) : Coin -> Coin\n"
+        "export program model(w : Real[Fin 3], t : Real[Fin 3]) : Coin -> Real 1\n"
         "    marginalize z : Class <- Categorical(probs=w) [over=Coin]\n"
         "        observe y : Coin <- Normal(loc=t[z], scale=1.0)\n"
         "    return y\n"

@@ -686,9 +686,13 @@ class FitCache:
             The digest the result is stored under.
         """
         identity = content_digest(payload)
-        if self.store.get("fit-result", identity) is None:
+        if self.store.get("fit-result", identity, immutable=True) is None:
             self.store.put(
-                "fit-result", identity, payload, label=f"retained fit {entry}"
+                "fit-result",
+                identity,
+                payload,
+                label=f"retained fit {entry}",
+                immutable=True,
             )
         return identity
 

@@ -1,8 +1,8 @@
 """Generate typed finite proof queries for Boolean deductions that request them.
 
 A deduction ``D`` provides its finite witness surface, the families
-``D.Certificate``, ``D.CertificatePath``, ``D.StructuralPosition``,
-``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
+``D.Certificate``, ``D.CertificatePath``, ``D.SearchOrder``,
+``D.StructuralPosition``, ``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
 computations below them, only when the program names one of those members.
 Every member lies below one of these family names, so no
 atom or constructor of ``D``, whose name is a single segment, can coincide
@@ -22,7 +22,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import BOOLEAN
-from quivers.dsl._deduction_chart import declare_chart
+from quivers.dsl._deduction_chart import declare_fact_list
 from quivers.dsl.deduction_interface import admits_witnesses, fact_list_names
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.qiec._deduction_witness import (
@@ -231,7 +231,7 @@ def _declare_requested_facts(elaborator: _Elaborator, system: _System) -> None:
             f"its generated declaration {taken[0]!r} would replace a declaration of the same name",
             code=WITNESS_CODE,
         )
-    declare_chart(elaborator, system, facts_only=True)
+    declare_fact_list(elaborator, system)
 
 
 def witness_queries(
@@ -381,7 +381,7 @@ def witness_queries(
             "of the same name"
         )
     if new_facts:
-        declare_chart(elaborator, system, facts_only=True)
+        declare_fact_list(elaborator, system)
     for family in layout.families:
         elaborator.families[family.name] = family
         elaborator.registry.register_family(family)
@@ -412,6 +412,7 @@ def witness_queries(
                     else ("item_limit", "work_limit")
                 ),
                 *(f"uses_{name}" for name in adapter.budget_names),
+                *(("order",) if mode == "witness" else ()),
             )
         )
         operation = OperationDef(

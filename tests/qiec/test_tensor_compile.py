@@ -1,6 +1,7 @@
 """Numerical and refusal tests for the prepared tensor entry point."""
 
 import gc
+from types import MethodType
 import weakref
 
 import didactic.api as dx
@@ -10,6 +11,7 @@ import torch
 from quivers.dsl import loads
 from quivers.qiec import _tensor_compile, run_named, ExecutionFailure
 from quivers.qiec._tensor_compile import TensorCompileError
+from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.numbers import NumberDomain
 from tests.qiec.tensor_example import SOURCE, case, reference
 
@@ -90,19 +92,20 @@ def test_masked_heads_keep_separate_products(rows, columns, dtype):
         torch.set_num_threads(original)
 
 
-def test_mapped_block_keeps_batch_distinct_from_banks():
+@pytest.mark.parametrize("extents", [(5, 7, 4, 2, 3, 9), (3, 3, 3, 3, 3, 3)])
+def test_mapped_block_keeps_batch_distinct_from_banks(extents):
     program = loads(
         SOURCE
         + """
-define many[m : Nat](x : Real[Fin m,Fin 5,Fin 7], q : Real[Fin 4,Fin 7,Fin 3], key : Real[Fin 2,Fin 7,Fin 3], val : Real[Fin 2,Fin 7,Fin 3], out : Real[Fin 4,Fin 3,Fin 7], ix : Int[Fin 4], mask : Bool[Fin 5,Fin 5], a : Real[Fin 7], b : Real[Fin 7], up : Real[Fin 7,Fin 9], down : Real[Fin 9,Fin 7]) : Real[Fin m,Fin 5,Fin 7] !{} =
+define many[m : Nat, n : Nat, d : Nat, h : Nat, g : Nat, k : Nat, f : Nat](x : Real[Fin m,Fin n,Fin d], q : Real[Fin h,Fin d,Fin k], key : Real[Fin g,Fin d,Fin k], val : Real[Fin g,Fin d,Fin k], out : Real[Fin h,Fin k,Fin d], ix : Int[Fin h], mask : Bool[Fin n,Fin n], a : Real[Fin d], b : Real[Fin d], up : Real[Fin d,Fin f], down : Real[Fin f,Fin d]) : Real[Fin m,Fin n,Fin d] !{} =
     let ids = for i : Fin m. int(i)
     traverse(ids, i -> transform(x[i],q,key,val,out,ix,mask,a,b,up,down))
 """
     )
-    _, t = case(5, 7, 4, 2, 3, 9)
+    spec, t = case(*extents)
     t["x"] = torch.stack([t["x"], t["x"].flip(0), -t["x"]])
     t["mask"][1] = False
-    f = program.compile_tensor("many", static_arguments=("m=3",))
+    f = program.compile_tensor("many", static_arguments=("m=3", *spec))
 
     def direct(x, *rest):
         return torch.stack(
@@ -570,6 +573,7 @@ def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
     w = expr("parameter", (size, 13, 5))
     dot = expr("matmul", (size, 7, 5), (x, w))
     run = _tensor_compile._emit((x, w), dot, reference=True, real_input=0)
+    assert isinstance(run, MethodType)
     assert any(n.target == torch.bmm for n in run.__self__.graph.nodes)
     rng = torch.Generator().manual_seed(112)
     a = torch.randn(size, 13, 7, dtype=dtype, generator=rng).mT.requires_grad_()
@@ -587,6 +591,114 @@ def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
         rtol=0,
         atol=0,
     )
+
+
+@pytest.mark.parametrize("reference_mode", [True, False])
+@pytest.mark.parametrize("rows", [1, 3])
+def test_bank_sum_folds_only_a_single_row_in_fused_arithmetic(reference_mode, rows):
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (4, rows, 13))
+    w = expr("parameter", (4, 13, 5))
+    dot = expr("matmul", (4, rows, 5), (x, w))
+    total = expr("sum_first", (rows, 5), (dot,))
+    run = _tensor_compile._emit(
+        (x, w), total, reference=reference_mode, real_input=0, strict=(dot,)
+    )
+    fused = rows == 1 and not reference_mode
+    assert isinstance(run, MethodType)
+    assert (
+        any(
+            n.target is _tensor_compile._sum_row_products
+            for n in run.__self__.graph.nodes
+        )
+        is fused
+    )
+    rng = torch.Generator().manual_seed(173)
+    a = torch.randn(x.shape, dtype=torch.double, generator=rng)
+    b = torch.randn(w.shape, dtype=torch.double, generator=rng)
+    for weights in (b, b.mT.contiguous().mT, b[:1].expand_as(b)):
+        compare(run, lambda y, z: torch.bmm(y, z).sum(0), (a, weights))
+        if not fused or not weights.is_contiguous():
+            torch.testing.assert_close(
+                run(a, weights), torch.bmm(a, weights).sum(0), rtol=0, atol=0
+            )
+
+
+def test_bank_sum_preserves_a_second_use_of_the_product():
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (3, 1, 5))
+    w = expr("parameter", (3, 5, 7))
+    dot = expr("matmul", (3, 1, 7), (x, w))
+    total = expr("sum_first", (1, 7), (dot,))
+    both = expr("record", (), (total, dot), labels=("a", "b"))
+    run = _tensor_compile._emit((x, w), both, reference=False, real_input=0)
+    a, b = torch.randn(x.shape), torch.randn(w.shape)
+    result = run(a, b)
+    expected = torch.bmm(a, b)
+    torch.testing.assert_close(result.field("a"), expected.sum(0), rtol=0, atol=0)
+    torch.testing.assert_close(result.field("b"), expected, rtol=0, atol=0)
+
+
+def test_folded_projection_respects_autocast_and_noncontiguous_rows():
+    rng = torch.Generator().manual_seed(713)
+    a = torch.randn(4, 1, 13, generator=rng)
+    b = torch.randn(4, 13, 5, generator=rng)
+    for rows in (a, a[:1].expand_as(a)):
+        with torch.autocast("cpu"):
+            actual = _tensor_compile._sum_row_products(rows, b)
+            expected = torch.bmm(rows, b).sum(0)
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    x = a[:1].expand_as(a)
+    torch.testing.assert_close(
+        _tensor_compile._sum_row_products(x, b), torch.bmm(x, b).sum(0), rtol=0, atol=0
+    )
+
+
+def test_grouped_attention_rechecks_assignments_and_preserves_strides():
+    expr = _tensor_compile._Expr
+    q = expr("parameter", (4, 1, 7))
+    k = expr("parameter", (2, 13, 7))
+    v = expr("parameter", k.shape)
+    ix = expr("parameter", (4,))
+    mask = expr("parameter", (1, 13))
+    keys = expr("select_rows", (4, 13, 7), (k, ix))
+    values = expr("select_rows", keys.shape, (v, ix))
+    output = expr("attention", q.shape, (q, keys, values, mask))
+    args = (q, k, v, ix, mask)
+    run = _tensor_compile._emit(args, output, reference=False, real_input=0)
+    assert isinstance(run, MethodType)
+    assert any(
+        n.target is _tensor_compile._indexed_attention for n in run.__self__.graph.nodes
+    )
+    strict = _tensor_compile._emit(args, output, reference=True, real_input=0)
+    assert isinstance(strict, MethodType)
+    assert not any(
+        n.target is _tensor_compile._indexed_attention
+        for n in strict.__self__.graph.nodes
+    )
+
+    def expected(query, bank, val, index, keep):
+        return torch.nn.functional.scaled_dot_product_attention(
+            query,
+            bank.index_select(0, index),
+            val.index_select(0, index),
+            attn_mask=keep,
+        )
+
+    rng = torch.Generator().manual_seed(870)
+    a, b, c = [
+        torch.randn(item.shape, dtype=torch.double, generator=rng) for item in (q, k, v)
+    ]
+    indices = torch.empty(8, dtype=torch.long)[::2]
+    keep = torch.arange(13).reshape(1, -1) < 10
+    for mapping in ([0, 1, 0, 1], [0, 0, 1, 1], [1, 0, 1, 1]):
+        indices.copy_(torch.tensor(mapping))
+        compare(run, expected, (a, b, c, indices, keep))
+        compare(run, expected, (a, b.mT.contiguous().mT, c, indices, keep))
+        compare(run, expected, (a, b, c, indices, ~torch.ones_like(keep)))
+    indices[0] = 2
+    with pytest.raises(IndexError):
+        run(a, b, c, indices, keep)
 
 
 def test_no_floating_fusion_for_rationals():
@@ -613,7 +725,13 @@ define checked(x : Real[Fin 2]) : Real[Fin 2] !{} =
 
 @pytest.mark.parametrize(
     ("rows", "width", "block", "expand"),
-    [(16, 64, 16, True), (64, 256, 64, False), (65, 8, 64, False)],
+    [
+        (1, 512, 64, False),
+        (2, 512, 64, True),
+        (16, 64, 16, True),
+        (64, 256, 64, False),
+        (65, 8, 64, False),
+    ],
 )
 def test_materialized_input_adjoint_bound(rows, width, block, expand):
     expr = _tensor_compile._Expr
@@ -621,6 +739,7 @@ def test_materialized_input_adjoint_bound(rows, width, block, expand):
     w = expr("parameter", (4, width, block))
     product = expr("matmul", (4, rows, block), (x, w))
     kernel = _tensor_compile._emit((x, w), product, reference=False, real_input=0)
+    assert isinstance(kernel, MethodType)
     assert any(n.target == "expand" for n in kernel.__self__.graph.nodes) is expand
     compare(
         kernel,
@@ -642,23 +761,32 @@ define pick(x:Real[Fin 3], ks:Int[Fin 2]) : Real[Fin 2] !{} =
 """
 
 
-def test_a_position_projection_compiles_only_where_its_check_holds():
-    """A projection compiles over an axis within its extent; any other is refused with its reason.
+def test_a_position_projection_checks_what_its_axis_does_not_prove():
+    """A projection within its extent needs no check; any other keeps its own.
 
-    The compiled entry has no run-time check of its own, so a projection
-    whose position may fall outside the extent is refused by
-    ``compile_tensor`` with that reason, and the reference machine runs
-    it with the check.
+    Outside the extent the compiled call raises the error the reference
+    machine raises at that term. ``Program.run`` reports the same error as an
+    ``ExecutionFailure`` that names the computation, which a direct call of a
+    prepared function does not have.
     """
     p = loads(POSITIONS)
     x = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
     torch.testing.assert_close(p.compile_tensor("gather")(x), x)
-    for name in ("wider", "pick"):
-        with pytest.raises(TensorCompileError, match="^a checked position projection$"):
-            p.compile_tensor(name)
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
-        p.run("wider", torch.zeros(4, dtype=torch.float64), fuel=1000)
-    picked = p.run("pick", x, torch.tensor([2, 0]), fuel=1000).value
-    assert picked.tolist() == [3.0, 1.0]
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
-        p.run("pick", x, torch.tensor([3, 0]), fuel=1000)
+    pick = p.compile_tensor("pick")
+    ks = torch.tensor([2, 0])
+    assert pick(x, ks).tolist() == [3.0, 1.0]
+    assert p.run("pick", x, ks, fuel=1000).value.tolist() == [3.0, 1.0]
+    y = torch.zeros(4, dtype=torch.float64)
+    for name, args in (
+        ("wider", (y,)),
+        ("pick", (x, torch.tensor([3, 0]))),
+        ("pick", (x, torch.tensor([0, -1]))),
+    ):
+        with pytest.raises(ExecutionFailure) as machine:
+            p.run(name, *args, fuel=1000)
+        with pytest.raises(EvaluationError) as compiled:
+            p.compile_tensor(name)(*args)
+        cause = machine.value.__context__
+        assert type(compiled.value) is type(cause) is EvaluationError
+        assert str(compiled.value) == str(cause)
+        assert str(cause) == "a position is outside Fin 3, whose positions are 0 to 2"

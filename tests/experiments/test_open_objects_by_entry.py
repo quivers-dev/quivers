@@ -19,9 +19,9 @@ import pytest
 import torch
 
 from quivers.dsl._data_inference import data_object_extents
+from quivers.dsl.ast_nodes import ObjectDecl
 from quivers.dsl.compiler import CompileError
 from quivers.experiments import ExperimentError, plan_experiment, run_experiment
-
 from tests.experiments._support import store_of
 
 LIBRARY = """export object Row : FinSet _
@@ -105,8 +105,15 @@ def test_a_datum_binds_only_the_fitted_programs_parameters(tmp_path: Path) -> No
     assert data_object_extents(
         model.syntax, data, entry_name="fit_b", checked_source=source
     ) == {"Item": 3}
-    with pytest.raises(CompileError, match="size of 'Row'"):
+    with pytest.raises(CompileError, match="size of 'Row'") as refused:
         data_object_extents(model.syntax, data, checked_source=source)
+    # The message shows the bare name, and the position is the library's object.
+    (row,) = (
+        item
+        for item in model.syntax.statements
+        if isinstance(item, ObjectDecl) and "lib.a:Row" in item.names
+    )
+    assert (refused.value.line, refused.value.col) == (row.line, row.col)
 
 
 def test_a_two_dimensional_datum_sizes_an_imported_object(tmp_path: Path) -> None:

@@ -332,7 +332,7 @@ module Written = Calculus(Slashes)
 
 define derives(f : Slashes.Formula, g : Slashes.Formula, a : Slashes.Formula) : Bool !{} =
     let facts = Written.D.weighted_cons(Written.D.have(f), true, Written.D.weighted_cons(Written.D.have(g), true, Written.D.weighted_nil))
-    let r <- Written.D.Certificate.search(facts, Written.D.got(a), 10, 1000)
+    let r <- Written.D.Certificate.search(facts, Written.D.got(a), 10, 1000, Written.D.SearchOrder.Earliest)
     case r
         Written.D.WitnessResult.Proved(_) =>
             return true
@@ -450,7 +450,7 @@ deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(p : Logic.Proof, a : Logic.Formula) : String !{} =
     let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return "proved"
@@ -474,7 +474,8 @@ closure, certificate search and check, and the agenda engine agree. Certificate 
 none of its metavariables may stand for a named variable, that is, when
 each is scoped below it; otherwise it lowers their scopes to keep the
 instances that avoid the variable, and a closure that then finishes
-without the goal returns `Incomplete` rather than `Refuted`.
+without the goal does not refute it. The answer is then `Incomplete` unless a
+[finite model](#refutation-by-a-finite-model) refutes the goal.
 
 | Refused | Diagnostic |
 | --- | --- |
@@ -534,7 +535,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
     let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(_) =>
             return "proved"
@@ -600,7 +601,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define infers(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
-    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true
@@ -646,7 +647,7 @@ deduction Scopes[W = std.semiring.Boolean] : Domain -> Domain
 
 define scoped(n : Int, h : Int, p : NK.Proof) : Bool !{} =
     let facts = Scopes.weighted_cons(Scopes.world(n, h, p), true, Scopes.weighted_cons(Scopes.candidate(p), true, Scopes.weighted_nil))
-    let r <- Scopes.Certificate.search(facts, Scopes.closed(n, h, p), 100, 10000)
+    let r <- Scopes.Certificate.search(facts, Scopes.closed(n, h, p), 100, 10000, Scopes.SearchOrder.Earliest)
     case r
         Scopes.WitnessResult.Proved(_) =>
             return true
@@ -737,6 +738,12 @@ deduction takes the tokens first, as `String[Fin n]`, and then the facts as
 `G.WeightedItems`; a deduction without a lexicon takes the facts alone, so
 `G.goals(facts)` and `G.closure(facts)` settle its rules over the facts.
 
+A lexical deduction whose derivations a search bounds is run by the search, which derives only
+what a start item rests on. A program that names `G.goals` or `G.closure` has the whole deduction run
+by the chart, `G.run` and `parse` included, and their values are those of the search. A chart holds
+every derived item, so a deduction with infinitely many is refused where such a query is named: a
+unary rule such as `span(I, J, X) |- span(I, J, F(X))` needs the deduction's `depth`.
+
 Both list items in one order. An item comes by the height of its shortest
 derivation, with the axioms, the facts and the conclusions of premise-free
 rules first. Items of one height follow their structure: constructors in the
@@ -822,7 +829,7 @@ goals.
 
 | Computation | Argument order |
 | --- | --- |
-| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit, then one `Int` per budget |
+| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit, then one `Int` per budget, then a [`D.SearchOrder`](#the-order-of-a-search) |
 | `D.Certificate.check` | Facts, goal, certificate, then one `Int` per budget |
 | `D.Certificate.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
 
@@ -834,13 +841,15 @@ rule with the given premises as hypotheses and does not search for subproofs.
 All three computations return `D.WitnessResult`. Search returns
 `D.WitnessResult.Proved(certificate)` at the first discovery of the goal. It
 returns `D.WitnessResult.Refuted` once the closure under the rules and the
-declared `depth` is complete without the goal, and
-`D.WitnessResult.Incomplete(reason)` when the item or work limit of the query
-cuts the closure off. A malformed query gives
+declared `depth` is complete without the goal, or when a
+[finite model of the rules](#refutation-by-a-finite-model) refutes the goal. It
+returns `D.WitnessResult.Incomplete(reason)` when the item or work limit of the
+query cuts the closure off and no such model is found. A malformed query gives
 `D.WitnessResult.Invalid_query(reason)`. The checkers return
 `D.WitnessResult.Valid` or `D.WitnessResult.Invalid_certificate(path, reason)`
 and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
-inputs. A path uses `D.CertificatePath.root` and
+inputs. The order of a search is `D.SearchOrder.Earliest` or
+`D.SearchOrder.Latest`. A path uses `D.CertificatePath.root` and
 `D.CertificatePath.child(index, tail)` to identify a node by zero-based premise
 positions. Two further families describe one use of a [structural law](#structural-laws):
 `D.StructuralSubstitution`, the items its variables stand for, and
@@ -863,7 +872,7 @@ respect the declared `depth`. They accept finite derivations independently of
 the search order and its limits.
 
 A deduction provides these members only when the program names one of them.
-Every member lies below `D.Certificate`, `D.CertificatePath`,
+Every member lies below `D.Certificate`, `D.CertificatePath`, `D.SearchOrder`,
 `D.WitnessResult`, `D.StructuralSubstitution`, or `D.StructuralPosition`, so an atom such as `Proved` or a rule such as `search`
 never shares a name with a generated member. The supported rules have closed
 premises, checked guards, and constructor slots that preserve their judgment
@@ -872,6 +881,58 @@ or one whose terms embed numerals or binder levels reports a diagnostic at the
 first reference to the surface, naming the reason. The checked interpreter runs
 these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
+
+### The order of a search
+
+The last argument of `D.Certificate.search` says which of the open items, those concluded and not
+yet used, the search takes next: `D.SearchOrder.Earliest` takes the one that arrived earliest,
+and `D.SearchOrder.Latest` the one that arrived latest. Under [budgets](#bounded-uses-of-a-rule),
+an item that has spent less is always taken first, and the order chooses among those that have
+spent the same.
+
+Taking the earliest item first settles every alternative at one height before any at the next.
+Taking the latest first follows one alternative to its end, which reaches a first proof sooner
+where many alternatives each lead to one. A question below has two alternatives one lower, and
+every question at height 0 has an answer. At height 12 there are 8191 questions, of which one
+branch holds 13:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Path : Type deriving (Eq, Show)
+    constructor Root : Path
+    constructor First : Path -> Path
+    constructor Second : Path -> Path
+
+deduction Tree[W = std.semiring.Boolean] : Domain -> Domain
+    constructor need : Nat, Path -> Item
+    constructor done : Nat, Path -> Item
+    rule ask_first : need(N + 1, P) |- need(N, First(P))
+    rule ask_second : need(N + 1, P) |- need(N, Second(P))
+    rule leaf : need(0, P) |- done(0, P)
+    rule by_first : need(N + 1, P), done(N, First(P)) |- done(N + 1, P)
+    rule by_second : need(N + 1, P), done(N, Second(P)) |- done(N + 1, P)
+
+define answered(height : Int, order : Tree.SearchOrder) : Bool !{} =
+    let facts = Tree.weighted_cons(Tree.need(height, Root), true, Tree.weighted_nil)
+    let found <- Tree.Certificate.search(facts, Tree.done(height, Root), 100000, 1000, order)
+    case found
+        Tree.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "one branch answers the root" =
+    expect answered(12, Tree.SearchOrder.Latest)
+    expect not answered(12, Tree.SearchOrder.Earliest)
+```
+
+The closure is the same set of items in either order, so a search that completes it gives the same
+refutation, and `D.Certificate.check` accepts a proof found in either. Where the item or work limit
+cuts the search, the order can change which goals are decided. The chart queries (`D.goals`,
+`D.closure`, a parse) complete the closure and take no order.
 
 ### Schematic rules
 
@@ -894,7 +955,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let facts = G.weighted_cons(G.need(G.all, G.goal), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100)
+    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -918,7 +979,8 @@ as any other, binding a schematic variable by matching the rule's conclusion.
 `Refuted` is sound: every derivable ground item is an instance of an item the
 closure admits, so a closure that finishes without the goal shows the goal
 has no derivation. The closure up to renaming may be infinite, in which case
-the item or work limit ends the search with `Incomplete`, never `Refuted`.
+the item or work limit ends the search, and only a
+[finite model](#refutation-by-a-finite-model) can then refute the goal.
 
 A schematic variable has to range over terms whose identity search can decide
 without knowing them. Each of the following is refused, with the diagnostic
@@ -993,22 +1055,53 @@ deduction C[W = std.semiring.Boolean] : Domain -> Domain
 define copied(copies : Int) : C.WitnessResult !{} =
     let a = Atom("a")
     let facts = C.weighted_cons(C.need(C.hyp(a), Times(a, a)), true, C.weighted_nil)
-    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies)
+    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies, C.SearchOrder.Earliest)
 ```
 
 `D.Certificate.search` and `D.Certificate.check` take one `Int` after their
-other arguments for each budget the deduction's rules name, in the order of
-the budgets' names. A negative budget gives `Invalid_query`. Search returns
+limits, or after the certificate, for each budget the deduction's rules name, in the
+order of the budgets' names. A negative budget gives `Invalid_query`. Search returns
 `Proved(certificate)` when the goal has a derivation within the budget. It
-returns `Refuted` only when the closure within the budget is complete and the
-bound cut no derivation of an item the closure does not otherwise reach: a
-larger budget then derives no new item, so the goal has no derivation at any
-budget. Otherwise it returns `Incomplete(reason)`, and the reason states the
-budget at which the search stopped. Above, `copied(0)` is incomplete at
-`copies = 0` and `copied(1)` is proved. A goal with no derivation at any
-budget, such as `a ⊢ b` in a calculus whose contraction copies every
-demanded structure, is incomplete at every budget rather than refuted,
-since each budget cuts items that a larger one would reach.
+returns `Refuted` only when the goal has no derivation at any budget, which it establishes in
+one of two ways. First, the closure within the budget may be complete with no derivation of an
+item it does not otherwise reach cut by the bound, in which case a larger budget derives no new
+item. Second, a finite model of the rules may hold the facts and not the goal
+([below](#refutation-by-a-finite-model)). Otherwise the search returns `Incomplete(reason)`, and
+the reason states the budget or the limit at which it stopped. Above, `copied(0)` is incomplete
+at `copies = 0`, since the goal has a derivation with one copy, and `copied(1)` is proved. The
+goal `a ⊢ b` is refuted at every budget, even though each budget cuts items that a larger one
+would reach.
+
+#### Refutation by a finite model
+
+A search that stops before it decides its goal, at a budget or at the item limit, looks for a
+finite model of the rules. A model that refutes the goal does so whatever stopped the search. At the
+work limit no work is left for a model, and the answer is `Incomplete`.
+
+A finite model gives each term one of finitely many states, computed from the states of its
+subterms. The set of states that hold is the least one that contains the facts and is closed
+under every rule. Since a rule instance maps to an assignment of states to the rule's variables,
+the set contains the state of every derivable item, whatever the number of uses of a rule. A goal
+whose state it lacks is thus refuted.
+
+We read terms in two ways. In the first, the state of a term is its set of *leaves*: the strings
+and the constructors with no term below them. In the calculus above, `copy` doubles a structure
+without changing its leaves, so the copies add no state. The least set has no `done(G, X)` in
+which `a` is the only leaf of `G` and `b` the only leaf of `X`, so `a ⊢ b` fails. In the second,
+the state is the outermost constructor with the leaves of each argument. Structural laws hold in
+either model, since the states that a law equates are merged.
+
+The model ignores whatever could keep a rule from applying: a `when` condition, a scope, the depth
+bound and the budget itself. A computed value, a term matched through a view and a term built by
+substitution can have any state. Thus a model never refutes a derivable goal. It can fail to
+refute an underivable one, in which case the answer is `Incomplete`. No procedure decides every
+goal: rules of this kind can encode any
+[Horn clauses](https://en.wikipedia.org/wiki/Horn_clause) over terms, whose consequences are
+[undecidable](https://en.wikipedia.org/wiki/Undecidable_problem) in general. The search for a
+model spends at most 200,000 units of the work the query has left.
+
+[`refutation_defect`][quivers.qiec.finite_refutation.refutation_defect] checks a model against the
+rules, the laws and the facts before the query answers.
 
 `D.Certificate.check` recomputes each node's count from its children and
 returns `Invalid_certificate` at the first node, from the leaves up, whose
@@ -1106,7 +1199,7 @@ define leaf(item : Words.Item, position : Int, entry : Int) : Int !{} =
     return 1
 
 define read(tokens : String[Fin 2]) : Int !{} =
-    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.span(0, 2, Words.S), 10, 100)
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.span(0, 2, Words.S), 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             size(proof)
@@ -1157,7 +1250,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends Steps)
 
     export define measure(goal : K.Item) : Int !{} =
         let facts = K.weighted_cons(K.need(K.a), true, K.weighted_cons(K.need(K.b), true, K.weighted_nil))
-        let result <- K.Certificate.search(facts, goal, 10, 100)
+        let result <- K.Certificate.search(facts, goal, 10, 100, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -1274,9 +1367,7 @@ define target(t : Same.Item) : Same.Item !{} =
 ```
 
 The check is sound and incomplete: a guard that calls a recursive computation the check
-does not prove total is refused even when the computation terminates. A recursive
-computation with static parameters is refused too, since a guard calls it at one closed
-type.
+does not prove total is refused even when the computation terminates.
 
 A signature states a member's type and not that it terminates, so a functor's body cannot
 prove its guard total on its own. The [checking program](../../semantics/functors.md), which
@@ -1369,7 +1460,7 @@ deduction Yields[W = std.semiring.Boolean] : Token -> Token
     rule pass : said(S, N, C) |- said(S, N, target(C)) when C != target(C)
 
 define derives(goal : Yields.Item) : Bool !{} =
-    let result <- Yields.Certificate.search(Yields.weighted_nil, goal, 20, 1000)
+    let result <- Yields.Certificate.search(Yields.weighted_nil, goal, 20, 1000, Yields.SearchOrder.Earliest)
     case result
         Yields.WitnessResult.Proved(_) =>
             return true
@@ -1392,10 +1483,68 @@ keyed by those variables.
 An expression in a conclusion is checked as a [guard](#inline-rule-guards) is, except
 that its result has the type of the slot it fills. It thus reads every variable at the
 type of the slots that variable fills, may call a member of a module parameter, and may
-call a recursive computation that Quivers proves total. In a `Nat` slot the value is a
+call a recursive computation that Quivers proves total, one defined by a derived `fold`
+among them. In a `Nat` slot the value is a
 position, and an instance whose expression is negative concludes nothing. A name the
 deduction declares as an atom or a constructor stands for that symbol, even where a
-computation in scope has the same name.
+computation in scope has the same name. A data constructor is written in an
+expression, and in a `when` condition, by each name it has in a pattern
+([Data in item slots](#data-in-item-slots)): `have(X) |- got(Slash(X, Phrase))`
+concludes an item that holds the term.
+
+An expression may call the computations a declaration generates, by their own names or
+through a computation of the module:
+
+| Generated for | A rule may call | A rule may not call |
+| --- | --- | --- |
+| a [derived class](meta-and-deriving.md#deriving) of a family, or of the items of another deduction | `eq`, `ord`, `constructor_index`, `show`, `fold`, `map`, `traverse`, `quote`, `include` | `hash`, whose remainder by a number is not a total primitive; `show` of a family with an `Int` field, since `int_to_string` is not total either; `arbitrary`, whose recursion follows no part of its arguments |
+| a [`syntax`](object-languages.md#generated-term-operations) | `shift.V`, `subst.V`, `instantiate.V`, `occurs.V`, `eq`, `ord`, `show`, `embed` | `hash`, and `show` of a syntax that has an integer data sort or binds a variable, which prints a number |
+| the [equations](object-languages.md#equations) of a syntax | `rewrite`, `rewrite.r`, `step`; `build.C`, `normalize` and `equal_modulo` under `strategy=nodewise`, when the size-change check proves them total ([Equations and normalization §8](../../semantics/equations.md#8-generated-computations)) | `normalize` and `equal_modulo` under `innermost` and `outermost`, which normalize a contractum that is no part of the term they were given |
+| a [`judgment`](object-languages.md#judgments), an encoder, a decoder, a loss, a deduction's queries, a parser, a query of a relation, a program | none | all of them: they run under a handler, and an expression performs and handles no effect |
+
+The members of another deduction's items are called through a computation of the module.
+What a splice declares and what an application of a module exports is called as any other
+computation. Each refusal is located at the rule or at the call, and names the
+computation and the reason.
+
+Below, `mirror` exchanges the subtrees of every node with the fold that `deriving`
+generates, and the rule concludes the mirror image of the tree it matched:
+
+```qvr
+import std.semiring
+
+object Token : FinSet 1
+
+family Tree : Type deriving (Eq, Fold)
+    constructor Leaf : Tree
+    constructor Node : Tree, Tree -> Tree
+
+define mirror(t : Tree) : Tree !{} =
+    Tree.fold[Tree](leaf, node, t)
+where
+    define leaf(nothing : Unit) : Tree !{} =
+        return Leaf
+    define node(left : Tree, right : Tree) : Tree !{} =
+        return Node(right, left)
+
+deduction Flip[W = std.semiring.Boolean] : Token -> Token
+    constructor have : Tree -> Item
+    constructor got : Tree -> Item
+    rule tree : |- have(Node(Node(Leaf, Leaf), Leaf))
+    rule flip : have(T) |- got(mirror(T))
+
+define derives(goal : Flip.Item) : Bool !{} =
+    let result <- Flip.Certificate.search(Flip.weighted_nil, goal, 20, 1000, Flip.SearchOrder.Earliest)
+    case result
+        Flip.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "the mirror image is derived" =
+    expect derives(Flip.got(Node(Leaf, Node(Leaf, Leaf))))
+    expect not derives(Flip.got(Node(Node(Leaf, Leaf), Leaf)))
+```
 
 A premise matches values and computes none, so an expression in a premise is refused. A
 rule that relates a premise's value to a computed one binds the value to a variable and
@@ -1540,6 +1689,7 @@ followed by its term with the symbols joined by underscores.
 | --- | --- |
 | a name that is no parameter, variable or symbol in scope | `'NQ' is no parameter or variable of the schema 'apply', and no symbol in scope` |
 | a name that is both a variable of the schema and a symbol | `'Y' is a variable of the schema and a symbol in scope at the constraint, so the constraint does not say which it means; rename one of them` |
+| an index value that a pattern of the schema binds as a variable, as `Fwd` in `e(X, Fwd)` when the deduction declares no symbol `Fwd` | ``'Fwd' is an index value and a variable of the schema's patterns, so `e == Fwd` does not say which it means; rename the variable, or declare the name as an atom of the deduction that writes the schema`` |
 | a negated equation | `` `Y != NP` excludes a term, which no pattern states; write it in the schema's `when` condition, which is decided on each match `` |
 | two alternatives with a common instance, neither containing the other | ``the constraints admit `Y == NP` and `X == S`, which have a common instance, and a derivation by it would count twice; make the alternatives exclude each other`` |
 | a variable with a bounded sort, the variable that bounds it, one instantiated at terms, or any variable of a schema whose `guard` or `weight` option names a computation | `` `T == c` restricts 'T', whose sort bounds the variables of what it matches `` |
@@ -1764,6 +1914,10 @@ built by an atom whose slots `S` leaves open, as it does those of an atom its ru
 is the same at a parameter and at each deduction, and the fold agrees with `N.Item.fold` at a
 deduction `N` when the further cases of that fold return `other` of the item they were built from.
 
+The fold has the case `other` because a bound is open: it admits every deduction that extends `S`,
+with whatever constructors that deduction adds. No bound admits only the deductions that add none,
+so `other` cannot be left out, even where every deduction at hand would never reach it.
+
 `S` is written by its own name, without a path. If two signatures a deduction extends have one
 name, the fold of that name is refused. A refused case is reported with the constructor it is for.
 
@@ -1783,8 +1937,8 @@ carrier by that theory's sort, `D.W`, and their operations by its operations:
 | `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
 | `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
 | `D.WeightedItems.fold[R]` | `(Unit -> R, D.Item * D.W * R -> R, D.WeightedItems) -> R` | facts |
-| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult`, `D.StructuralSubstitution`, `D.StructuralPosition` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
-| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
+| `D.Certificate`, `D.CertificatePath`, `D.SearchOrder`, `D.WitnessResult`, `D.StructuralSubstitution`, `D.StructuralPosition` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
+| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int, D.SearchOrder) -> D.WitnessResult` | witness |
 | `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
 
 Every computation is pure. `D.WeightedItems.fold` is the fold
@@ -1831,7 +1985,7 @@ define two(module D : Deduction extends Steps) : D.W !{} =
 
 define proved(module D : Deduction[W = std.semiring.Boolean] extends Steps) : Bool !{} =
     let facts = D.weighted_cons(D.need(D.a), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000)
+    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return true
@@ -1868,13 +2022,13 @@ rules) and the members a program names share the names below it, in three namesp
 
 | Namespace | Members a program names | Beside a vocabulary symbol of the same name |
 | --- | --- | --- |
-| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
 | handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
-| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
+| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
 
 Every other family, constructor and computation a deduction generates is a helper of its search,
-its chart or its equality, such as the derivation, the goal test and the structural equality
-that `==` calls. A helper is named `D.$derive`, with a member that begins with `$`, which no
+its chart or its equality, such as the search, the goal test and the structural equality
+that `==` calls. A helper is named `D.$goal`, with a member that begins with `$`, which no
 identifier holds, so no source names a helper and a vocabulary symbol of any other name is only
 that symbol: an atom `goal`, `derive`, `eq` or `Chain` is the atom, and the search, the check, the
 chart and `==` work as they do without it. A diagnostic that concerns a helper names it as "the

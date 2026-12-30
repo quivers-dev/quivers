@@ -12,7 +12,7 @@ from quivers.dsl import loads
 from quivers.inference import forward_runs
 
 program = loads("""object Row : FinSet 5
-program model : Row -> Row
+program model : Row -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Normal(loc=mu, scale=1.0)
     report mean_y = mean(y)

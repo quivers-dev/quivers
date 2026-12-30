@@ -68,7 +68,7 @@ define target(c : Same.Item) : Same.Item !{} =
 
 define composes(t : String[Fin 2]) : Bool !{} =
     let goal = Same.span(0, 2, Same.Fwd(Same.Bwd(Same.x, Same.y), Same.z))
-    let found <- Same.Certificate.search(t, Same.weighted_nil, goal, 1000, 100000)
+    let found <- Same.Certificate.search(t, Same.weighted_nil, goal, 1000, 100000, Same.SearchOrder.Earliest)
     case found
         Same.WitnessResult.Proved(proof) =>
             let checked <- Same.Certificate.check(t, Same.weighted_nil, goal, proof)
@@ -179,7 +179,7 @@ module Walked = Linking(Walking)
 
 define proves(t : String[Fin 2]) : Bool !{} =
     let goal = Walked.Chart.span(0, 2, Walked.Chart.S)
-    let found <- Walked.Chart.Certificate.search(t, Walked.Chart.weighted_nil, goal, 100, 10000)
+    let found <- Walked.Chart.Certificate.search(t, Walked.Chart.weighted_nil, goal, 100, 10000, Walked.Chart.SearchOrder.Earliest)
     case found
         Walked.Chart.WitnessResult.Proved(proof) =>
             let checked <- Walked.Chart.Certificate.check(t, Walked.Chart.weighted_nil, goal, proof)
@@ -264,7 +264,7 @@ deduction Licensed[W = std.semiring.Boolean] : Token -> Token [start=S]
 
 define proved(t : String[Fin 2]) : Bool !{} =
     let goal = Licensed.span(0, 2, Licensed.S)
-    let found <- Licensed.Certificate.search(t, Licensed.weighted_nil, goal, 100, 10000)
+    let found <- Licensed.Certificate.search(t, Licensed.weighted_nil, goal, 100, 10000, Licensed.SearchOrder.Earliest)
     case found
         Licensed.WitnessResult.Proved(proof) =>
             let checked <- Licensed.Certificate.check(t, Licensed.weighted_nil, goal, proof)

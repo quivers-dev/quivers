@@ -13,7 +13,7 @@ from quivers.cli.migrations._common import (
     parse_validated_source,
 )
 from quivers.cli.migrations._features import Feature, migrate_unit_with
-from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
+from quivers.cli.migrations._unit import FileContext, MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.selection_order import FEATURE
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/axes/functor_axis_order"
@@ -65,17 +65,17 @@ def test_without_the_row_the_refusal_does_not_name_the_change(tmp_path: Path) ->
 
 
 def test_an_axis_refusal_off_the_selection_is_not_the_rows(tmp_path: Path) -> None:
-    source = _RELEASED
-    path = tmp_path / "column_sums.qvr"
+    """The compiler refuses a tabulation that binds one name twice."""
+    source = b"""define f(m : Real[Fin 2, Fin 3]) : Real !{} =
+    let a = m[1, 2]
+    let b = for i : Fin 2, i : Fin 2. 1.0
+    return a
+"""
+    path = tmp_path / "axis.qvr"
     path.write_bytes(source)
     unit = MigrationUnit.of(((str(path), source),))
-    unit.reads[str(path)] = CheckedFile(
-        observations=(),
-        failure="column_sums.qvr:6:4: [qiec-axis] another axis finding",
-        failure_code="qiec-axis",
-        failure_file=str(path),
-        failure_line=6,
-    )
+    checked = unit.checked(str(path))
+    assert (checked.failure_code, checked.failure_line) == ("qiec-axis", 3)
     view = SchemaView(parse_validated_source("HEAD", source), source)
     (collect,) = FEATURE.unit_collectors
     assert collect(view, FileContext(unit=unit, path=str(path), notes=[])) == []

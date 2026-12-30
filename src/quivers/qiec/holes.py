@@ -17,7 +17,7 @@ which lists every hole of the module, not only the first.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 import didactic.api as dx
@@ -25,10 +25,10 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.declarations import FamilyDecl
-from quivers.qiec.identifiers import SourceOrigin
+from quivers.qiec.effects import render_named_static
+from quivers.qiec.identifiers import EffectInstanceId, SourceOrigin
 from quivers.qiec.names import split_module
 from quivers.qiec.terms import HoleValue
-from quivers.qiec.types import render_static
 
 HOLE_SIGIL = "?"
 """The character that begins a hole's spelling, ``?name``."""
@@ -209,7 +209,11 @@ def type_holes_in(datum: HeldValue) -> tuple[FamilyDecl, ...]:
     return tuple(found)
 
 
-def hole_sites(datum: HeldValue, write: NameWriter = _stored) -> tuple[HoleSite, ...]:
+def hole_sites(
+    datum: HeldValue,
+    write: NameWriter = _stored,
+    names: Mapping[EffectInstanceId, str] | None = None,
+) -> tuple[HoleSite, ...]:
     """Every typed hole of a QIEC datum, as refusals list them.
 
     Parameters
@@ -219,6 +223,9 @@ def hole_sites(datum: HeldValue, write: NameWriter = _stored) -> tuple[HoleSite,
     write : NameWriter
         How a site writes a stored name at its line; as it is stored by
         default.
+    names : Mapping[EffectInstanceId, str] | None
+        The source name of each lexical instance, for the row of a goal that
+        is a function type.
 
     Returns
     -------
@@ -245,8 +252,8 @@ def hole_sites(datum: HeldValue, write: NameWriter = _stored) -> tuple[HoleSite,
             HoleSite(
                 name=write(hole.name, line),
                 kind="value",
-                goal=render_static(
-                    hole.type, lambda name, line=line: write(name, line)
+                goal=render_named_static(
+                    hole.type, names, lambda name, line=line: write(name, line)
                 ),
                 origin=hole.origin,
             )
@@ -300,7 +307,13 @@ class HoleError(ValueError):
         )
 
 
-def refuse_holes(datum: HeldValue, *, action: str, write: NameWriter = _stored) -> None:
+def refuse_holes(
+    datum: HeldValue,
+    *,
+    action: str,
+    write: NameWriter = _stored,
+    names: Mapping[EffectInstanceId, str] | None = None,
+) -> None:
     """Refuse a module, or any part of one, that contains a typed hole.
 
     Every path that leaves the reference machine calls this first: a hole
@@ -316,6 +329,9 @@ def refuse_holes(datum: HeldValue, *, action: str, write: NameWriter = _stored) 
     write : NameWriter
         How the refusal writes a stored name at a line; as it is stored by
         default, for a module with no source at hand.
+    names : Mapping[EffectInstanceId, str] | None
+        The source name of each lexical instance, for the row of a goal that
+        is a function type.
 
     Raises
     ------
@@ -323,7 +339,7 @@ def refuse_holes(datum: HeldValue, *, action: str, write: NameWriter = _stored) 
         If the datum contains a hole; the message lists every hole with its
         goal and position.
     """
-    holes = hole_sites(datum, write)
+    holes = hole_sites(datum, write, names)
     if holes:
         raise HoleError(action, holes)
 

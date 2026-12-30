@@ -15,7 +15,6 @@ fails with the same codes however it is reached.
 from __future__ import annotations
 
 import json
-import weakref
 from functools import lru_cache
 from fractions import Fraction
 from collections.abc import Mapping, Sequence
@@ -24,6 +23,7 @@ from typing import Literal, NoReturn, cast
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceReference, InstanceTable
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers._positions import evaluating
@@ -67,7 +67,7 @@ from quivers.qiec.evaluator import (
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.host_values import ExactJson
 from quivers.qiec.numbers import NumberDomain, host_value
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
     broadcast_shared_data,
@@ -206,22 +206,6 @@ class EntryRun(QiecModel):
         return data
 
 
-def _instance_names(module: QiecModule) -> dict[object, str]:
-    """The source name of each lexical instance of a module.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The module.
-
-    Returns
-    -------
-    dict[object, str]
-        Instance identity to its declared name.
-    """
-    return {instance.entry.instance: instance.name for instance in module.instances}
-
-
 def _computation_entry(module: QiecModule, computation: NamedComputation) -> EntryPoint:
     """Describe a ``define`` computation.
 
@@ -237,7 +221,7 @@ def _computation_entry(module: QiecModule, computation: NamedComputation) -> Ent
     EntryPoint
         Its description.
     """
-    names = _instance_names(module)
+    names = instance_names(module)
     return EntryPoint(
         name=computation.name,
         kind="computation",
@@ -330,9 +314,7 @@ def entry_points(module: QiecModule) -> tuple[EntryPoint, ...]:
     return table
 
 
-_ENTRY_TABLES: weakref.WeakKeyDictionary[QiecModule, tuple[EntryPoint, ...]] = (
-    weakref.WeakKeyDictionary()
-)
+_ENTRY_TABLES: InstanceTable[QiecModule, tuple[EntryPoint, ...]] = InstanceTable()
 """The entry table of each module seen, built once.
 
 A module is an immutable value, so its table never changes; a changed
@@ -380,9 +362,9 @@ DRAW_WRAPPER_PREFIX = "__draw_"
 DRAW_HANDLER = "__define_draw"
 """The name of the wrapper's handler of the ``Random`` instances it handles."""
 
-_DRAW_WRAPPERS: weakref.WeakKeyDictionary[
-    QiecModule, dict[str, tuple[QiecModule, str] | None]
-] = weakref.WeakKeyDictionary()
+_DRAW_WRAPPERS: InstanceTable[QiecModule, dict[str, tuple[QiecModule, str] | None]] = (
+    InstanceTable()
+)
 """The draw wrapper of each computation of each module seen, or ``None``."""
 
 
@@ -694,9 +676,9 @@ def _with_draw_handler(runtime: RuntimeConfiguration) -> RuntimeConfiguration | 
     return None
 
 
-_PASSIVE_RUNS: weakref.WeakKeyDictionary[
-    QiecModule, dict[str, tuple[_TensorEntry, EntryRun]]
-] = weakref.WeakKeyDictionary()
+_PASSIVE_RUNS: InstanceTable[QiecModule, dict[str, tuple[_TensorEntry, EntryRun]]] = (
+    InstanceTable()
+)
 
 
 def _repeat_run(
@@ -748,7 +730,7 @@ def _repeat_run(
     real = cast(torch.Tensor, arguments[entry.real])
     if real.dtype != numbers.real_dtype or real.device != numbers.torch_device:
         return None
-    plan = _tensor_compile._region(weakref.ref(module), entry.body, numbers.fused)
+    plan = _tensor_compile._region(InstanceReference(module), entry.body, numbers.fused)
     if plan is None:
         return None
     try:
@@ -949,7 +931,11 @@ def invoke_entry(
         # A program run produces draws and a log joint for inference; a
         # hole leaves both undefined, so a module with holes runs only its
         # computations, on the reference machine.
-        refuse_holes(module, action=f"a run of program {name!r}")
+        refuse_holes(
+            module,
+            action=f"a run of program {name!r}",
+            names=instance_names(module),
+        )
     except HoleError as error:
         raise ExecutionFailure(
             ExecutionDiagnostic(code=error.code, message=str(error), computation=name)

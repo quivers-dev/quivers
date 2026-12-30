@@ -68,7 +68,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 
 define proves(g : D.Item, c : Formula) : Int !{{}} =
     let facts = D.weighted_cons(D.need(g, c), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000)
+    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return 1
@@ -174,7 +174,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 
 define proves(g : D.Item, c : Formula) : Int !{} =
     let facts = D.weighted_cons(D.need(g, c), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000)
+    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return 1

@@ -21,7 +21,12 @@ import heapq
 import math
 from typing import cast
 import random
+import sys
 
+from quivers.qiec._normal_tails import (
+    log_normal_interval_mass,
+    normal_interval_quantile,
+)
 from quivers.qiec._onion import onion_cholesky_rows
 from quivers.qiec._sampling import (
     _log_standard_gamma,
@@ -144,6 +149,28 @@ def _sigmoid(value: float) -> float:
     return exponent / (1.0 + exponent)
 
 
+_SMALLEST_INSIDE = sys.float_info.min
+_LARGEST_INSIDE = 1.0 - 2.0**-53
+"""The ends of the open unit interval in double precision."""
+
+
+def _inside_unit(value: float) -> float:
+    """The nearest number of the open unit interval to a rounded draw.
+
+    Parameters
+    ----------
+    value : float
+        A number of the closed unit interval.
+
+    Returns
+    -------
+    float
+        The number itself, or the end of the open interval's range when the
+        draw rounded to zero or one, where the law has no density.
+    """
+    return min(max(value, _SMALLEST_INSIDE), _LARGEST_INSIDE)
+
+
 def _log_sigmoid(value: float) -> float:
     """The log of the logistic function.
 
@@ -160,102 +187,6 @@ def _log_sigmoid(value: float) -> float:
     if value >= 0:
         return -math.log1p(math.exp(-value))
     return value - math.log1p(math.exp(value))
-
-
-def _normal_cdf(value: float) -> float:
-    """The standard normal distribution function.
-
-    Parameters
-    ----------
-    value : float
-        The point.
-
-    Returns
-    -------
-    float
-        ``P(Z <= value)``.
-    """
-    return 0.5 * math.erfc(-value / math.sqrt(2.0))
-
-
-def _normal_icdf(probability_: float) -> float:
-    """The standard normal quantile function.
-
-    Parameters
-    ----------
-    probability_ : float
-        A probability strictly between zero and one.
-
-    Returns
-    -------
-    float
-        The point ``z`` with ``P(Z <= z)`` equal to the probability,
-        from a rational approximation refined by Newton steps on
-        :func:`_normal_cdf`.
-
-    Raises
-    ------
-    DistributionError
-        If the probability is not strictly between zero and one.
-    """
-    if not 0.0 < probability_ < 1.0:
-        raise DistributionError("a normal quantile needs a probability in (0, 1)")
-    # Acklam's rational approximation, then Newton refinement.
-    a = (
-        -3.969683028665376e01,
-        2.209460984245205e02,
-        -2.759285104469687e02,
-        1.383577518672690e02,
-        -3.066479806614716e01,
-        2.506628277459239e00,
-    )
-    b = (
-        -5.447609879822406e01,
-        1.615858368580409e02,
-        -1.556989798598866e02,
-        6.680131188771972e01,
-        -1.328068155288572e01,
-    )
-    c = (
-        -7.784894002430293e-03,
-        -3.223964580411365e-01,
-        -2.400758277161838e00,
-        -2.549732539343734e00,
-        4.374664141464968e00,
-        2.938163982698783e00,
-    )
-    d = (
-        7.784695709041462e-03,
-        3.224671290700398e-01,
-        2.445134137142996e00,
-        3.754408661907416e00,
-    )
-    low = 0.02425
-    if probability_ < low:
-        q = math.sqrt(-2 * math.log(probability_))
-        z = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
-            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1
-        )
-    elif probability_ > 1 - low:
-        q = math.sqrt(-2 * math.log(1 - probability_))
-        z = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / (
-            (((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1
-        )
-    else:
-        q = probability_ - 0.5
-        r = q * q
-        z = (
-            (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5])
-            * q
-            / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
-        )
-    for _ in range(3):
-        error = _normal_cdf(z) - probability_
-        density = math.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
-        if density == 0.0:
-            break
-        z -= error / density
-    return z
 
 
 def _log_beta(a: float, b: float) -> float:
@@ -1109,6 +1040,29 @@ def _log_mass_of(distribution: object) -> float:
     return 0.0
 
 
+def _finite_log_mass(log_mass: float) -> float:
+    """Require a mass that a probability law can be divided by.
+
+    Parameters
+    ----------
+    log_mass : float
+        The log mass of the measure being normalized.
+
+    Returns
+    -------
+    float
+        The same log mass.
+
+    Raises
+    ------
+    DistributionError
+        If the mass is zero or infinite.
+    """
+    if not math.isfinite(log_mass):
+        raise DistributionError("Normalize requires a finite positive measure mass")
+    return log_mass
+
+
 # ---------------------------------------------------------------------------
 # scalar continuous families
 
@@ -1300,16 +1254,21 @@ def _truncatednormal_sample(a: Mapping[str, object], rng: random.Random) -> obje
     -------
     object
         The drawn value.
+
+    Raises
+    ------
+    DistributionError
+        If the log mass of the interval is below the smallest float.
     """
     loc = real_parameter(a, "loc", "TruncatedNormal")
     scale = real_parameter(a, "scale", "TruncatedNormal")
     low = real_parameter(a, "low", "TruncatedNormal")
     high = real_parameter(a, "high", "TruncatedNormal")
-    lower = _normal_cdf((low - loc) / scale)
-    upper = _normal_cdf((high - loc) / scale)
-    probability_ = lower + rng.random() * (upper - lower)
-    probability_ = min(max(probability_, 1e-300), 1.0 - 1e-16)
-    return loc + scale * _normal_icdf(probability_)
+    _finite_log_mass(log_normal_interval_mass(loc, scale, low, high))
+    fraction = rng.random()
+    while fraction <= 0.0:
+        fraction = rng.random()
+    return normal_interval_quantile(loc, scale, low, high, fraction)
 
 
 def _truncatednormal_density(a: Mapping[str, object], value: object) -> float:
@@ -1326,16 +1285,21 @@ def _truncatednormal_density(a: Mapping[str, object], value: object) -> float:
     -------
     float
         The log density, ``-inf`` outside ``[low, high]``.
+
+    Raises
+    ------
+    DistributionError
+        If the log mass of the interval is below the smallest float.
     """
     point = finite_value(value, "TruncatedNormal")
     loc = real_parameter(a, "loc", "TruncatedNormal")
     scale = real_parameter(a, "scale", "TruncatedNormal")
     low = real_parameter(a, "low", "TruncatedNormal")
     high = real_parameter(a, "high", "TruncatedNormal")
+    log_mass = _finite_log_mass(log_normal_interval_mass(loc, scale, low, high))
     if not low <= point <= high:
         return -math.inf
-    mass = _normal_cdf((high - loc) / scale) - _normal_cdf((low - loc) / scale)
-    return normal_log_prob(point, loc, scale) - math.log(mass)
+    return normal_log_prob(point, loc, scale) - log_mass
 
 
 def _gumbel_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -1734,7 +1698,10 @@ def _continuousbernoulli_density(a: Mapping[str, object], value: object) -> floa
         if magnitude < 0.1:
             square = logit * logit
             log_normalizer = math.log(2.0) + math.log1p(
-                square / 12.0 - square * square / 720.0
+                square / 12.0
+                - square**2 / 720.0
+                + square**3 / 30240.0
+                - square**4 / 1209600.0
             )
         else:
             log_normalizer = math.log(magnitude) - math.log(math.tanh(magnitude / 2.0))
@@ -1747,8 +1714,12 @@ def _continuousbernoulli_density(a: Mapping[str, object], value: object) -> floa
     shift = 1.0 - 2.0 * lam
     if abs(shift) < 1e-3:
         log_normalizer = math.log(2.0) + math.log1p(shift * shift / 3 + shift**4 / 5)
-    else:
+    elif abs(shift) < 0.5:
         log_normalizer = math.log(2.0 * math.atanh(shift) / shift)
+    else:
+        # The same quotient, where a probability next to an endpoint would
+        # round the argument of ``atanh`` to one.
+        log_normalizer = math.log((math.log1p(-lam) - math.log(lam)) / shift)
     return point * math.log(lam) + (1.0 - point) * math.log1p(-lam) + log_normalizer
 
 
@@ -1824,7 +1795,9 @@ def _relaxedbernoulli_sample(a: Mapping[str, object], rng: random.Random) -> obj
         uniform = rng.random()
     logit = math.log(lam) - math.log1p(-lam)
     noise = math.log(uniform) - math.log1p(-uniform)
-    return _sigmoid((logit + noise) / relaxation_temperature(a, "RelaxedBernoulli"))
+    return _inside_unit(
+        _sigmoid((logit + noise) / relaxation_temperature(a, "RelaxedBernoulli"))
+    )
 
 
 def _relaxedbernoulli_density(a: Mapping[str, object], value: object) -> float:
@@ -2441,7 +2414,7 @@ def _relaxedonehot_sample(a: Mapping[str, object], rng: random.Random) -> object
     peak = max(perturbed)
     weights = [math.exp(item - peak) for item in perturbed]
     total = sum(weights)
-    return tuple(item / total for item in weights)
+    return tuple(max(item / total, _SMALLEST_INSIDE) for item in weights)
 
 
 def _relaxedonehot_density(a: Mapping[str, object], value: object) -> float:
@@ -4579,11 +4552,12 @@ def _truncated_sample(a: Mapping[str, object], rng: random.Random) -> object:
     Raises
     ------
     DistributionError
-        If the base places so little mass on the interval that no draw
-        lands in it within the attempt budget.
+        If the base places no mass on the interval, or so little that no
+        draw lands in it within the attempt budget.
     """
     base = _sampleable(a, "base", "Truncated")
     low, high = _truncated_bounds(a)
+    _finite_log_mass(_restrict_log_mass_of(base, low, high))
     for _ in range(100_000):
         draw = finite_value(base.sample(rng), "Truncated base")  # type: ignore[attr-defined]
         if low <= draw <= high:
@@ -4606,16 +4580,19 @@ def _truncated_density(a: Mapping[str, object], value: object) -> float:
     float
         The base's log density less the log mass of the interval,
         ``-inf`` outside it.
+
+    Raises
+    ------
+    DistributionError
+        If the base places no mass on the interval.
     """
     base = _sampleable(a, "base", "Truncated")
     low, high = _truncated_bounds(a)
+    log_mass = _finite_log_mass(_restrict_log_mass_of(base, low, high))
     point = finite_value(value, "Truncated")
     if not low <= point <= high:
         return -math.inf
-    log_mass = _restrict_log_mass_of(base, low, high)
-    return (
-        float(base.log_prob(point)) - log_mass if math.isfinite(log_mass) else -math.inf
-    )  # type: ignore[attr-defined]
+    return float(base.log_prob(point)) - log_mass  # type: ignore[attr-defined]
 
 
 def _zip_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -5100,10 +5077,7 @@ def _normalizable_base(a: Mapping[str, object]) -> tuple[object, float]:
         If the base mass is zero or nonfinite.
     """
     base = _sampleable(a, "base", "Normalize")
-    log_mass = _log_mass_of(base)
-    if not math.isfinite(log_mass):
-        raise DistributionError("Normalize requires a finite positive measure mass")
-    return base, log_mass
+    return base, _finite_log_mass(_log_mass_of(base))
 
 
 def _normalize_log_mass(a: Mapping[str, object]) -> float:

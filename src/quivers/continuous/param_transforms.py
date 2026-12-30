@@ -46,31 +46,68 @@ def _identity(value: Tensor) -> Tensor:
     return value
 
 
-def distinct_entries(value: Tensor) -> Tensor:
-    """The entries of a value, each held once.
+def distinct_entries(value: Tensor, event_dim: int) -> Tensor:
+    """The points a constraint decides, each repeated one held once.
 
-    An axis a value is broadcast along (stride zero) repeats one entry,
-    so a check of the value reads that entry once rather than once per
-    repetition.
+    A constraint decides one point at a time: a number, a vector or a
+    matrix, held on a value's last ``event_dim`` axes. A leading axis the
+    value is broadcast along (stride zero) repeats one point, so a check
+    reads that point once rather than once per repetition. A point keeps
+    every entry of its own, since the constraint may combine them: four
+    equal probabilities sum to one, and one of them does not.
 
     Parameters
     ----------
     value : Tensor
         The value.
+    event_dim : int
+        The number of trailing axes that hold a point, the ``event_dim`` of
+        the constraint.
 
     Returns
     -------
     Tensor
-        A view keeping one index of every broadcast axis.
+        A view keeping one index of every broadcast leading axis.
     """
-    if 0 not in value.stride():
+    leading = max(value.dim() - event_dim, 0)
+    strides = value.stride()[:leading]
+    if 0 not in strides:
         return value
     return value[
         tuple(
             slice(0, 1) if stride == 0 and size > 1 else slice(None)
-            for size, stride in zip(value.shape, value.stride(), strict=True)
+            for size, stride in zip(value.shape[:leading], strides, strict=True)
         )
     ]
+
+
+class _CategoryLogits(constraints.Constraint):
+    """Unnormalized log weights of which the greatest is finite.
+
+    A category may be impossible, with a weight of negative infinity. A row
+    with a NaN, a positive infinity or no finite weight names no law.
+    """
+
+    event_dim = 1
+
+    def check(self, value: Tensor) -> Tensor:
+        """Decide whether each row of weights names a law.
+
+        Parameters
+        ----------
+        value : Tensor
+            The weights, the categories on the last axis.
+
+        Returns
+        -------
+        Tensor
+            One truth per row.
+        """
+        return torch.isfinite(value.amax(-1))
+
+
+category_logits = _CategoryLogits()
+"""The rows of log weights that normalize to a probability vector."""
 
 
 _CHECKED: ContextVar[list[tuple[Tensor, constraints.Constraint]] | None] = ContextVar(
@@ -201,15 +238,20 @@ def covered(
     -------
     bool
         True when a check against the same constraint object read the
-        value's entries (`_broadcast_of`).
+        value's entries (`_broadcast_of`) as the same points: a point
+        repeated along an axis of its own is another point.
     """
+    leading = max(value.dim() - constraint.event_dim, 0)
     return any(
-        recorded is constraint and _broadcast_of(value, tensor)
+        recorded is constraint
+        and _broadcast_of(value, tensor)
+        and value.shape[leading:]
+        == tensor.shape[max(tensor.dim() - constraint.event_dim, 0) :]
         for tensor, recorded in checked
     )
 
 
-def _already_checked(value: Tensor, constraint: constraints.Constraint) -> bool:
+def already_checked(value: Tensor, constraint: constraints.Constraint) -> bool:
     """Whether the open record of checks holds one of a parameter already.
 
     Parameters
@@ -247,9 +289,9 @@ def positive_parameter(value: Tensor) -> Tensor:
     ValueError
         If any entry is nonpositive or NaN.
     """
-    if _already_checked(value, constraints.positive):
+    if already_checked(value, constraints.positive):
         return value
-    entries = distinct_entries(value)
+    entries = distinct_entries(value, constraints.positive.event_dim)
     if not mapped_positive(entries):
         reject_unless(
             entries > 0,
@@ -286,10 +328,10 @@ def _validate_parameter(
     ValueError
         If any entry violates the constraint.
     """
-    if _already_checked(value, constraint):
+    if already_checked(value, constraint):
         return value
     reject_unless(
-        constraint.check(distinct_entries(value)),
+        constraint.check(distinct_entries(value, constraint.event_dim)),
         lambda: ValueError(
             description or f"inline parameter must satisfy {constraint}"
         ),

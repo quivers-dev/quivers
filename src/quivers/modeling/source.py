@@ -7,7 +7,7 @@ given from outside the program. A program written in one file is the
 program source with a root and nothing else, so every model, a fit's
 artifact, and a parallel chain's worker rebuild the same flat program the
 same way: by interpreting the module graph the sources spell
-(`quivers.dsl.modules.interpret_source`).
+(`quivers.dsl.modules.interpret`).
 
 A program source is closed: it names no search root, so a fit saved from
 it reloads anywhere, and the fit cache identifies the program by its digest
@@ -28,14 +28,17 @@ from typing import cast
 import didactic.api as dx
 
 from quivers.dsl import check_module_language
+from quivers.dsl.literate.tangle import module_stem
 from quivers.dsl.modules import (
     ROOT_MODULE_NAME,
     FlatProgram,
     MappingLoader,
     ModuleGraph,
+    ModuleSource,
     SourceLocation,
     SourceModule,
-    interpret_source,
+    interpret,
+    load_graph,
     load_file_graph,
     load_source_graph,
     module_display,
@@ -162,6 +165,14 @@ class ProgramSource(dx.Model):
             The root's text, the text of every other source module of the
             graph, and the fillings.
         """
+        # Package defaults and workspace overrides have no link statement
+        # in these texts. Keep the actual fillings chosen by the loader.
+        applied = {
+            ".".join(hole.path): module_display(link.filler)
+            for hole, link in graph.links.items()
+            if link.location.file == "<links>"
+        }
+        applied.update(links or {})
         modules = tuple(
             sorted(
                 (
@@ -192,7 +203,7 @@ class ProgramSource(dx.Model):
             modules=modules,
             links=tuple(
                 HoleFilling(hole=hole, module=module)
-                for hole, module in sorted((links or {}).items())
+                for hole, module in sorted(applied.items())
             ),
             files=files,
         )
@@ -212,8 +223,8 @@ class ProgramSource(dx.Model):
         path : str | Path
             A ``.qvr`` or ``.qvr.md`` file.
         roots : tuple[str | Path, ...] | None
-            The directories module paths are relative to; the file's own
-            directory when None.
+            Explicit module search roots. By default a package module
+            uses its package build and a loose file uses its directory.
         links : Mapping[str, str] | None
             Hole fillings given from outside the program.
 
@@ -229,6 +240,12 @@ class ProgramSource(dx.Model):
         ModuleError
             If the graph does not load or resolve.
         """
+        if roots is None:
+            from quivers.packages.workspace import load_package_file
+
+            graph = load_package_file(path, links=links)
+            if graph is not None:
+                return cls.of_graph(graph)
         return cls.of_graph(load_file_graph(path, roots=roots, links=links), links)
 
     def graph(self) -> ModuleGraph:
@@ -245,12 +262,27 @@ class ProgramSource(dx.Model):
         ModuleError
             If the graph does not load or resolve.
         """
+        links = {item.hole: item.module for item in self.links}
+        if self.root_file is not None:
+            # A file root need not be importable. Recover its segments
+            # from the recorded filename without opening the file again.
+            file = Path(self.root_file)
+            parts = (module_stem(file),)
+            for parent in file.parents:
+                if ".".join(parts) == self.module_path:
+                    root = ModuleSource(
+                        identity=SourceModule(path=parts),
+                        label=self.root_file,
+                        text=self.root,
+                    )
+                    return load_graph(root, self._loader(), links=links)
+                parts = (parent.name, *parts)
         return load_source_graph(
             self.root,
             label=self.root_file or self.module_path,
             module_path=self.module_path,
             loader=self._loader(),
-            links={item.hole: item.module for item in self.links},
+            links=links,
         )
 
     def _loader(self) -> MappingLoader:
@@ -264,7 +296,11 @@ class ProgramSource(dx.Model):
         """
         return MappingLoader(
             {item.path: item.text for item in self.modules},
-            labels={item.path: item.file for item in self.files},
+            labels={
+                item.path: item.file
+                for item in self.files
+                if item.path != self.module_path
+            },
         )
 
     def program(self) -> FlatProgram:
@@ -288,13 +324,7 @@ class ProgramSource(dx.Model):
             If the checking program does not compile.
         """
         label = self.root_file or self.module_path
-        flat = interpret_source(
-            self.root,
-            label=label,
-            module_path=self.module_path,
-            loader=self._loader(),
-            links={item.hole: item.module for item in self.links},
-        )
+        flat = interpret(self.graph())
         if flat.unfilled:
             raise module_error(
                 "hole-unfilled",

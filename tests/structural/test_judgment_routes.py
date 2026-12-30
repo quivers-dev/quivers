@@ -216,7 +216,9 @@ def _check_positive(
     assert found["Typed"] == ((patterns.from_term(BASE),),)
     assert found["Head"] == (("f",),)
     assert found["Named"] == ((patterns.from_term(BASE),),)
-    assert "cannot unify" in str(found["Named mismatch"])
+    assert str(found["Named mismatch"]).startswith(
+        "no rule concludes Named from the inputs ['d', "
+    )
     assert _outputs(qiec) == found
 
 

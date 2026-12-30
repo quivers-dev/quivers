@@ -185,6 +185,62 @@ class WAICResult(ValueModel):
         return -2 * self.elpd_i
 
 
+#: Units a refusal names one by one before it counts the rest.
+_NAMED_UNITS = 10
+
+
+def require_scores(log_likelihood: torch.Tensor, *, criterion: str) -> None:
+    """Refuse a predictive criterion over scores that are not finite.
+
+    A score of ``-inf`` at a retained draw makes the draw's leave-one-out
+    importance ratio infinite, ``+inf`` is a density that is infinite at the
+    observation, and ``nan`` is a missing score. None of them has a normalized
+    importance weight or a score variance.
+
+    Parameters
+    ----------
+    log_likelihood : torch.Tensor
+        Scores ``(chain, draw, *unit)``.
+    criterion : str
+        Criterion named in the error.
+
+    Raises
+    ------
+    ValueError
+        If a score is ``nan``, ``+inf`` or ``-inf``. The message names the
+        units and the values found.
+    """
+    scores = log_likelihood.detach().flatten(0, 1)
+    found = {
+        "nan": scores.isnan().any(dim=0),
+        "+inf": scores.isposinf().any(dim=0),
+        "-inf": scores.isneginf().any(dim=0),
+    }
+    refused = torch.stack(tuple(found.values())).any(dim=0)
+    units = [tuple(index) for index in torch.nonzero(refused).tolist()]
+    if not units:
+        return
+    named = ", ".join(
+        f"{unit[0] if len(unit) == 1 else unit} "
+        f"({', '.join(value for value, where in found.items() if where[unit])})"
+        for unit in units[:_NAMED_UNITS]
+    )
+    rest = len(units) - _NAMED_UNITS
+    message = (
+        f"{criterion} requires finite log likelihoods at every posterior draw; "
+        f"{len(units)} of {refused.numel()} units have others: {named}"
+        + (f", and {rest} more" if rest > 0 else "")
+    )
+    if bool(found["nan"].any()):
+        message += (
+            ". A row with a missing mi() response has no score, and brms "
+            "reports NA for it: score the responses without missing values "
+            "through resp, or the complete rows through "
+            "log_likelihood(new_data=...)"
+        )
+    raise ValueError(message)
+
+
 def waic(log_likelihood: torch.Tensor) -> WAICResult:
     """Estimate WAIC from raw conditional log likelihoods.
 
@@ -216,8 +272,7 @@ def waic(log_likelihood: torch.Tensor) -> WAICResult:
     if log_likelihood.ndim < 3 or not all(log_likelihood.shape):
         raise ValueError("WAIC requires nonempty chain, draw, and observation axes")
     values = log_likelihood.detach().to(dtype=torch.float64)
-    if not bool(torch.isfinite(values).all()):
-        raise ValueError("WAIC requires finite log likelihoods at every posterior draw")
+    require_scores(values, criterion="WAIC")
     draws = values.shape[0] * values.shape[1]
     if draws < 2:
         raise ValueError("WAIC requires at least two pooled posterior draws")
@@ -869,39 +924,22 @@ class PosteriorAnalysis(ValueModel):
         arviz.ELPDData
             ArviZ's PSIS-LOO result. Variational draws use relative efficiency
             one; this does not correct variational approximation error.
-            If every likelihood column is constant across draws, exact uniform
-            weights replace an undefined tail fit, and Pareto shapes are NaN.
+            An observation whose likelihood is constant across draws has
+            exactly uniform weights, no tail to fit, and a NaN Pareto shape.
+
+        Raises
+        ------
+        ValueError
+            If the response is ambiguous or a score is not finite.
+        ImportError
+            If the optional diagnostics dependencies are unavailable.
         """
         import arviz as az
 
         name = self._likelihood_name(var_name)
-        tree = self.to_datatree()
-        scores = self.log_likelihood[name]
-        if (
-            scores.numel()
-            and bool(torch.isfinite(scores).all())
-            and torch.equal(scores, scores[0, 0].expand_as(scores))
-        ):
-            # Constant likelihood columns have exactly uniform importance
-            # weights. No tail distribution exists to fit or diagnose.
-            import xarray as xr
-
-            likelihood = tree["log_likelihood"].dataset[name]
-            count = scores.shape[0] * scores.shape[1]
-            return az.loo(
-                tree,
-                var_name=name,
-                pointwise=pointwise,
-                reff=1.0,
-                log_weights=xr.full_like(
-                    likelihood.transpose(..., "chain", "draw"), -math.log(count)
-                ),
-                pareto_k=xr.full_like(
-                    likelihood.isel(chain=0, draw=0, drop=True), math.nan
-                ),
-            )
+        require_scores(self.log_likelihood[name], criterion="PSIS-LOO")
         return az.loo(
-            tree,
+            self.to_datatree(),
             var_name=name,
             pointwise=pointwise,
             reff=1.0 if self.kind != "mcmc" or not self.samples else None,
@@ -913,5 +951,6 @@ __all__ = [
     "PosteriorSummary",
     "PosteriorCovariance",
     "WAICResult",
+    "require_scores",
     "waic",
 ]

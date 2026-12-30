@@ -98,7 +98,7 @@ def _source(law: str, axes: str, annotation: str, clause: str, scale: float) -> 
     held = f"[{', '.join(f'Fin {axis}' for axis in axes)}]" if axes else ""
     return (
         f"{_OBJECTS}export program many(q : Real[Fin Z], u : Real{held}, "
-        "w : Real[Fin A]) : Trial -> Trial\n"
+        "w : Real[Fin A]) : Trial -> Real 1\n"
         "    marginalize z : Z <- Categorical(probs=q)\n"
         f"        let m = u + real(int(z)) * {scale}\n"
         f"        observe v{f' : {annotation}' if annotation else ''} <- {law}"
@@ -290,7 +290,7 @@ def test_each_unit_of_a_grouped_block_sums_its_own_entries(
     annotation, _, options = clause.partition(" ")
     program = loads(
         f"{_OBJECTS}export program many(q : Real[Fin A, Fin Z], "
-        "mu : Real[Fin Z, Fin B], u : Real[Fin B]) : Trial -> Trial\n"
+        "mu : Real[Fin Z, Fin B], u : Real[Fin B]) : Trial -> Real 1\n"
         "    marginalize z : Z <- Categorical(probs=q) [over=A]\n"
         f"        observe v{f' : {annotation}' if annotation else ''} <- "
         f"Normal(loc={location}, scale=0.5) [{options}]\n"
@@ -338,7 +338,7 @@ def test_a_latent_per_row_is_summed_out_of_the_rows_kept(
     options = "over=B, weights=w" if weighted else "over=B"
     program = loads(
         f"{_OBJECTS}export program many(q : Real[Fin A], mu : Real[Fin Z, Fin B], "
-        "w : Real[Fin A]) : Trial -> Trial\n"
+        "w : Real[Fin A]) : Trial -> Real 1\n"
         "    marginalize z : A <- Bernoulli(probs=q)\n"
         "        let k = int(z)\n"
         f"        observe v : A <- Normal(loc=mu[k], scale=0.5) [{options}]\n"
@@ -403,7 +403,7 @@ def test_a_latent_per_row_is_drawn_for_every_entry_of_its_row() -> None:
     """A prediction reads each row's own latent, here a certain one."""
     program = loads(
         f"{_OBJECTS}export program many(q : Real[Fin A], mu : Real[Fin Z, Fin B]) "
-        ": Trial -> Trial\n"
+        ": Trial -> Real 1\n"
         "    marginalize z : A <- Bernoulli(probs=q)\n"
         "        let k = int(z)\n"
         "        observe v : A <- Normal(loc=mu[k], scale=0.01) [over=B]\n"

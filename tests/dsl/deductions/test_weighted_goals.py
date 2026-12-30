@@ -9,7 +9,7 @@ from quivers.dsl import QiecDiagnosticError, loads
 from quivers.qiec import RuntimeConstructor, deduction_item, run_named
 from quivers.qiec.content_hash import ModuleContent
 from quivers.qiec.execution import RuntimeConfiguration, RuntimeSelection
-from quivers.qiec.foreign import DeductionBooleanChart
+from quivers.qiec.foreign import DeductionChart
 from quivers.qiec.module import QiecModule, reached_handlers
 from quivers.qiec.numbers import host_value
 from quivers.qiec.program_runtime import foreign_handler_configuration
@@ -131,8 +131,7 @@ def test_indexed_goal_keeps_an_explicit_integer_constructor_and_depth(
     assert isinstance(module, QiecModule)
     assert module == program.qiec
     assert any(
-        isinstance(handler.foreign, DeductionBooleanChart)
-        for handler in module.handlers
+        isinstance(handler.foreign, DeductionChart) for handler in module.handlers
     )
     rows = _rows(_run(module, ("word",), True, True, False))
     if not accepted:
@@ -177,8 +176,7 @@ def test_indexed_chart_matches_three_stored_intervals(original, replacement, acc
     module = load_core(dumps(program.qiec))
     assert isinstance(module, QiecModule) and module == program.qiec
     assert any(
-        isinstance(handler.foreign, DeductionBooleanChart)
-        for handler in module.handlers
+        isinstance(handler.foreign, DeductionChart) for handler in module.handlers
     )
     tokens = ("x", "x", "x")
     chart = program.deductions["G"](tokens).chart

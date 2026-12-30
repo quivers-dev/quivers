@@ -22,7 +22,7 @@ from quivers.dsl import CompileError, loads
 
 src = """
 object A : FinSet 3
-program p : A -> A [effects=[Pure]]
+program p : A -> Real 1 [effects=[Pure]]
     let x <- sample Normal(loc=0, scale=1)  # Sample used in a Pure body
     return x
 
@@ -59,7 +59,7 @@ import torch
 REGRESSION_SRC = """
 object Item : FinSet 100
 
-program regression : Item -> Item
+program regression : Item -> Real 1
     let sigma <- sample HalfNormal(scale=1.0)
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)

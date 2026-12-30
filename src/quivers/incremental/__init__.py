@@ -17,7 +17,10 @@ Every key that depends on the engine includes
 
 from quivers.incremental.engine import (
     backend_identities,
+    compiler_identity,
+    dependency_identities,
     engine_identity,
+    required_distributions,
     source_fingerprint,
 )
 from quivers.incremental.fits import (
@@ -140,7 +143,10 @@ __all__ = [
     "default_cache_directory",
     "default_hops",
     "backend_identities",
+    "compiler_identity",
+    "dependency_identities",
     "engine_identity",
+    "required_distributions",
     "source_fingerprint",
     "find_project_root",
     "head_grammar",

@@ -57,7 +57,7 @@ define hypothesis(item : G.Item, index : Int) : String !{} =
         return shown + "'"
 
 define measured(facts : G.WeightedItems, goal : G.Item) : Int !{} =
-    let result <- G.Certificate.search(facts, goal, 10, 100)
+    let result <- G.Certificate.search(facts, goal, 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             size(proof)
@@ -65,7 +65,7 @@ define measured(facts : G.WeightedItems, goal : G.Item) : Int !{} =
             return 0
 
 define labelled(facts : G.WeightedItems, goal : G.Item) : String !{} =
-    let result <- G.Certificate.search(facts, goal, 10, 100)
+    let result <- G.Certificate.search(facts, goal, 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             label(proof)
@@ -136,7 +136,7 @@ define entry_position(item : G.Item, position : Int, entry : Int) : Int !{} =
 
 define read(tokens : String[Fin 2]) : Int !{} =
     let facts = G.weighted_cons(G.permit(1), true, G.weighted_nil)
-    let result <- G.Certificate.search(tokens, facts, G.accepted(1, 2), 10, 100)
+    let result <- G.Certificate.search(tokens, facts, G.accepted(1, 2), 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             where(proof)
@@ -271,7 +271,7 @@ define given() : Int !{} =
     return 100
 
 define counted() : Int !{} =
-    let result <- D.Certificate.search(D.weighted_nil, D.done, 10, 100)
+    let result <- D.Certificate.search(D.weighted_nil, D.done, 10, 100, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             steps(proof)

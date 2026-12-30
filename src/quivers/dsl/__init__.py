@@ -20,7 +20,7 @@ Quick start
     program = loads('''
         object Resp : FinSet 8
         morphism bias : Resp -> Real 1 ~ Normal(0.0, 5.0)
-        program m : Resp -> Resp
+        program m : Resp -> Real 1
             let b <- sample bias
             observe y : Resp <- Normal(b, 1.0)
             return y
@@ -178,6 +178,7 @@ if TYPE_CHECKING:
         non_qiec_projection,
         placeholder_name,
         qiec_projection,
+        names_beside,
         written_names,
     )
     from quivers.dsl.loading import (
@@ -276,6 +277,7 @@ __all__ = [
     "static_argument_to_source",
     "substitute_let_expr",
     "walk_let_expr",
+    "names_beside",
     "written_names",
     "open_atoms",
     "slot_classes",

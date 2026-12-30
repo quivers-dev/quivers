@@ -232,12 +232,16 @@ def test_the_tensor_machine_meets_a_reflection_as_the_written_constructor() -> N
         "define written() : Int !{} =\n    let a = Up\n    return int(a)\n"
     )
     program = loads(source)
-    refusals = []
+    lines = source.splitlines()
+    reasons = []
     for entry in ("via", "written"):
         with pytest.raises(TensorCompileError) as refused:
             program.compile_tensor(entry)
-        refusals.append(str(refused.value))
-    assert refusals[0] == refusals[1]
+        line = lines.index(f"define {entry}() : Int !{{}} =") + 1
+        located, reason = str(refused.value).split(f"{entry}: ", 1)
+        assert located == f"<source>:{line}: "
+        reasons.append(reason)
+    assert reasons == ["unsupported tensor term ConstructorValue"] * 2
 
 
 def test_a_reflection_serializes_and_hashes_by_its_term() -> None:

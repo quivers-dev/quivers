@@ -25,7 +25,7 @@ _SOURCE = """
 object Row : FinSet _
 object Other : FinSet 4
 object One : FinSet 1
-program regression(y:Real[Fin Row], constants:Real[Fin Other]) : One -> One
+program regression(y:Real[Fin Row], constants:Real[Fin Other]) : One -> Real 1
     let mu <- sample Normal(loc=0.0,scale=1.0)
     observe y:Row <- Normal(loc=mu,scale=1.0)
     return mu
@@ -295,7 +295,7 @@ def test_update_retains_explicit_static_arguments_and_compile_seed():
 object Row : FinSet _
 object Group : FinSet 2
 object One : FinSet 1
-program grouped[G:FinSet](idx:Int[Fin Row],y:Real[Fin Row]) : One -> One
+program grouped[G:FinSet](idx:Int[Fin Row],y:Real[Fin Row]) : One -> Real 1
     let a:G <- sample Normal(loc=0.0,scale=1.0)
     let mu = a[idx]
     observe y:Row <- Normal(loc=mu,scale=1.0)

@@ -30,7 +30,7 @@ def _migrate(path: Path, source: bytes, features: tuple[Feature, ...]) -> bytes:
 
 def _drawn(law: str) -> bytes:
     return (
-        "object One : FinSet 1\n\nprogram seen : One -> One\n"
+        "object One : FinSet 1\n\nprogram seen : One -> Real 1\n"
         f"    let y <- sample {law}\n    return y\n\nexport seen\n"
     ).encode()
 

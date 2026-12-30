@@ -338,7 +338,8 @@ class DistributionValue(QiecModel):
     backend renders the spelling it knows without inspecting values. A
     plate replicates the family over batch axes and joins draws along
     event axes; a parameter may then be a tensor whose leading dimensions
-    follow a suffix of the plate's axes and broadcast over the rest.
+    are the plate's axes, all of them in order. One that varies along some of
+    them alone is laid out over them all, by the term that forms it.
 
     Parameters
     ----------

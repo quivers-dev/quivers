@@ -4,8 +4,10 @@
 object Row : FinSet 2
 object Block : FinSet 3
 object Column : FinSet 2
+object Total : Real 1
 
-program drawn(mean : Real[Fin Column]) : Row -> Row
+program drawn(mean : Real[Fin Column]) : Row -> Total
     let x : Row <- sample Normal(loc=mean, scale=0.5) [over=[Block, Column]]
-    return x
+    let total = sum(x)
+    return total
 export drawn

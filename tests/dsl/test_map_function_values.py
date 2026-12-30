@@ -282,7 +282,7 @@ object Item : FinSet _
 define half(e : Real) : Real !{} =
     return e / 2.0
 
-program q(xs : Real[Fin Item]) : Row -> Row
+program q(xs : Real[Fin Item]) : Row -> Real 1
     let h = map(xs, half)
     let total = sum(h)
     return total

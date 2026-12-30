@@ -946,10 +946,13 @@ def render_let_expr_python(
         v = ctx.v(ctx.fresh("lit"), "float")
         ctx.literal(v, str(expr.value))
         if ctx.target == "pymc":
-            # PyTensor makes a Python float the narrowest float holding it
-            # exactly, so `log(0.5)` would be computed in single precision;
-            # the literal is taken at PyMC's working precision instead.
-            return call(ctx, attribute(ctx, ("pymc", "floatX")), positional=(v,))
+            # Under PyTensor's `custom` cast policy a Python float is the
+            # narrowest float holding it exactly, so `log(0.5)` would be
+            # computed in single precision; the literal is taken at PyMC's
+            # working precision under every policy.
+            return call(
+                ctx, attribute(ctx, ("pymc", "pytensorf", "floatX")), positional=(v,)
+            )
         return v
     if isinstance(expr, LetExprImaginary):
         # Python's imaginary literal: a finite float with a ``j`` suffix.
@@ -1248,12 +1251,14 @@ def render_let_expr_python(
                 and isinstance(item, LetExprLiteral)
                 and not item.integral
             ):
-                # PyTensor makes a Python float the narrowest float that
-                # holds it exactly, so a stack of such literals would be
-                # single precision; each is taken at PyMC's working
-                # precision instead.
+                # Under PyTensor's `custom` cast policy a Python float is
+                # the narrowest float that holds it exactly, so a stack of
+                # such literals would be single precision; each is taken at
+                # PyMC's working precision under every policy.
                 rendered = call(
-                    ctx, attribute(ctx, ("pymc", "floatX")), positional=(rendered,)
+                    ctx,
+                    attribute(ctx, ("pymc", "pytensorf", "floatX")),
+                    positional=(rendered,),
                 )
             ctx.e(lst, rendered, "child_of")
         if stack is None or not expr.items:

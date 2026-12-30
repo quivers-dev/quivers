@@ -1743,9 +1743,16 @@ define reverse_types(xs : Seq[SynType], done : Seq[SynType]) : Seq[SynType] !{} 
 #! in group order, one carrier per member, the group's parameter binders,
 #! the descriptions of every family the group reaches, the parameters those
 #! families expose (see `exposed_parameters`), the container types the fold
-#! acts through (each with a helper), and the algebras as values.
+#! acts through (each with a helper), the algebras as values, whether
+#! recursion changes the parameters, and the names of the arguments
+#! that must bind hidden types or indices.
 family FoldScope : Type
-    constructor FoldScope : Seq[String], Seq[String], Seq[SynBinder], Seq[Desc], Seq[String], Seq[SynType], Seq[SynValue] -> FoldScope
+    constructor FoldScope : Seq[String], Seq[String], Seq[SynBinder], Seq[Desc], Seq[String], Seq[SynType], Seq[SynValue], Bool, Seq[String] -> FoldScope
+
+#! Algebra parameters and the one-constructor families that keep their
+#! dependent arguments together.
+family FoldCases : Type
+    constructor FoldCases : Seq[SynParam], Seq[SynDecl] -> FoldCases
 
 #! Derive the fold out of the initial algebra of the family's recursive
 #! group into one carrier per member. The group is the strongly connected
@@ -1775,13 +1782,17 @@ define Fold(families : Seq[Desc], instances : Seq[String]) : Seq[SynDecl] !{refu
             let algebra_names <- group_algebra_locals(normal, 0)
             let algebra_values <- vars(algebra_names)
             let exposed <- exposed_parameters(families, members, SeqNil)
-            let draft = FoldScope(members, carriers, parameters, families, exposed, SeqNil, algebra_values)
+            let varying <- varying_group(members, parameters, normal)
+            let draft = FoldScope(members, carriers, parameters, families, exposed, SeqNil, algebra_values, varying, SeqNil)
             let containers <- group_containers(draft, normal, (SeqNil : Seq[SynType]))
-            let scope = FoldScope(members, carriers, parameters, families, exposed, containers, algebra_values)
-            let algebras <- group_algebra_parameters(scope, normal, 0)
+            let cases <- group_algebra_parameters(draft, normal, 0)
+            let FoldCases(algebras, packages) = cases
+            let packaged <- decl_names(packages)
+            let scope = FoldScope(members, carriers, parameters, families, exposed, containers, algebra_values, varying, packaged)
             let folds <- group_folds(scope, normal, algebras, 0)
             let helpers <- container_helpers(scope, algebras, containers)
-            let all <- seq_append[SynDecl](folds, helpers)
+            let definitions <- seq_append[SynDecl](folds, helpers)
+            let all <- seq_append[SynDecl](packages, definitions)
             return all
 
 # -- the group --------------------------------------------------------
@@ -1978,19 +1989,19 @@ define same_binder_kinds(xs : Seq[SynBinder], ys : Seq[SynBinder]) : Bool !{} =
 
 define scope_members(scope : FoldScope) : Seq[String] !{} =
     case scope
-        FoldScope(members, _, _, _, _, _, _) =>
+        FoldScope(members, _, _, _, _, _, _, _, _) =>
             return members
 
 define scope_parameter_names(scope : FoldScope) : Seq[String] !{} =
     case scope
-        FoldScope(_, _, parameters, _, _, _, _) =>
+        FoldScope(_, _, parameters, _, _, _, _, _, _) =>
             let names <- binder_names(parameters, "")
             return names
 
 #! The carrier of a member.
 define carrier_of(scope : FoldScope, member : String) : String !{refusal} =
     case scope
-        FoldScope(members, carriers, _, _, _, _, _) =>
+        FoldScope(members, carriers, _, _, _, _, _, _, _) =>
             let found <- paired_name(member, members, carriers)
             return found
 
@@ -2010,14 +2021,17 @@ define paired_name(name : String, keys : Seq[String], values : Seq[String]) : St
 #! parameters, every carrier, then the given index terms.
 define fold_statics(scope : FoldScope, indices : Seq[SynIndex]) : Seq[SynStatic] !{} =
     case scope
-        FoldScope(_, carriers, parameters, _, _, _, _) =>
+        FoldScope(_, carriers, parameters, _, _, _, _, _, _) =>
             let parameter_statics <- binder_statics(parameters)
-            let carrier_types <- carrier_type_names(carriers)
-            let carrier_statics <- types_as_statics(carrier_types)
-            let index_part <- index_statics(indices)
-            let front <- seq_append[SynStatic](parameter_statics, carrier_statics)
-            let all <- seq_append[SynStatic](front, index_part)
-            return all
+            applied_fold_statics(parameter_statics, carriers, indices)
+
+define applied_fold_statics(parameter_statics : Seq[SynStatic], carriers : Seq[String], indices : Seq[SynIndex]) : Seq[SynStatic] !{} =
+    let carrier_types <- carrier_type_names(carriers)
+    let carrier_statics <- types_as_statics(carrier_types)
+    let index_part <- index_statics(indices)
+    let front <- seq_append[SynStatic](parameter_statics, carrier_statics)
+    let all <- seq_append[SynStatic](front, index_part)
+    return all
 
 define carrier_type_names(carriers : Seq[String]) : Seq[SynType] !{} =
     case carriers
@@ -2038,7 +2052,7 @@ define carrier_binders(carriers : Seq[String]) : Seq[SynBinder] !{} =
 #! The description of a family the group reaches, if it is listed.
 define described(scope : FoldScope, name : String) : Seq[Desc] !{} =
     case scope
-        FoldScope(_, _, _, families, _, _, _) =>
+        FoldScope(_, _, _, families, _, _, _, _, _) =>
             let found <- descs_named(families, SeqCons(name, SeqNil))
             return found
 
@@ -2050,16 +2064,70 @@ define in_group(scope : FoldScope, t : SynType) : Bool !{} =
     let found <- type_mentions_heads(t, members)
     return found
 
-#! Refuse an occurrence of a member at arguments other than the group's
-#! parameters: the family is then nested, and a fold into one carrier per
-#! member has no algebra for it.
+#! A constructor can hide a parameter of a recursive call. In that case
+#! the same algebra must work at each instantiation, including the outer
+#! one. Check for a direct occurrence whose arguments use a local binder.
+define varying_group(members : Seq[String], parameters : Seq[SynBinder], group : Seq[Desc]) : Bool !{} =
+    case (parameters, group)
+        (SeqCons(_, _), SeqCons(Desc(_, _, _, constructors), tail)) =>
+            let here <- varying_constructors(members, constructors)
+            if here then
+                return true
+            else
+                varying_group(members, parameters, tail)
+        _ =>
+            return false
+
+define varying_constructors(members : Seq[String], constructors : Seq[CtorDesc]) : Bool !{} =
+    case constructors
+        SeqNil =>
+            return false
+        SeqCons(CtorDesc(_, telescope, fields, _, _), tail) =>
+            let bound <- binder_names(telescope, "")
+            let here <- varying_fields(members, bound, fields)
+            if here then
+                return true
+            else
+                varying_constructors(members, tail)
+
+define varying_fields(members : Seq[String], bound : Seq[String], fields : Seq[FieldDesc]) : Bool !{} =
+    case (bound, fields)
+        (SeqNil, _) =>
+            return false
+        (_, SeqCons(FieldDesc(_, TypeApply(head, statics, _), _), tail)) =>
+            let member <- seq_contains(members, head)
+            let varies <- type_mentions_any(TypeApply(head, statics, SeqNil), bound)
+            if member && varies then
+                return true
+            else
+                varying_fields(members, bound, tail)
+        (_, SeqCons(_, tail)) =>
+            varying_fields(members, bound, tail)
+        _ =>
+            return false
+
+#! A constructor may replace a type by another type variable. A nested
+#! application such as a product in that position may grow at each call.
+define variable_arguments(statics : Seq[SynStatic]) : Bool !{} =
+    case statics
+        SeqNil =>
+            return true
+        SeqCons(StaticType(TypeName(_)), tail) =>
+            variable_arguments(tail)
+        SeqCons(StaticIndex(IndexName(_)), tail) =>
+            variable_arguments(tail)
+        _ =>
+            return false
+
 define uniform_member(scope : FoldScope, owner : String, field : String, head : String, statics : Seq[SynStatic]) : Bool !{refusal} =
     let expected <- scope_parameter_names(scope)
     let uniform <- statics_are_names(statics, expected)
-    if uniform then
+    let FoldScope(_, _, _, _, _, _, _, varying, _) = scope
+    let variables <- variable_arguments(statics)
+    if uniform || (varying && variables) then
         return true
     else
-        let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds " + head + " at arguments other than its parameters; such a nested family has no fold into one carrier per family")
+        let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds " + head + " at arguments other than its parameters or a constructor's bound variables")
         return refused
 
 #! Whether static arguments are the named binders in order, each a type or an
@@ -2492,7 +2560,7 @@ define reached_applications(scope : FoldScope, marks : Seq[String], ts : Seq[Syn
                 return rest
             else
                 case scope
-                    FoldScope(_, _, _, families, exposed, _, _) =>
+                    FoldScope(_, _, _, families, exposed, _, _, _, _) =>
                         let parts <- acted_parts(families, exposed, t)
                         let inner <- reached_applications(scope, marks, parts)
                         let later <- seq_append[SynType](inner, rest)
@@ -3032,7 +3100,7 @@ define substitute_entries(entries : Seq[SynLabeled], names : Seq[String], images
 #! first member's fold, numbered by the type's position among the containers.
 define container_helper_name(scope : FoldScope, t : SynType) : String !{refusal} =
     case scope
-        FoldScope(members, _, _, _, _, containers, _) =>
+        FoldScope(members, _, _, _, _, containers, _, _, _) =>
             let position <- container_position(containers, t, 0)
             let key <- type_key(t)
             case members
@@ -3060,7 +3128,7 @@ define field_action(scope : FoldScope, owner : String, field : String, t : SynTy
     else
         let members <- scope_members(scope)
         case scope
-            FoldScope(_, _, _, _, _, _, algebras) =>
+            FoldScope(_, _, _, _, _, _, algebras, _, _) =>
                 let arguments <- seq_append[SynValue](algebras, SeqCons(ValueVar(v), SeqNil))
                 case t
                     TypeName(head) =>
@@ -3073,7 +3141,9 @@ define field_action(scope : FoldScope, owner : String, field : String, t : SynTy
                         if member then
                             let checked <- uniform_member(scope, owner, field, head, statics)
                             let fold <- instance_name(head, "fold")
-                            return CompBind(r, CompCall(fold, call_statics, arguments), rest)
+                            let FoldScope(_, carriers, _, _, _, _, _, _, _) = scope
+                            let at_field <- applied_fold_statics(statics, carriers, indices)
+                            return CompBind(r, CompCall(fold, at_field, arguments), rest)
                         else
                             let helper <- container_helper_name(scope, TypeApply(head, statics, SeqNil))
                             return CompBind(r, CompCall(helper, call_statics, arguments), rest)
@@ -3183,45 +3253,86 @@ define algebra_locals(constructors : Seq[CtorDesc], position : Int) : Seq[String
             let rest <- algebra_locals(tail, position + 1)
             return SeqCons("algebra" + string(position), rest)
 
-define group_algebra_parameters(scope : FoldScope, group : Seq[Desc], position : Int) : Seq[SynParam] !{refusal} =
+define group_algebra_parameters(scope : FoldScope, group : Seq[Desc], position : Int) : FoldCases !{refusal} =
     case group
         SeqNil =>
-            return SeqNil
+            return FoldCases(SeqNil, SeqNil)
         SeqCons(Desc(member, _, _, constructors), tail) =>
             let carrier <- carrier_of(scope, member)
             let here <- algebra_parameters(scope, carrier, constructors, position)
             let count <- seq_length[CtorDesc](constructors)
             let rest <- group_algebra_parameters(scope, tail, position + count)
-            let all <- seq_append[SynParam](here, rest)
-            return all
+            let FoldCases(params, packages) = here
+            let FoldCases(more, others) = rest
+            let all <- seq_append[SynParam](params, more)
+            let joined <- seq_append[SynDecl](packages, others)
+            return FoldCases(all, joined)
 
-define algebra_parameters(scope : FoldScope, carrier : String, constructors : Seq[CtorDesc], position : Int) : Seq[SynParam] !{refusal} =
+#! The algebra sees a single existential package if a field's type would
+#! escape the constructor branch. The package binds the entire telescope
+#! once so that two fields at one index keep that index in common.
+define algebra_parameters(scope : FoldScope, carrier : String, constructors : Seq[CtorDesc], position : Int) : FoldCases !{refusal} =
     case constructors
         SeqNil =>
-            return SeqNil
+            return FoldCases(SeqNil, SeqNil)
         SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
-            let binder_list <- binder_names(telescope, "")
-            let argument_types <- algebra_argument_types(scope, name, binder_list, fields)
-            let argument <- argument_type(argument_types)
+            let FoldScope(_, carriers, parameters, _, _, _, _, varying, _) = scope
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let received <- algebra_argument_types(scope, name, fields, txs)
+            let argument <- argument_type(received)
+            let local <- renamed_binders(telescope, "_cx")
+            let hidden <- seq_append[SynBinder](parameters, local)
+            let names <- hidden_names(varying, hidden, local)
+            let dependent <- type_mentions_any(argument, names)
             let rest <- algebra_parameters(scope, carrier, tail, position + 1)
-            return SeqCons(Param("algebra" + string(position), TypeFunction(argument, TypeName(carrier))), rest)
-
-#! The types an algebra receives for a constructor's fields: each field's
-#! type with every member replaced by its carrier, which must not depend
-#! on the constructor's own binders.
-define algebra_argument_types(scope : FoldScope, owner : String, binder_list : Seq[String], fields : Seq[FieldDesc]) : Seq[SynType] !{refusal} =
-    case fields
-        SeqNil =>
-            return SeqNil
-        SeqCons(FieldDesc(field, t, _), tail) =>
-            let rest <- algebra_argument_types(scope, owner, binder_list, tail)
-            let received <- carrier_type(scope, owner, field, t)
-            let dependent <- type_mentions_any(received, binder_list)
+            let FoldCases(more, packages) = rest
+            let param = "algebra" + string(position)
             if dependent then
-                let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " has a type that depends on the constructor's own static binders, which an algebra cannot receive")
-                return refused
+                let family <- instance_name(name, "Fields")
+                let pack <- instance_name(name, "fields")
+                let binders <- carrier_binders(carriers)
+                let t <- family_type(family, binders, SeqNil)
+                let constructor = ConstructorSig(pack, hidden, received, t)
+                let declaration = DeclFamily(family, binders, SeqNil, SeqCons(constructor, SeqNil))
+                let algebra = Param(param, TypeFunction(t, TypeName(carrier)))
+                return FoldCases(SeqCons(algebra, more), SeqCons(declaration, packages))
             else
-                return SeqCons(received, rest)
+                let algebra = Param(param, TypeFunction(argument, TypeName(carrier)))
+                return FoldCases(SeqCons(algebra, more), packages)
+
+define hidden_names(varying : Bool, hidden : Seq[SynBinder], local : Seq[SynBinder]) : Seq[String] !{} =
+    if varying then
+        binder_names(hidden, "")
+    else
+        binder_names(local, "")
+
+define algebra_argument_types(scope : FoldScope, owner : String, fields : Seq[FieldDesc], types : Seq[SynType]) : Seq[SynType] !{refusal} =
+    case (fields, types)
+        (SeqNil, SeqNil) =>
+            return SeqNil
+        (SeqCons(FieldDesc(field, _, _), tail), SeqCons(t, more)) =>
+            let rest <- algebra_argument_types(scope, owner, tail, more)
+            let received <- carrier_type(scope, owner, field, t)
+            return SeqCons(received, rest)
+        _ =>
+            let refused <- refuse[Seq[SynType]]("the fields of constructor " + owner + " and their types differ in number")
+            return refused
+
+define algebra_argument(scope : FoldScope, name : String, telescope : Seq[SynBinder], values : Seq[SynValue]) : SynValue !{} =
+    let FoldScope(_, carriers, parameters, _, _, _, _, _, packages) = scope
+    let family <- instance_name(name, "Fields")
+    let dependent <- seq_contains(packages, family)
+    if dependent then
+        let pack <- instance_name(name, "fields")
+        let binders <- carrier_binders(carriers)
+        let result <- family_type(family, binders, SeqNil)
+        let local <- renamed_binders(telescope, "_cx")
+        let hidden <- seq_append[SynBinder](parameters, local)
+        let all <- seq_append[SynBinder](binders, hidden)
+        let statics <- binder_statics(all)
+        return ValueConstruct(pack, statics, values, result)
+    else
+        argument_value(values)
 
 #! The single argument type of an algebra: `Unit`, the one type, or the
 #! product of several.
@@ -3264,7 +3375,7 @@ define group_folds(scope : FoldScope, group : Seq[Desc], algebras : Seq[SynParam
 
 define member_fold(scope : FoldScope, member : String, carrier : String, parameters : Seq[SynBinder], ix : Seq[SynBinder], source_type : SynType, constructors : Seq[CtorDesc], algebras : Seq[SynParam], position : Int) : SynDecl !{refusal} =
     case scope
-        FoldScope(_, carriers, _, _, _, _, _) =>
+        FoldScope(_, carriers, _, _, _, _, _, _, _) =>
             let carrier_part <- carrier_binders(carriers)
             let with_carriers <- seq_append[SynBinder](parameters, carrier_part)
             let binders <- seq_append[SynBinder](with_carriers, ix)
@@ -3283,7 +3394,7 @@ define fold_branches(scope : FoldScope, constructors : Seq[CtorDesc], position :
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
             let values <- vars(rs)
-            let argument <- argument_value(values)
+            let argument <- algebra_argument(scope, name, telescope, values)
             let apply = CompBind("folded", CompCall("algebra" + string(position), SeqNil, SeqCons(argument, SeqNil)), CompReturn(ValueVar("folded")))
             let body <- fields_action(scope, name, fields, xs, rs, txs, apply)
             let rest <- fold_branches(scope, tail, position + 1)
@@ -3318,7 +3429,7 @@ define container_helpers(scope : FoldScope, algebras : Seq[SynParam], containers
 
 define container_helper(scope : FoldScope, algebras : Seq[SynParam], t : SynType) : SynDecl !{refusal} =
     case (scope, t)
-        (FoldScope(_, carriers, parameters, _, _, _, _), TypeApply(head, statics, _)) =>
+        (FoldScope(_, carriers, parameters, _, _, _, _, _, _), TypeApply(head, statics, _)) =>
             let listed <- described(scope, head)
             case listed
                 SeqCons(Desc(_, own, indices, constructors), _) =>
@@ -3343,7 +3454,7 @@ define container_helper(scope : FoldScope, algebras : Seq[SynParam], t : SynType
                 SeqNil =>
                     let refused <- refuse[SynDecl]("the fold acts through " + head + ", which has no description")
                     return refused
-        (FoldScope(_, carriers, parameters, _, _, _, _), _) =>
+        (FoldScope(_, carriers, parameters, _, _, _, _, _, _), _) =>
             let carrier_part <- carrier_binders(carriers)
             let binders <- seq_append[SynBinder](parameters, carrier_part)
             let params <- seq_append[SynParam](algebras, SeqCons(Param("x", t), SeqNil))
@@ -3465,7 +3576,7 @@ define parameter_types(parameters : Seq[SynParam]) : Seq[SynType] !{} =
 #! new local bound to `callee` at the function type of that use.
 define applied_through(scope : FoldScope, algebras : Seq[SynParam], callee : String, t : SynType, value : SynValue, sofar : FoldAction) : FoldAction !{refusal} =
     case (scope, sofar)
-        (FoldScope(_, _, _, _, _, _, algebra_values), FoldAction(names, values, _)) =>
+        (FoldScope(_, _, _, _, _, _, algebra_values, _, _), FoldAction(names, values, _)) =>
             let count <- seq_length[String](names)
             let local = "_through" + string(count)
             let algebra_types <- parameter_types(algebras)

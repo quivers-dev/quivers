@@ -1,0 +1,707 @@
+==================
+rule with ascii turnstile
+==================
+
+rule app [X, Y] : X / Y, Y |- X
+rule comp [X, Y, Z] : X / Y, Y / Z |- X / Z
+
+---
+
+(source_file
+  (rule_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (object_slash
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier)))
+  (rule_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier)
+    (object_slash
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (object_slash
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (object_slash
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))))
+
+==================
+rule with unicode turnstile
+==================
+
+rule lift [A, B] : A ⊢ B / (A \ B)
+
+---
+
+(source_file
+  (rule_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_slash
+      (object_atom
+        (identifier))
+      (object_paren
+        (object_slash
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))))))
+
+==================
+rule with effect application
+==================
+
+rule scope_take [X, Y] : Cont(X / Y), Y |- Cont(X)
+
+---
+
+(source_file
+  (rule_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (object_effect_apply
+      (identifier)
+      (object_slash
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (object_atom
+      (identifier))
+    (object_effect_apply
+      (identifier)
+      (object_atom
+        (identifier)))))
+
+==================
+deduction with atoms binders rules and lexicon
+==================
+
+deduction parse : T -> T [semiring=LogProb]
+    atoms s, np, n
+    binders lam
+    rule fwd : s / np, np |- s
+    rule bwd : np, np \ s |- s #[learnable]
+    lexicon
+        "a", "an" : np / n = det
+        "dog" : n = dog
+        "runs" : np \ s = run #[weight=0.5]
+        "colorless" : {adj} = green
+        "the" : * = the_lf
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_binders
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_slash
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (deduction_rule
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_slash
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_atom
+        (identifier))
+      (lexicon_pragma
+        (pragma_entry
+          (identifier))))
+    (deduction_lexicon
+      (lexicon_entry
+        (string)
+        (string)
+        (object_slash
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (let_var
+          (identifier)))
+      (lexicon_entry
+        (string)
+        (object_atom
+          (identifier))
+        (let_var
+          (identifier)))
+      (lexicon_entry
+        (string)
+        (object_slash
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (let_var
+          (identifier))
+        (lexicon_pragma
+          (pragma_entry
+            (identifier)
+            (signed_number
+              (float)))))
+      (lexicon_entry
+        (string)
+        (enum_set_literal
+          (identifier))
+        (let_var
+          (identifier)))
+      (lexicon_entry
+        (string)
+        (let_var
+          (identifier))))))
+
+==================
+ground deduction rules and literal span endpoints
+==================
+
+deduction P : T -> T
+    rule empty : |- span(0, 0, E)
+    rule finish : span(0, J, E) |- span(0, J, S)
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (integer)
+        (integer)
+        (object_atom
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (integer)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (integer)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))))
+
+==================
+deduction with lexicon from file
+==================
+
+deduction lexparse : T -> T
+    atoms s
+    rule idem : s |- s
+    lexicon from "lexicon.tsv" [format=tsv]
+
+---
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_atoms
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (deduction_lexicon_from_file
+      (string)
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))))
+
+==================
+Typed rule interpretation
+==================
+
+#! Fold each proof using its constructor.
+interpret meaning : Words -> Bool
+    rule join = combine
+    axiom span = leaf
+
+---
+
+(source_file
+  (interpretation_decl
+    (doc_comment_group
+      (doc_comment))
+    (identifier)
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (interpretation_clause
+      (interpretation_clause_kind)
+      (identifier)
+      (identifier))
+    (interpretation_clause
+      (interpretation_clause_kind)
+      (identifier)
+      (identifier))))
+
+================================================================================
+Scoped interpretation qualifier
+================================================================================
+
+interpret meaning [structure=cartesian] : Binders -> Real
+    rule Pair = pair
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (interpretation_decl
+    (identifier)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (identifier)
+    (qiec_type_name
+      (identifier))
+    (interpretation_clause
+      (interpretation_clause_kind)
+      (identifier)
+      (identifier))))
+
+================================================================================
+Deduction patterns with scopes, scoped binders and offsets
+================================================================================
+
+deduction G : Domain -> Domain
+    constructor need : Int, Logic.Formula -> Item
+    rule all_right : need(N, All(x. M[x])) |- need(N + 1, M[Logic.Term.var(N)])
+    rule all_left[T : Logic.Term[N]] : need(N, All(x. M[x])) |- need(N, M[T])
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_scope
+            (identifier)
+            (object_features
+              (identifier)
+              (object_atom
+                (identifier))))))
+      (object_effect_apply
+        (identifier)
+        (object_offset
+          (object_atom
+            (identifier))
+          (integer))
+        (object_features
+          (identifier)
+          (object_effect_apply
+            (identifier)
+            (object_atom
+              (identifier))))))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_effect_apply
+          (identifier)
+          (object_scope
+            (identifier)
+            (object_features
+              (identifier)
+              (object_atom
+                (identifier))))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_features
+          (identifier)
+          (object_atom
+            (identifier)))))))
+
+================================================================================
+A rule bounds the variables of two sorts
+================================================================================
+
+deduction Checker : Pattern -> Category [semiring=Boolean]
+    atoms ok
+    rule one[P : FO.Formula[N]] : has(N, P) |- has(N, P)
+    rule two[P : FO.Derivation[N, H]] : has(N, H, P) |- has(N, H, P)
+    rule three[P : FO.Derivation[N, H,]] : has(P) |- has(P)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (deduction_atoms
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))
+        (object_atom
+          (identifier))))
+    (deduction_rule
+      (identifier)
+      (qiec_static_telescope
+        (qiec_index_binder
+          (identifier)
+          (qiec_index_sort
+            (qiec_user_index_sort
+              (identifier)
+              (identifier)
+              (identifier)))))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier))))))
+
+================================================================================
+A bound list is not empty
+:error
+================================================================================
+
+deduction Checker : Pattern -> Category [semiring=Boolean]
+    atoms ok
+    rule two[P : FO.Derivation[]] : has(P) |- has(P)
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Arithmetic in an item's arguments
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I), n(J) |- t(I - J, I + J - 1, -1, 1 + I, I - (J - 1), I - -1)
+    rule s : n(S) |- t(S + "s", I + J, N + 1)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_coproduct
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_negative
+          (integer))
+        (object_sum
+          (integer)
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer))))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_negative
+            (integer)))))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_sum
+          (object_atom
+            (identifier))
+          (string))
+        (object_coproduct
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier)))
+        (object_offset
+          (object_atom
+            (identifier))
+          (integer))))))
+
+================================================================================
+A negated name in an item is a difference from zero
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(-I)
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A difference in an item has two sides
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I -)
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Arithmetic stays inside an item
+:error
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I) - 1
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Item arithmetic associates to the left
+================================================================================
+
+deduction G : Domain -> Domain
+    rule r : n(I) |- t(I - J + 1, I - J + K, I + J + 1, I + 1 + J, I - J * K, (I - 1) - (J - 1), (I + J) - 1)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_atom
+          (identifier)))
+      (object_effect_apply
+        (identifier)
+        (object_sum
+          (object_difference
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_sum
+          (object_difference
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (object_atom
+            (identifier)))
+        (object_offset
+          (object_coproduct
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier)))
+          (integer))
+        (object_sum
+          (object_offset
+            (object_atom
+              (identifier))
+            (integer))
+          (object_atom
+            (identifier)))
+        (object_difference
+          (object_atom
+            (identifier))
+          (object_product
+            (object_atom
+              (identifier))
+            (object_atom
+              (identifier))))
+        (object_difference
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer)))
+          (object_number_paren
+            (object_difference
+              (object_atom
+                (identifier))
+              (integer))))
+        (object_difference
+          (object_paren
+            (object_coproduct
+              (object_atom
+                (identifier))
+              (object_atom
+                (identifier))))
+          (integer))))))

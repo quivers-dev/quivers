@@ -21,6 +21,10 @@ from quivers.cli.migrations.v0_96_0_to_v0_97_0.hidden_helpers import FEATURE
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.structural_step_families import (
     FEATURE as STRUCTURAL_STEP_FAMILIES,
 )
+from quivers.cli.migrations.v0_98_0_to_v0_99_0.deduction_charts import RETIRED_MEMBERS
+from quivers.cli.migrations.v0_98_0_to_v0_99_0.search_orders import (
+    FEATURE as SEARCH_ORDERS,
+)
 from quivers.dsl import loads
 from quivers.dsl.deduction_interface import PROGRAM_MEMBERS
 from tests.cli._migration_support import parse_at
@@ -122,8 +126,8 @@ define reached(a : G.Item) : Bool !{} =
 def test_the_provided_members_are_the_ones_of_the_release() -> None:
     """The hop ends at v0.97.0, so it reads the members v0.97.0 provides.
 
-    The compiler's table may gain a member after that release, which its own
-    hop then answers for, and may lose none without one.
+    The compiler's table may gain a member after that release, or lose one,
+    which its own hop then answers for.
     """
     recorded = json.loads(
         (
@@ -134,7 +138,12 @@ def test_the_provided_members_are_the_ones_of_the_release() -> None:
     assert recorded["package"] == "quivers 0.97.0"
     assert PROVIDED_MEMBERS == frozenset(recorded["members"])
     added = frozenset(PROGRAM_MEMBERS) - PROVIDED_MEMBERS
-    assert PROVIDED_MEMBERS <= frozenset(PROGRAM_MEMBERS)
-    assert added == {"StructuralPosition", "StructuralSubstitution"}
-    stated = b"".join(probe.source for probe in STRUCTURAL_STEP_FAMILIES.probes)
+    assert PROVIDED_MEMBERS - frozenset(PROGRAM_MEMBERS) == RETIRED_MEMBERS
+    assert added == {"SearchOrder", "StructuralPosition", "StructuralSubstitution"}
+    stated = b"".join(
+        (
+            *(probe.source for probe in STRUCTURAL_STEP_FAMILIES.probes),
+            *(rewrite.expected for rewrite in SEARCH_ORDERS.rewrites),
+        )
+    )
     assert all(member.encode() in stated for member in added)
