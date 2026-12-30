@@ -33,6 +33,9 @@ identity (its content hash, or recursively its resolved syntax). Import
 aliases, module paths, and the declaration's name therefore never enter,
 so moving such a declaration to another module or package keeps its
 identity, while a change to anything it says or refers to changes it.
+A name its statement declares after another, as a family's statement
+declares its constructors, is identified by the first name's identity and
+its ordinal in the statement.
 
 `qvr bump` compares two interfaces symbol by symbol; the dependency lenses
 (`quivers.packages.lenses`) map one onto the other.
@@ -41,7 +44,7 @@ identity, while a change to anything it says or refers to changes it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 import didactic.api as dx
 
@@ -436,8 +439,116 @@ class _File:
         raise InterfaceError(f"no region {vid} in {module_display(self.identity)}")
 
 
+class _Declaring:
+    """Where a name is declared.
+
+    Parameters
+    ----------
+    file : _File
+        The file.
+    scope : tuple[Declared, ...]
+        Every declaration of the module's body.
+    statements : tuple[str, ...]
+        The statements that declare the name.
+    own : frozenset[tuple[int, int]]
+        The byte spans of the tokens that declare it.
+    """
+
+    def __init__(
+        self,
+        file: _File,
+        scope: tuple[Declared, ...],
+        statements: tuple[str, ...],
+        own: frozenset[tuple[int, int]],
+    ) -> None:
+        self.file = file
+        self.scope = scope
+        self.statements = statements
+        self.own = own
+
+
 _WRAPPERS = frozenset({"exported_decl"})
 """Statement wrappers that say who may see a declaration, not what it is."""
+
+
+class _OpenIdentity:
+    """An identity that refers to declarations whose encoding encloses it.
+
+    Such an identity holds wherever the walk would repeat its encoding: each
+    enclosing declaration it refers to is as many levels up, no other
+    declaration it encoded encloses it, and none it encoded openly has been
+    given an identity of its own since.
+
+    Parameters
+    ----------
+    digest : str
+        The identity.
+    distances : dict[tuple[str, str], int]
+        How many levels up each enclosing declaration it refers to is.
+    entered : frozenset[tuple[str, str]]
+        The declarations its encoding read, itself included.
+    opened : frozenset[tuple[str, str]]
+        Those of them whose own identities were open there.
+    """
+
+    def __init__(
+        self,
+        digest: str,
+        distances: dict[tuple[str, str], int],
+        entered: frozenset[tuple[str, str]],
+        opened: frozenset[tuple[str, str]],
+    ) -> None:
+        self.digest = digest
+        self.distances = distances
+        self.entered = entered
+        self.opened = opened
+
+    def holds(
+        self, active: list[tuple[str, str]], done: Mapping[tuple[str, str], str]
+    ) -> bool:
+        """Whether encoding the declaration again would give this identity.
+
+        Parameters
+        ----------
+        active : list[tuple[str, str]]
+            The declarations being encoded, outermost first.
+        done : Mapping[tuple[str, str], str]
+            The identities that hold everywhere.
+
+        Returns
+        -------
+        bool
+            Whether the declaration has this identity below ``active``.
+        """
+        depth = len(active)
+        return (
+            all(
+                distance <= depth and active[depth - distance] == key
+                for key, distance in self.distances.items()
+            )
+            and self.entered.isdisjoint(active)
+            and self.opened.isdisjoint(done)
+        )
+
+
+class _Walk:
+    """What the encoding of one declaration has read so far.
+
+    Attributes
+    ----------
+    reached : dict[tuple[str, str], int]
+        The position, among the declarations being encoded, of each one
+        referred to.
+    entered : set[tuple[str, str]]
+        The declarations read.
+    opened : set[tuple[str, str]]
+        Those of them whose own identities are open.
+    """
+
+    def __init__(self, key: tuple[str, str]) -> None:
+        self.reached: dict[tuple[str, str], int] = {}
+        self.entered: set[tuple[str, str]] = {key}
+        self.opened: set[tuple[str, str]] = {key}
 
 
 class SyntaxIdentities:
@@ -475,8 +586,9 @@ class SyntaxIdentities:
         self._files: dict[str, _File] = {}
         self._cores: dict[str, tuple[QiecModule, ModuleHashes] | None] = {}
         self._done: dict[tuple[str, str], str] = {}
+        self._open: dict[tuple[str, str], list[_OpenIdentity]] = {}
         self._active: list[tuple[str, str]] = []
-        self._reached: list[int] = []
+        self._walks: list[_Walk] = []
 
     # -- sources --------------------------------------------------------------
 
@@ -561,23 +673,59 @@ class SyntaxIdentities:
         key = (module_display(module), name)
         cached = self._done.get(key)
         if cached is not None:
+            if self._walks:
+                self._walks[-1].entered.add(key)
             return cached
+        owned = self._owned(module, name)
+        if owned is not None:
+            return tagged_digest("interface-declaration-syntax", owned)
+        for known in self._open.get(key, ()):
+            if known.holds(self._active, self._done):
+                self._read_open(known)
+                return known.digest
         depth = len(self._active)
+        walk = _Walk(key)
         self._active.append(key)
-        self._reached.append(depth)
+        self._walks.append(walk)
         try:
             form = self._declaration_form(module, name)
         finally:
             self._active.pop()
-            reached = self._reached.pop()
+            self._walks.pop()
         digest = tagged_digest("interface-declaration-syntax", form)
-        if reached >= depth:
+        distances = {
+            enclosing: depth - position
+            for enclosing, position in walk.reached.items()
+            if position < depth
+        }
+        if not distances:
             # It refers to no declaration still being encoded, so its
             # identity does not depend on where the walk entered.
             self._done[key] = digest
-        elif self._reached:
-            self._reached[-1] = min(self._reached[-1], reached)
+            if self._walks:
+                self._walks[-1].entered.add(key)
+            return digest
+        known = _OpenIdentity(
+            digest, distances, frozenset(walk.entered), frozenset(walk.opened)
+        )
+        self._open.setdefault(key, []).append(known)
+        self._read_open(known)
         return digest
+
+    def _read_open(self, known: _OpenIdentity) -> None:
+        """Record that the innermost encoding read an open identity.
+
+        Parameters
+        ----------
+        known : _OpenIdentity
+            The identity, which holds below the declarations being encoded.
+        """
+        walk, depth = self._walks[-1], len(self._active)
+        walk.reached.update(
+            (key, depth - distance) for key, distance in known.distances.items()
+        )
+        walk.entered |= known.entered
+        walk.opened |= known.opened
 
     def member(self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]) -> str:
         """The identity of a declaration the exposing core does not keep.
@@ -643,7 +791,7 @@ class SyntaxIdentities:
         key = (module_display(module), name)
         if key in self._active:
             index = self._active.index(key)
-            self._reached[-1] = min(self._reached[-1], index)
+            self._walks[-1].reached[key] = index
             return ["recursive", len(self._active) - 1 - index]
         core = self._core(module, name, kinds)
         if core is not None:
@@ -710,6 +858,54 @@ class SyntaxIdentities:
 
     # -- syntax ---------------------------------------------------------------
 
+    def _owned(self, module: ModuleIdentity, name: str) -> CoreJson | None:
+        """A name another declaration's statement declares, as its place there.
+
+        A family's statement declares its constructors after it. Such a name
+        is what the statement's first name is and its ordinal among the
+        statement's names, as the core identifies a constructor by its
+        family and ordinal, so the statement is encoded once for all of
+        them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the name.
+        name : str
+            The name there.
+
+        Returns
+        -------
+        CoreJson | None
+            The form, or None for the first name of a statement, a name
+            several statements declare, or an item of a module with no body
+            of statements.
+
+        Raises
+        ------
+        InterfaceError
+            If no statement declares the name, or the first name's
+            declaration cannot be found.
+        """
+        declaring = self._declaring(module, name)
+        declared = self._statements(declaring, name)
+        if declared is None or len(declared.statements) != 1:
+            return None
+        start, end = declared.file.span(declared.statements[0])
+        together = sorted(
+            (item for item in declared.scope if start <= item.start < end),
+            key=lambda item: item.start,
+        )
+        first = together[0]
+        if first.name == name:
+            return None
+        names = tuple(dict.fromkeys(item.name for item in together))
+        return [
+            "declared-with",
+            self._reference(declaring, first.name, (first.kind,)),
+            names.index(name),
+        ]
+
     def _declaring(self, module: ModuleIdentity, name: str) -> ModuleIdentity:
         """The module whose own text declares an item of a module.
 
@@ -747,10 +943,8 @@ class SyntaxIdentities:
             return module
         return self._declaring(member.origin, name)
 
-    def _statements(
-        self, module: ModuleIdentity, name: str
-    ) -> tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]] | None:
-        """A declaration's file, declaring statements, and own name tokens.
+    def _statements(self, module: ModuleIdentity, name: str) -> _Declaring | None:
+        """The statements that declare a name.
 
         Parameters
         ----------
@@ -761,9 +955,9 @@ class SyntaxIdentities:
 
         Returns
         -------
-        tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]] | None
-            The file, the statements, and the byte spans of the name's
-            tokens, or None when the module has no body of statements.
+        _Declaring | None
+            Where the name is declared, or None when the module has no body
+            of statements.
 
         Raises
         ------
@@ -803,7 +997,7 @@ class SyntaxIdentities:
                 f"no statement of {module_display(module)} declares {name}"
             )
         own = frozenset((item.start, item.end) for item in found)
-        return file, tuple(statements), own
+        return _Declaring(file, declarations, tuple(statements), own)
 
     def _region(self, module: NestedModule) -> tuple[_File, Region] | None:
         """The body of statements a nested module's declaration opens.
@@ -862,16 +1056,16 @@ class SyntaxIdentities:
         declared = self._statements(declaring, name)
         if declared is None:
             return ["item", self._module_form(declaring), name]
-        file, statements, own = declared
+        file = declared.file
         binders: dict[str, int] = {}
         forms: list[CoreJson] = []
-        for vid in statements:
+        for vid in declared.statements:
             while file.tree.kind(vid) in _WRAPPERS:
                 inner = file.tree.field(vid, "declaration")
                 if inner is None:
                     break
                 vid = inner
-            forms.append(self._node(file, vid, own, binders))
+            forms.append(self._node(file, vid, declared.own, binders))
         return forms
 
     def _node(
