@@ -518,6 +518,30 @@ class DistributionFamily(ValueModel):
                 return parameter
         raise KeyError(f"family {self.name!r} has no parameter {name!r}")
 
+    @property
+    def carried_law(self) -> str | None:
+        """The parameter holding the law whose points the family keeps.
+
+        Returns
+        -------
+        str | None
+            The one law a compositional family is built from, when every
+            other parameter counts axes. An unplated application then has
+            the points and the relative masses of that law, so over a
+            probability law it is that law, whatever its points are.
+            ``None`` for a family that compares points with bounds, maps
+            them, or combines several laws.
+        """
+        laws = [item for item in self.parameters if item.constraint == "sampleable"]
+        others = [item for item in self.parameters if item.constraint != "sampleable"]
+        if (
+            len(laws) != 1
+            or laws[0].rank != 0
+            or any(item.constraint != "nonnegative_integer" for item in others)
+        ):
+            return None
+        return laws[0].name
+
     def event_argument[V](
         self, arguments: Iterable[tuple[str, V]]
     ) -> tuple[str, V] | None:

@@ -66,6 +66,7 @@ from quivers.qiec.types import (
     RecordType,
     TypeApplication,
     TypeExpr,
+    TypeVariable,
     fin_extent,
 )
 
@@ -485,6 +486,26 @@ def _scalar_kind(type_: TypeExpr) -> NumberKind | None:
     if kind is None and fin_extent(type_) is not None:
         return "integer"
     return kind
+
+
+def _holds_structured_values(type_: TypeExpr) -> bool:
+    """Whether a type's values are held as structured values, not numbers.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    bool
+        True for a family, a product, or any other type whose values no
+        tensor holds, and for a tensor of one. False for a numeric type,
+        and for a type variable, which says neither.
+    """
+    shape = tensor_shape(type_)
+    entry = type_ if shape is None else shape[0]
+    return not isinstance(entry, TypeVariable) and _scalar_kind(entry) is None
 
 
 def static_shape(type_: TypeExpr) -> tuple[int, ...] | None:

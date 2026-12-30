@@ -221,6 +221,7 @@ from quivers.qiec.family_shapes import (
     undetermined_binders,
 )
 from quivers.qiec.kernel_application import kernel_result_type
+from quivers.qiec.numbers import _holds_structured_values
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.tensor_kernels import KernelTypeError
 from quivers.qiec.phrases import (
@@ -2743,6 +2744,28 @@ def _plated_sample_type(
                 element = inner
             break
         element = _pushed_element(value.name, family, argument_types, element)
+        if _holds_structured_values(element):
+            if family.carried_law is None:
+                raise KernelError(
+                    phrase(
+                        f"{value.name} is built from laws of numbers, and this law "
+                        "samples ",
+                        mention_static(element),
+                        " values, which are not numbers",
+                    ),
+                    "qiec-distribution",
+                )
+            if axes := (*value.plate.batch, *value.plate.event):
+                raise KernelError(
+                    phrase(
+                        "the law samples one ",
+                        mention_static(element),
+                        " value, which is not a number, and a draw over ",
+                        ", ".join(axis.name for axis in axes),
+                        " needs a law of numbers; draw one value at a site",
+                    ),
+                    "qiec-distribution",
+                )
     inherited: tuple[IndexTerm, ...] = ()
     if family.compositional:
         from quivers.qiec._distribution_axes import distribution_axes

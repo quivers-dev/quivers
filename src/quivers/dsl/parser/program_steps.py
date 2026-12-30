@@ -231,7 +231,8 @@ def _walk_sample_step(t: _Tree, vid: str) -> SampleStep:
     operation = t.text(operation_vid) if operation_vid is not None else None
     if operation not in MODEL_BIND_OPERATIONS:
         raise ParseError(
-            f"line {line}, column {col}: a model binding expects sample, program, or apply"
+            f"line {line}, column {col}: a program step binds with sample, "
+            f"program, or apply, not with {operation!r}"
         )
     morph_vid = t.field(vid, "morphism")
     if morph_vid is None:

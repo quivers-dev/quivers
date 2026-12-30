@@ -203,6 +203,7 @@ from quivers.qiec.tabulation import (
     total_pointwise_scalar,
 )
 from quivers.qiec.numbers import (
+    _holds_structured_values,
     NumberDomain,
     PositionDependentControl,
     decide,
@@ -4769,6 +4770,14 @@ class Evaluator:
             except ParameterDomainError as error:
                 error.site = _site_name(value.origin)
                 raise EvaluationError(str(error)) from error
+            if (
+                record.carried_law is not None
+                and sampled is not None
+                and _holds_structured_values(sampled)
+            ):
+                # The checker admits only an unplated application over such a
+                # law, which is a probability law, so the application is it.
+                return arguments[record.carried_law]
             batch = tuple(
                 _extent(axis)
                 for axis in distribution_axes(value, families=self._family_registry)[0]

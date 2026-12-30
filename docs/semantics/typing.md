@@ -285,6 +285,9 @@ $$
      {\Gamma ; \Phi \vdash \mathsf{let}\ x = e \dashv \Phi, x : T}.
 $$
 
+The element type $T$ of the drawn law may be a family, such as the terms of a
+syntax. A draw then holds one value of $T$ and has no plate.
+
 `let x <- f(args)` checks a call of a computation or a program. The callee's result type, with its
 arguments substituted, becomes the type of `x`, and the effects the callee leaves unhandled join the
 caller's row. It is a different form from the pure `let x = e`.

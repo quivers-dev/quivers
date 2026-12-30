@@ -193,7 +193,7 @@ from quivers.qiec.foreign import (
     KernelSemiring,
     SemiringProduct,
 )
-from quivers.qiec.elimination import instantiate_locals
+from quivers.qiec.elimination import free_locals, instantiate_locals
 from quivers.qiec.effects import (
     ComputationType,
     EffectRef,
@@ -224,6 +224,7 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, TelescopeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
+from quivers.qiec.numbers import _holds_structured_values
 from quivers.qiec.programs import (
     ParameterRole,
     ProgramEntry,
@@ -13406,9 +13407,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         code="qiec-program",
                     )
         state.current_site_cell[0] = latent_name
+        # A call that computes the law is made once, before the block, whose
+        # draw reads its result.
+        called = self._draws_law(step, scope) and scope.reads(step.morphism) is None
         distribution = self._step_distribution(
             step,
-            inner,
+            scope if called else inner,
             state,
             latent_name,
             group=group,
@@ -13418,8 +13422,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 else (outer_group, projection)
             ),
         )
+        if called:
+            inner.referenced.update(local.name for local in free_locals(distribution))
         record = self.distribution_families[distribution.name]
-        if not _enumerable(record):
+        if not _enumerable(record) and not _holds_structured_values(
+            self._sampled_type(distribution)
+        ):
             # Nothing finite to sum over: the latent is drawn once per
             # position and the scope runs in the enclosing scope, which
             # is what the runtime does with such a block.
@@ -14919,7 +14927,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         A step's distribution names a family, a declared morphism, or a
         module ``define``d expression; any other name is a law value:
         a local of the program bound to a ``Sampleable`` (or a tensor of
-        them), or a computation of the module whose result is one.
+        them), or a computation of the module whose result is one. A
+        structural component is a computation too, so one that returns a
+        law is a law value, and an encoder or a decoder itself is not.
 
         Parameters
         ----------
@@ -14940,8 +14950,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             or name in self._program_morphisms
             or name in self._program_lets
             or name in self._program_declarations
-            or name in self._structural_components
         ):
+            return False
+        component = self._structural_components.get(name)
+        if component is not None and sampled_element(component.result) is None:
             return False
         return scope.reads(name) is not None or name in self.computation_signatures
 

@@ -7571,9 +7571,10 @@ class _Elaborator(
         -------
         str
             The reason recorded for a member the module cannot have, or
-            that the computation is unknown. A name under a family, whose
-            members the classes derived for the family generate, is
-            answered with the clause that derives the class of that name.
+            that the computation is unknown. An operation of an effect
+            instance is answered with the form that performs it, and a name
+            under a family, whose members the classes derived for the family
+            generate, with the clause that derives the class of that name.
         """
         refused = self.refused_computations.get(name)
         if refused is not None:
@@ -7585,6 +7586,15 @@ class _Elaborator(
                 f"unknown computation {name!r} where a rule evaluates it: "
                 f"{handled} runs under a handler, and a computation a rule "
                 "evaluates performs and handles no effect"
+            )
+        instance = self.instances.get(family)
+        if instance is not None and any(
+            operation.name == member
+            for operation in self.registry.effects[instance.entry.effect.id].operations
+        ):
+            return (
+                f"{name!r} is an operation of the effect instance {family!r}, not "
+                f"a computation; a function performs it, as in `perform {name}(...)`"
             )
         if not separator or family not in self.families:
             return f"unknown computation {name!r}"
