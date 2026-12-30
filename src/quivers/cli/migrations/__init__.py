@@ -78,6 +78,8 @@ from quivers.cli.migrations._common import MigrationError, parse_validated_sourc
 from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations._finished import checking_results, handled_codes
 from quivers.cli.migrations._unit import (
+    CheckKey,
+    CheckedFile,
     FileMigrationError,
     MigrationNote,
     MigrationUnit,
@@ -797,6 +799,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
             *((item.path, item.source) for item in settled),
         )
         finished: MigrationUnit | None = None
+        kept: dict[CheckKey, CheckedFile] = {}
         if files:
             for step in steps:
                 result = step(
@@ -805,6 +808,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                         roots=unit.roots,
                         context=context,
                         build=unit.build,
+                        kept=kept,
                     )
                 )
                 if result.finished is not None or result.files != files:

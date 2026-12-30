@@ -98,6 +98,24 @@ def accepts_codomain(revision: str | None, factor: CodomainFactor) -> bool:
     return accepted is not None and accepted(factor)
 
 
+def release_reads(factor: CodomainFactor) -> bool:
+    """Whether some release reads a codomain factor as the compiler does not.
+
+    Parameters
+    ----------
+    factor : CodomainFactor
+        A compared codomain factor.
+
+    Returns
+    -------
+    bool
+        Whether a release accepted any value at the factor, or sized a
+        vector returned there by it.
+    """
+    single = factor.coordinate is not None and factor.number == 1
+    return single or any(accepted(factor) for accepted in _ACCEPTED_CODOMAINS.values())
+
+
 def reads_as_compiler(revision: str | None) -> bool:
     """Whether a check at a release is the compiler's own check.
 
@@ -233,3 +251,21 @@ def read_searches(revision: str | None, flat: FlatProgram) -> FlatProgram:
     if module is flat.module and checking is flat.checking:
         return flat
     return flat.with_(module=module, checking=checking)
+
+
+def release_searches(flat: FlatProgram) -> bool:
+    """Whether some release reads a search of a program as the compiler does not.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program, as its sources state it.
+
+    Returns
+    -------
+    bool
+        Whether a release that gave its searches no order reads one of them.
+    """
+    return any(
+        read_searches(release, flat) is not flat for release in _UNORDERED_SEARCHES
+    )

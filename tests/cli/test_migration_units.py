@@ -781,11 +781,12 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
 def test_no_file_is_checked_over_an_unmigrated_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file listed first is set aside before any check, then checked by each hop.
+    """A file listed first is set aside before any check, then checked once.
 
     Its import is written at the target and is checked once, when it is
-    finished. A check of the file made over the released reading would be a
-    third.
+    finished. No hop changes the file after the first, and each later one
+    reads the same check. A check of the file made over the released reading
+    would be a second.
     """
     checked: list[str] = []
     check = unit_module.check_past_codomains
@@ -824,7 +825,7 @@ def test_no_file_is_checked_over_an_unmigrated_import(
     widths = tmp_path / "use.qvr.md"
     widths.write_text(_WIDTHS)
     assert migrate_cli.main(_args(widths, durations)) == 0
-    assert checked == ["dur.qvr.md", "use.qvr.md", "use.qvr.md"]
+    assert checked == ["dur.qvr.md", "use.qvr.md"]
 
 
 _SITES = """\

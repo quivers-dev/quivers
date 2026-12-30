@@ -42,8 +42,11 @@ from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.cli.migrations._readings import (
     accepts_codomain,
     read_searches,
+    reads_as_compiler,
     reads_single_number_lengths,
     refusal_at,
+    release_reads,
+    release_searches,
 )
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
@@ -51,7 +54,7 @@ from quivers.dsl._axis_elaboration import (
     KernelCallObservation,
     SelectionObservation,
 )
-from quivers.dsl.ast_nodes import QiecFamilyDecl
+from quivers.dsl.ast_nodes import ProgramDecl, QiecFamilyDecl, QiecTypeBinder
 from quivers.dsl.ast_nodes.module import ScopeSpelling
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._checked_verdicts import (
@@ -892,6 +895,10 @@ class CheckedFile(ValueModel):
         The refusal of a file the compiler failed on with an error that is
         no refusal of a program (`compiler_fault`); such a check is never
         handed to a feature.
+    at_every_release : bool
+        Whether a check of the same sources at any release finds the same:
+        the program checks, and nothing the check compared is read otherwise
+        by a release (`quivers.cli.migrations._readings`).
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
@@ -925,6 +932,20 @@ class CheckedFile(ValueModel):
     misplaced: MisplacedConstructor | None = None
     shared_index_value: str | None = None
     fault: str | None = None
+    at_every_release: bool = False
+
+
+type CheckKey = tuple[
+    str,
+    tuple[tuple[str, bytes], ...],
+    tuple[tuple[str, bytes], ...],
+    tuple[str, ...],
+    str | None,
+    str | None,
+]
+"""What decides a check within a run: the file, the sources of its unit and of
+the unit's context, the import roots, the build, and the release the sources
+are read at, or None when every release reads them alike."""
 
 
 class UnitReading(ValueModel):
@@ -953,6 +974,11 @@ class MigrationUnit(ValueModel):
         path; filled on demand.
     reads : dict[str, CheckedFile]
         How the compiler reads each file's axes, by path; filled on demand.
+    kept : dict[CheckKey, CheckedFile]
+        The checks made of any unit of the same migration, by what decides
+        them. The units a migration makes from one another share it, and
+        what lies outside them, a file on disk or a package of the build,
+        is the same for all.
     flats : dict[str, FlatProgram]
         The flat program rooted at each file already asked for, by path;
         filled on demand, so every reading of a file is of one program.
@@ -1000,6 +1026,9 @@ class MigrationUnit(ValueModel):
     reads: dict[str, CheckedFile] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    kept: dict[CheckKey, CheckedFile] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     flats: dict[str, FlatProgram] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1034,6 +1063,7 @@ class MigrationUnit(ValueModel):
         build: str | None = None,
         revision: str | None = None,
         fragment: bool = False,
+        kept: dict[CheckKey, CheckedFile] | None = None,
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -1054,6 +1084,9 @@ class MigrationUnit(ValueModel):
             compiler's own.
         fragment : bool
             Whether nothing claims that the files check.
+        kept : dict[CheckKey, CheckedFile] | None
+            The checks of the migration the unit belongs to, when not its
+            first.
 
         Returns
         -------
@@ -1073,6 +1106,7 @@ class MigrationUnit(ValueModel):
             builds={},
             graphs={},
             reads={},
+            kept={} if kept is None else kept,
             flats={},
             prepared={},
             readings={},
@@ -1119,6 +1153,7 @@ class MigrationUnit(ValueModel):
             context=((item.path, item.source) for item in self.context),
             build=self.build,
             revision=self.revision,
+            kept=self.kept,
         )
 
     def at(self, revision: str) -> MigrationUnit:
@@ -1140,6 +1175,7 @@ class MigrationUnit(ValueModel):
             context=((item.path, item.source) for item in self.context),
             build=self.build,
             revision=revision,
+            kept=self.kept,
         )
 
     def source(self, path: str) -> bytes:
@@ -1454,7 +1490,9 @@ class MigrationUnit(ValueModel):
         codomain factor and class draw elaborated in the file is kept with
         its place in it, and a refusal is kept with its code. A hop reads from this what only
         the compiler decides: how an axis is selected, whether a claim
-        holds.
+        holds. A check another unit of the migration made of the same
+        sources is taken when it was made at this unit's release or finds
+        the same at every release.
 
         Parameters
         ----------
@@ -1477,11 +1515,45 @@ class MigrationUnit(ValueModel):
         """
         found = self.reads.get(path)
         if found is None:
-            found = self._check(path)
+            release = None if reads_as_compiler(self.revision) else self.revision
+            found = self.kept.get(self._check_key(path, release))
+            if found is None:
+                found = self.kept.get(self._check_key(path, None))
+                if found is not None and not found.at_every_release:
+                    found = None
+            if found is None:
+                found = self._check(path)
+                self.kept[self._check_key(path, release)] = found
+                if found.at_every_release:
+                    self.kept[self._check_key(path, None)] = found
             self.reads[path] = found
         if found.fault is not None:
             raise FileMigrationError(path, found.fault)
         return found
+
+    def _check_key(self, path: str, revision: str | None) -> CheckKey:
+        """What decides the check of a file of the unit at a release.
+
+        Parameters
+        ----------
+        path : str
+            The file.
+        revision : str | None
+            The release, or None for the compiler's own reading.
+
+        Returns
+        -------
+        CheckKey
+            The key.
+        """
+        return (
+            path,
+            tuple((item.path, item.source) for item in self.files),
+            tuple((item.path, item.source) for item in self.context),
+            self.roots,
+            self.build,
+            revision,
+        )
 
     def _check(self, path: str) -> CheckedFile:
         """Check one file afresh, as `checked` describes.
@@ -1550,6 +1622,7 @@ class MigrationUnit(ValueModel):
         reported: list[ReportedDraw] = []
         entered: list[ElementParameter] = []
         ranged: set[str] = set()
+        accepted = False
         item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
             lambda family: ranged.add(family.name)
         )
@@ -1578,6 +1651,7 @@ class MigrationUnit(ValueModel):
                     module_name=flat.root_name,
                     file_path=_read_from(path),
                 )
+            accepted = True
         except COMPILER_REFUSALS as error:
             refused = refusal_at(self.revision, error, refusals)
             if refused is not None:
@@ -1712,6 +1786,17 @@ class MigrationUnit(ValueModel):
             position_argument=position_argument,
             misplaced=misplaced,
             shared_index_value=shared_index_value,
+            # A draw of a program with a type parameter compares the codomain
+            # again and reports it only when it misfits, so such a program is
+            # never taken to be read alike.
+            at_every_release=accepted
+            and not any(release_reads(factor) for factor in compared)
+            and not release_searches(self.flat_program(path))
+            and not any(
+                isinstance(item, ProgramDecl)
+                and any(isinstance(binder, QiecTypeBinder) for binder in item.binders)
+                for item in flat.module.statements
+            ),
         )
 
     def referent(self, path: str, offset: int) -> Referent | None:
