@@ -17,8 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from quivers.packages.interface import PackageInterface
+from quivers.dsl.modules import ModuleIdentity
+from quivers.packages.interface import PackageInterface, SyntaxIdentities
 from quivers.packages.release import package_version_interface
+from quivers.qiec.content_hash import CoreJson
 
 from tests.packages._support import cache_at, package_manifest, write_package
 
@@ -384,3 +386,107 @@ export signature Outer
         "export signature Values\n    define spare() : Bool !{}\n",
     )
     assert current != identity("changed", changed)
+
+
+_RULES = 14
+_STEPS = 12
+
+
+def _calculus(rules: int = _RULES, last: str = "A.Name", base: str = "n") -> str:
+    """A functor whose family has many constructors and whose code calls itself.
+
+    Each computation calls the one before it twice, and every declaration
+    refers to the functor through its parameter.
+
+    Parameters
+    ----------
+    rules : int
+        How many constructors the family has.
+    last : str
+        The field type of the last constructor.
+    base : str
+        What the first computation returns.
+
+    Returns
+    -------
+    str
+        The module's source.
+    """
+    names = [f"Rule{number}" for number in range(rules)]
+    constructors = "".join(
+        f"        constructor {name} : A.Name, Rule -> Rule\n" for name in names
+    )
+    steps = "".join(
+        f"""
+    export define step{number}(n : Int, r : Rule) : Int !{{}} =
+        let left <- step{number - 1}(n, r)
+        step{number - 1}(left, r)
+"""
+        for number in range(1, _STEPS)
+    )
+    return f"""export signature Atoms
+    family Name : Type
+
+export module Calculus(A : Atoms)
+    export family Rule : Type
+        constructor Start : {last} -> Rule
+{constructors}
+    export define step0(n : Int, r : Rule) : Int !{{}} =
+        return {base}
+{steps}"""
+
+
+def test_a_functor_is_encoded_in_steps_linear_in_its_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the order of constructors nor the paths of calls are enumerated."""
+    encoded: list[str] = []
+    original = SyntaxIdentities._declaration_form
+
+    def counted(self: SyntaxIdentities, module: ModuleIdentity, name: str) -> CoreJson:
+        encoded.append(name)
+        assert len(encoded) < 40 * (_RULES + _STEPS)
+        return original(self, module, name)
+
+    monkeypatch.setattr(SyntaxIdentities, "_declaration_form", counted)
+
+    def identity(label: str, source: str) -> str:
+        encoded.clear()
+        item = _interface(tmp_path, label, "lib.calculus", source).symbol(
+            "lib.calculus.Calculus"
+        )
+        assert item is not None
+        assert encoded
+        return item.identity
+
+    current = identity("original", _calculus())
+    assert current == identity("copy", _calculus())
+    assert current != identity("fewer", _calculus(rules=_RULES - 1))
+    assert current != identity("field", _calculus(last="Int"))
+    assert current != identity("body", _calculus(base="n + 1"))
+
+
+def test_the_constructors_of_a_functor_s_family_are_told_apart(tmp_path: Path) -> None:
+    """A reference to a constructor says which one of its family it is."""
+
+    def identity(label: str, chosen: str) -> str:
+        source = f"""export signature Atoms
+    family Name : Type
+
+export module Calculus(A : Atoms)
+    export family Side : Type
+        constructor Left : Side
+        constructor Right : Side
+        constructor Named : A.Name -> Side
+
+    export define side() : Side !{{}} =
+        return {chosen}
+"""
+        item = _interface(tmp_path, label, "lib.calculus", source).symbol(
+            "lib.calculus.Calculus"
+        )
+        assert item is not None
+        return item.identity
+
+    assert identity("left", "Left") == identity("again", "Left")
+    assert identity("left_side", "Left") != identity("right", "Right")
