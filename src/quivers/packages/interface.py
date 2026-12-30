@@ -482,7 +482,7 @@ class SyntaxIdentities:
     def _graph_of(self) -> tuple[ModuleGraph, ModuleSystem]:
         if self._graph is None or self._system is None:
             self._graph = self._load(self.built.path)
-            self._system = ModuleSystem(self._graph, {})
+            self._system = ModuleSystem(self._graph)
         return self._graph, self._system
 
     def _file(self, identity: ModuleIdentity) -> _File:
@@ -709,10 +709,66 @@ class SyntaxIdentities:
 
     # -- syntax ---------------------------------------------------------------
 
+    def _declaring(self, module: ModuleIdentity, name: str) -> ModuleIdentity:
+        """The module whose own text declares an item of a module.
+
+        A signature includes the items of others without repeating their
+        declarations. Such an item is resolved in the same scope the
+        checker used, to the module that declares it.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the item.
+        name : str
+            The item's name.
+
+        Returns
+        -------
+        ModuleIdentity
+            The declaring module; ``module`` itself for an item it does not
+            include.
+        """
+        if not isinstance(module, NestedModule):
+            return module
+        found = self._region(module)
+        if found is None:
+            return module
+        file, region = found
+        if region.kind != "signature" or any(
+            item.name == name and item.region == region.vid
+            for item in file.names.nested_declarations
+        ):
+            return module
+        _graph, system = self._graph_of()
+        member = system.signature(module).item(name)
+        if member is None or member.origin is None or member.origin == module:
+            return module
+        return self._declaring(member.origin, name)
+
     def _statements(
         self, module: ModuleIdentity, name: str
-    ) -> tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]]:
-        """A declaration's file, declaring statements, and own name tokens."""
+    ) -> tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]] | None:
+        """A declaration's file, declaring statements, and own name tokens.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The module whose own text declares it.
+        name : str
+            The declaration's name there.
+
+        Returns
+        -------
+        tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]] | None
+            The file, the statements, and the byte spans of the name's
+            tokens, or None when the module has no body of statements.
+
+        Raises
+        ------
+        InterfaceError
+            If the module's body has no statement declaring the name.
+        """
         if isinstance(module, SourceModule):
             file = self._file(module)
             declarations: tuple[Declared, ...] = file.names.declarations
@@ -722,30 +778,18 @@ class SyntaxIdentities:
                 if "comment" not in file.tree.kind(vid)
             )
         elif isinstance(module, NestedModule):
-            file, region = self._region(module)
+            opened = self._region(module)
+            if opened is None:
+                return None
+            file, region = opened
             declarations = tuple(
                 item
                 for item in file.names.nested_declarations
                 if item.region == region.vid
             )
-            if region.kind == "signature" and not any(
-                item.name == name for item in declarations
-            ):
-                # An include brings an item into scope without repeating its
-                # declaration. Resolve it in the same scope the checker used.
-                _, system = self._graph_of()
-                member = system.signature(module).item(name)
-                if (
-                    member is not None
-                    and member.origin is not None
-                    and member.origin != module
-                ):
-                    return self._statements(member.origin, name)
             containers = region.statements
         else:
-            raise InterfaceError(
-                f"{module_display(module)}.{name} is declared by no source statement"
-            )
+            return None
         found = [item for item in declarations if item.name == name]
         statements: list[str] = []
         for item in found:
@@ -760,24 +804,64 @@ class SyntaxIdentities:
         own = frozenset((item.start, item.end) for item in found)
         return file, tuple(statements), own
 
-    def _region(self, module: NestedModule) -> tuple[_File, Region]:
+    def _region(self, module: NestedModule) -> tuple[_File, Region] | None:
+        """The body of statements a nested module's declaration opens.
+
+        Parameters
+        ----------
+        module : NestedModule
+            The nested module.
+
+        Returns
+        -------
+        tuple[_File, Region] | None
+            Its file and region, or None when no source text opens one: a
+            theory states its items in its declaration, and a module of an
+            application is written in the functor.
+        """
         parent = module.parent
         if isinstance(parent, SourceModule):
             file, parent_vid = self._file(parent), ""
         elif isinstance(parent, NestedModule):
-            file, enclosing = self._region(parent)
-            parent_vid = enclosing.vid
+            enclosing = self._region(parent)
+            if enclosing is None:
+                return None
+            file, parent_vid = enclosing[0], enclosing[1].vid
         else:
-            raise InterfaceError(
-                f"{module_display(module)} is declared in no source module"
-            )
+            return None
         for region in file.names.regions:
             if region.parent == parent_vid and region.name == module.name:
                 return file, region
-        raise InterfaceError(f"no region declares {module_display(module)}")
+        return None
 
     def _declaration_form(self, module: ModuleIdentity, name: str) -> CoreJson:
-        file, statements, own = self._statements(module, name)
+        """A declaration as its resolved syntax.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the declaration.
+        name : str
+            Its name there.
+
+        Returns
+        -------
+        CoreJson
+            The forms of its declaring statements. An item of a module with
+            no body of statements is what that module is made of and the
+            item's name there.
+
+        Raises
+        ------
+        InterfaceError
+            If neither the item's statements nor its module's declaration
+            can be found.
+        """
+        declaring = self._declaring(module, name)
+        declared = self._statements(declaring, name)
+        if declared is None:
+            return ["item", self._module_form(declaring), name]
+        file, statements, own = declared
         binders: dict[str, int] = {}
         forms: list[CoreJson] = []
         for vid in statements:

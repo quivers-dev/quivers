@@ -282,7 +282,7 @@ class Workspace:
         names = graph.loaded[graph.root].names
         if not names.regions:
             return tuple(found)
-        system = ModuleSystem(graph, {})
+        system = ModuleSystem(graph)
         for region in names.regions:
             try:
                 found.extend(
@@ -479,7 +479,7 @@ def _nested_declaration(graph: ModuleGraph, symbol: Symbol) -> SpanLocation | No
         The declaring token, or ``None`` when no body or signature of the
         graph's files declares it.
     """
-    system = ModuleSystem(graph, {})
+    system = ModuleSystem(graph)
     owner = symbol.module
     try:
         if isinstance(owner, ParameterModule):
