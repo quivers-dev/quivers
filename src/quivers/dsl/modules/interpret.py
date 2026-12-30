@@ -361,10 +361,6 @@ def name_view(
     return NameView(uses=tuple(uses), line_offset=line_offset, opened=tuple(opened))
 
 
-def _line_count(text: str) -> int:
-    return text.count("\n") + 1
-
-
 def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode | None:
     """The flat lines of the imported modules and the builtins they name.
 
@@ -720,31 +716,17 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     FlatProgram
         The flat program and its source map.
     """
-    root_source = graph.loaded[graph.root].source
+    offsets = graph.flat_offsets()
     spans = [
         SourceSpan(
-            module=graph.root,
-            label=root_source.label,
-            first_line=1,
-            line_count=_line_count(root_source.text),
+            module=identity,
+            label=graph.loaded[identity].source.label,
+            first_line=offset + 1,
+            line_count=graph.loaded[identity].source.line_count(),
         )
+        for identity, offset in offsets.items()
     ]
-    next_line = 1 + _line_count(root_source.text)
-    offsets: dict[ModuleIdentity, int] = {graph.root: 0}
-    for identity in graph.order:
-        if identity == graph.root:
-            continue
-        source = graph.loaded[identity].source
-        offsets[identity] = next_line - 1
-        spans.append(
-            SourceSpan(
-                module=identity,
-                label=source.label,
-                first_line=next_line,
-                line_count=_line_count(source.text),
-            )
-        )
-        next_line += _line_count(source.text)
+    next_line = spans[-1].first_line + spans[-1].line_count
     statements: list[Statement] = []
     tests = ()
     experiments = ()
@@ -754,7 +736,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     }
     if uses_module_language(graph):
         return _interpret_module_language(
-            graph, offsets, phase_one, interfaces, spans, next_line
+            graph, phase_one, interfaces, spans, next_line
         )
     names = NameParameters()
     for identity in graph.order:
@@ -802,7 +784,7 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
                 tests=tests,
                 experiments=experiments,
                 imported=_imported_code(graph, spans),
-                spellings=file_spellings(graph, offsets),
+                spellings=file_spellings(graph),
             ),
             spans,
         ),
@@ -969,15 +951,13 @@ def _declared_names(statement: Statement) -> frozenset[str]:
     return frozenset({name}) if isinstance(name, str) else frozenset()
 
 
-def file_spellings(graph: ModuleGraph, offsets: dict[ModuleIdentity, int]) -> Spellings:
+def file_spellings(graph: ModuleGraph) -> Spellings:
     """How each file of a graph without module language writes what it reaches.
 
     Parameters
     ----------
     graph : ModuleGraph
         The loaded, checked graph.
-    offsets : dict[ModuleIdentity, int]
-        Each file's first flat line, less one.
 
     Returns
     -------
@@ -985,7 +965,7 @@ def file_spellings(graph: ModuleGraph, offsets: dict[ModuleIdentity, int]) -> Sp
         One record per file, read from its scope as module elaboration
         reads a file region's (`ModuleSystem.scope_spelling`).
     """
-    system = ModuleSystem(graph, offsets)
+    system = ModuleSystem(graph)
     return merged_spellings(
         [system.scope_spelling(system.context(identity)) for identity in graph.order]
     )
@@ -993,7 +973,6 @@ def file_spellings(graph: ModuleGraph, offsets: dict[ModuleIdentity, int]) -> Sp
 
 def _interpret_module_language(
     graph: ModuleGraph,
-    offsets: dict[ModuleIdentity, int],
     phase_one: frozenset[ModuleIdentity],
     interfaces: dict[ModuleIdentity, ModuleInterface],
     spans: list[SourceSpan],
@@ -1006,7 +985,7 @@ def _interpret_module_language(
     get lines past every source line, so a diagnostic at one names its
     match.
     """
-    system = ModuleSystem(graph, offsets)
+    system = ModuleSystem(graph)
     runtime_files, _ = system.program("runtime")
     runtime = _assemble(graph, runtime_files, phase_one, interfaces)
     spellings = root_spellings(runtime, graph.checked[graph.root])

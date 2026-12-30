@@ -313,3 +313,74 @@ export signature ExtendedTimeline
     current = identity("original", source)
     assert current == identity("copy", source)
     assert current != identity("changed", source.replace("Bool", "Int"))
+
+
+_LATTICE = """export theory Semilattice
+    sorts V
+    operations
+        meet : V, V -> V
+    equations
+        idempotent : meet(x, x) = x
+"""
+
+_VIEWED = """
+export signature Carrier
+    family V : Type
+
+export signature Values
+    include Carrier
+    define meet(x : V, y : V) : V !{}
+
+view laws : Semilattice -> Values
+    V => V
+    meet => meet
+"""
+
+_INCLUDED = """
+export signature Values
+    include Semilattice
+    define top() : V !{}
+"""
+
+
+@pytest.mark.parametrize("stated", [_VIEWED, _INCLUDED], ids=["view", "include"])
+@pytest.mark.parametrize("reexported", [False, True], ids=["own", "imported"])
+def test_a_signature_with_a_theorys_laws_is_identified(
+    tmp_path: Path, stated: str, reexported: bool
+) -> None:
+    """A signature whose laws a theory states has one identity in every build.
+
+    An item such a signature includes is read from the signature, whose laws
+    are located where the theory and the view are declared: in the exposed
+    module's file or in one it imports.
+    """
+
+    def identity(label: str, text: str) -> str:
+        module = "lib.outer" if reexported else "lib.values"
+        directory = write_package(
+            tmp_path / label,
+            package_manifest("lib", "1.0.0", modules=(module,)),
+            {
+                "lib.values": text,
+                "lib.outer": """import lib.values as L
+
+export signature Outer
+    include L.Values
+    define join(x : V, y : V) : V !{}
+""",
+            },
+        )
+        interface = package_version_interface(directory, cache_at(tmp_path)).interface
+        item = interface.symbol(f"{module}.{'Outer' if reexported else 'Values'}")
+        assert item is not None
+        return item.identity
+
+    source = _LATTICE + stated
+    current = identity("original", source)
+    assert current == identity("copy", source)
+    assert current == identity("moved", "\n# A comment.\n\n" + source)
+    changed = source.replace(
+        "export signature Values\n",
+        "export signature Values\n    define spare() : Bool !{}\n",
+    )
+    assert current != identity("changed", changed)

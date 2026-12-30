@@ -129,6 +129,28 @@ class ModuleGraph:
         """
         return tuple(item.module for item in self.checked[identity].imports)
 
+    def flat_offsets(self) -> dict[ModuleIdentity, int]:
+        """Where each module's lines start in the graph's flat program.
+
+        The root's lines come first, then every other module's in
+        dependency order, without a gap, so line ``n`` of a module is the
+        flat line ``offset + n``.
+
+        Returns
+        -------
+        dict[ModuleIdentity, int]
+            Each module's offset, the root's first.
+        """
+        offsets: dict[ModuleIdentity, int] = {}
+        end = 0
+        for identity in (
+            self.root,
+            *(identity for identity in self.order if identity != self.root),
+        ):
+            offsets[identity] = end
+            end += self.loaded[identity].source.line_count()
+        return offsets
+
     def fillings(self) -> dict[HoleModule, ModuleIdentity]:
         """The filler of each filled hole.
 

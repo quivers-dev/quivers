@@ -68,6 +68,16 @@ class ModuleSource(dx.Model):
     text: str
     file: str | None = None
 
+    def line_count(self) -> int:
+        """How many lines the source takes in a flat program.
+
+        Returns
+        -------
+        int
+            One more than its line breaks.
+        """
+        return self.text.count("\n") + 1
+
 
 class ModuleLoader(Protocol):
     """Answers which sources a module path names."""
