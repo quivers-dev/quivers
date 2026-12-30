@@ -112,6 +112,7 @@ The entries of this group correct values that 0.98.0 returned without an error. 
 - A program that scores many rows runs. In 0.98.0, tracing a program that calls a handled program for each of its rows, such as a score with a censored law, failed with a `RecursionError` from about eighty rows, and a fit traces its model once before it samples. The work of a trace, and of loading such a program, grows with the rows and not with their square.
 - A refusal inside a called computation names the binding of the call. A name missing when a program runs is reported at the `let` that calls the computation, by the name written there: `let 'posterior': undefined variable 'observations'`. In 0.98.0 the message named a binding inside the called computation, beside the line of the call.
 - A program step that names an operation of an effect instance, or that writes `perform`, is told so by the diagnostic, and a step that draws from a decoder's name is pointed to `D.law(code)`.
+- A module that defines a computation twice, where the first definition has a `where` block, is refused with the `qiec-duplicate` diagnostic at the second definition. In 0.98.0 it raised a Python `KeyError`.
 
 #### Distributions and laws
 
