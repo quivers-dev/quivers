@@ -205,6 +205,69 @@ def test_a_changed_effect_row_is_major(base: PackageInterface, tmp_path: Path) -
     assert diff.level == "major"
 
 
+HANDLER = """instance random : Random
+
+export effect Choice
+    pick : Real -> Bool
+
+export handler choose[X : Type] for Choice : X -> X with (kept : Bool) [coverage=total, forwards=none, implementation=authored]
+    return value =>
+        return value
+    pick(p : Real) resumes 1 =>
+        resume(true) with (kept)
+"""
+
+
+@pytest.fixture(scope="module")
+def handled(tmp_path_factory: pytest.TempPathFactory) -> PackageInterface:
+    """The interface of a package that exports a handler."""
+    directory = _package(tmp_path_factory.mktemp("handled") / "lib", MODEL, HANDLER)
+    return package_version_interface(directory, cache_at(directory.parent)).interface
+
+
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ((), None),
+        ((("[X : Type]", "[Y : Type]"), ("X -> X", "Y -> Y"), ("value", "v")), None),
+        ((("resume(true)", "resume(kept)"),), "body"),
+        ((("resumes 1", "resumes omega"),), "type"),
+        ((("X -> X", "X -> Bool"), ("return value\n", "return true\n")), "type"),
+        (
+            (
+                (
+                    "implementation=authored",
+                    "implementation=authored, introduces=!{random}",
+                ),
+                (
+                    "        resume(true)",
+                    '        let b <- perform random.sample[Bool](site("b"), '
+                    "Bernoulli(probs=p))\n        resume(b)",
+                ),
+            ),
+            "effects",
+        ),
+    ],
+    ids=["same", "renamed", "body", "grade", "answer", "introduced"],
+)
+def test_a_handler_is_compared_by_its_signature_and_its_body(
+    handled: PackageInterface,
+    tmp_path: Path,
+    edits: tuple[tuple[str, str], ...],
+    expected: str | None,
+) -> None:
+    text = HANDLER
+    for old, new in edits:
+        assert old in text
+        text = text.replace(old, new)
+    changes = _changes(_diff(handled, tmp_path, MODEL, text))
+    if expected is None:
+        assert changes == set()
+    else:
+        assert {category for _, category, _ in changes} == {expected}
+        assert {symbol for _, _, symbol in changes} == {"lib.effects.choose"}
+
+
 def test_a_changed_site_support_is_major(
     base: PackageInterface, tmp_path: Path
 ) -> None:

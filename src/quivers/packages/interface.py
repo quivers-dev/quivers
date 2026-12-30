@@ -16,8 +16,8 @@ of an exported program, each with:
 * *facts* dependents can observe, each a digest in which references to other
   declarations are their content hashes, so renaming a family does not
   change the type of a computation over it: the ``type`` (a computation's
-  parameter and result types, a family's shape, a program's arguments), the
-  ``effects`` row, a site's ``support`` (its family, plate, and axes), and a
+  parameter and result types, a handler's effect, clauses, and types, a
+  family's shape, a program's arguments), the ``effects`` row, a site's ``support`` (its family, plate, and axes), and a
   data parameter's ``index`` type;
 * the ``body``, the declaration's whole content hash, which a change to a
   body alone moves.
@@ -201,7 +201,8 @@ class InterfaceSymbol(dx.Model):
     type : str
         The digest of its type or shape.
     effects : str
-        The digest of its effect row (computations).
+        The digest of its effect row (a computation's), or of the effects
+        its clauses introduce (a handler's).
     support : str
         What fixes a site's support: its family, plate, and axes.
     index : str
@@ -992,10 +993,13 @@ class _ModuleSymbols:
             )
             return
         _hashed_kind, digest = found
-        if primary == "computation" or primary == "handler":
+        if primary == "computation":
             yield self._computation(path, kind, flat, digest, entry).with_(
                 origin=origin
             )
+            return
+        if primary == "handler":
+            yield self._handler(path, kind, flat, digest, entry).with_(origin=origin)
             return
         if primary == "program":
             for symbol in self._program(path, kind, flat, digest, entry):
@@ -1091,6 +1095,80 @@ class _ModuleSymbols:
                 identity=digest,
                 type=signature,
                 effects=effects,
+                body=digest,
+                display=entry.signature,
+            )
+        raise ValueError(
+            f"module {self.built.path} exports the {kind} {entry.name}, which its "
+            "checked core does not declare"
+        )
+
+    def _handler(
+        self, path: str, kind: str, flat: str, digest: str, entry: InterfaceEntry
+    ) -> InterfaceSymbol:
+        """The symbol of an exported handler.
+
+        Parameters
+        ----------
+        path : str
+            How dependents spell it.
+        kind : str
+            Its declaration kinds, as name resolution reports them.
+        flat : str
+            Its name in the core.
+        digest : str
+            Its content hash.
+        entry : InterfaceEntry
+            The export.
+
+        Returns
+        -------
+        InterfaceSymbol
+            The symbol. Its type is what a use of the handler is checked
+            against: the effect it handles, how often each clause resumes,
+            its parameters, the types it takes and answers, and whether it
+            covers or forwards every operation. Its effects are the ones its
+            clauses introduce.
+
+        Raises
+        ------
+        ValueError
+            If the core declares no such handler.
+        """
+        for handler in self.qiec.handlers:
+            if handler.name != flat:
+                continue
+            clauses = tuple(
+                sorted(
+                    self.content.value_hash(
+                        "interface-handler-clause", (clause.operation, clause.grade)
+                    )
+                    for clause in handler.clauses
+                )
+            )
+            signature = self.content.value_hash(
+                "interface-handler",
+                (
+                    handler.telescope,
+                    handler.effect,
+                    tuple(local.type for local in handler.parameters),
+                    handler.input_type,
+                    handler.output_type,
+                    handler.total,
+                    handler.forwards_unknown,
+                ),
+            )
+            return InterfaceSymbol(
+                path=path,
+                kind=kind,
+                module=self.built.path,
+                identity=digest,
+                type=tagged_digest(
+                    "interface-handler-signature", [signature, list(clauses)]
+                ),
+                effects=self.content.value_hash(
+                    "interface-effects", handler.introduced
+                ),
                 body=digest,
                 display=entry.signature,
             )
