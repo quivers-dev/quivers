@@ -175,6 +175,20 @@ def _precise[**P, R](run: Callable[P, R], source: str) -> Callable[P, R]:
 
     @functools.wraps(run)
     def precise(*values: P.args, **named: P.kwargs) -> R:
+        """Call the function at the run's precision, or at its arguments'.
+
+        Parameters
+        ----------
+        *values : P.args
+            The function's arguments.
+        **named : P.kwargs
+            Its named arguments.
+
+        Returns
+        -------
+        R
+            The function's result.
+        """
         if run_literal_dtype() is not None:
             return run(*values, **named)
         dtypes = list(_floating(values))
