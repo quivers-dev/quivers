@@ -13263,9 +13263,27 @@ class _ProgramsMixin:
                 ) -> StructureValue:
                     return cast(StructureValue, run(argument, *held))
 
+                forms = compiled.at
+                assert forms is not None, "a compiled function has a parameter"
+
+                def _function_at(
+                    precision: torch.dtype, uniform: bool
+                ) -> Callable[
+                    [tuple[torch.Tensor, ...], StructureValue], StructureValue
+                ]:
+                    fixed = forms(precision, uniform)
+
+                    def _fixed_function(
+                        held: tuple[torch.Tensor, ...], argument: StructureValue
+                    ) -> StructureValue:
+                        return cast(StructureValue, fixed(argument, *held))
+
+                    return _fixed_function
+
                 def _function(env: dict) -> CapturingFunction:
                     return CapturingFunction(
                         body=_compiled_function,
+                        at=_function_at,
                         held=tuple(cast(torch.Tensor, read(env)) for read in captured),
                         affine_parameters=compiled.affine_parameters,
                         scalar_program=compiled.scalar_program,
