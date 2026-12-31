@@ -534,6 +534,11 @@ class _OpenIdentity:
 class _Walk:
     """What the encoding of one declaration has read so far.
 
+    Parameters
+    ----------
+    key : tuple[str, str]
+        The module and name of the declaration being encoded.
+
     Attributes
     ----------
     reached : dict[tuple[str, str], int]
