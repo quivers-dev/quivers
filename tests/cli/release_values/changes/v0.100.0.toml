@@ -1,4 +1,4 @@
-# What a reviewer accepted of the comparison with v0.99.0. `compared` gives the
+# What a reviewer accepted of the comparison with v0.100.0. `compared` gives the
 # number of programs compared in each file. Each other entry lists the programs
 # that the comparison does not reach, or not fully, for one cause.
 
@@ -685,9 +685,9 @@
 "embedded/tests/ode/test_qvr_kernels_line_218_0.qvr" = 1
 "embedded/tests/ode/test_qvr_kernels_line_345_1.qvr" = 1
 "embedded/tests/ode/test_qvr_kernels_line_518_2.qvr" = 1
-"embedded/tests/packages/test_bump_line_136_1.qvr" = 2
-"embedded/tests/packages/test_bump_line_229_2.qvr" = 2
-"embedded/tests/packages/test_bump_line_37_0.qvr" = 2
+"embedded/tests/packages/test_bump_line_137_1.qvr" = 2
+"embedded/tests/packages/test_bump_line_293_2.qvr" = 2
+"embedded/tests/packages/test_bump_line_38_0.qvr" = 2
 "embedded/tests/packages/test_dependency_migration_line_40_0.qvr" = 1
 "embedded/tests/qiec/test_abstract_computations_kept_line_36_0.qvr" = 1
 "embedded/tests/qiec/test_abstract_computations_kept_line_90_1.qvr" = 1
@@ -1186,6 +1186,8 @@
 "tests/cli/release_values/controls/v0.98.0/before/draw.qvr" = 2
 "tests/cli/release_values/controls/v0.98.0/before/equal_sizes.qvr" = 1
 "tests/cli/release_values/controls/v0.98.0/before/nested_axes.qvr" = 1
+"tests/cli/release_values/controls/v0.99.0/after/draw.qvr" = 2
+"tests/cli/release_values/controls/v0.99.0/before/draw.qvr" = 2
 "tests/fixtures/modules/rsa/model.qvr" = 1
 "tests/fixtures/modules/rsa/single.qvr" = 1
 "tests/fixtures/qiec/ambiguous_deduction.qvr" = 1
@@ -1461,9 +1463,9 @@ programs = [
     "embedded/tests/cli/test_hash_cache_cli_line_93_2.qvr",
     "embedded/tests/cli/test_migrate_call_bindings_line_125_13.qvr",
     "embedded/tests/cli/test_migrate_call_bindings_line_156_16.qvr",
-    "embedded/tests/cli/test_migrate_chain_line_678_0.qvr",
-    "embedded/tests/cli/test_migrate_chain_line_692_2.qvr",
-    "embedded/tests/cli/test_migrate_chain_line_708_3.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_679_0.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_693_2.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_709_3.qvr",
     "embedded/tests/cli/test_migrate_codomain_objects_line_225_1.qvr",
     "embedded/tests/cli/test_migrate_finite_codomains_line_542_25.qvr",
     "embedded/tests/cli/test_migrate_finite_codomains_line_543_26.qvr",
@@ -1992,7 +1994,7 @@ programs = [
     "embedded/tests/literate/test_verified_evidence_line_123_1.qvr",
     "embedded/tests/modeling/test_program_source_files_line_56_1.qvr",
     "embedded/tests/modeling/test_program_source_files_line_87_2.qvr",
-    "embedded/tests/packages/test_atproto_index_line_1361_0.qvr",
+    "embedded/tests/packages/test_atproto_index_line_1359_0.qvr",
     "embedded/tests/packages/test_dependency_migration_line_100_1.qvr",
     "embedded/tests/packages/test_derivation_migration_line_450_0.qvr",
     "embedded/tests/qiec/test_discharge_line_2664_0.qvr",
@@ -2025,7 +2027,7 @@ programs = [
     "embedded/tests/cli/test_migrate_call_bindings_line_198_17.qvr",
     "embedded/tests/cli/test_migrate_call_bindings_line_227_20.qvr",
     "embedded/tests/cli/test_migrate_call_bindings_line_28_0.qvr",
-    "embedded/tests/cli/test_migrate_chain_line_683_1.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_684_1.qvr",
     "embedded/tests/cli/test_migrate_class_draws_line_127_0.qvr",
     "embedded/tests/cli/test_migrate_class_draws_line_165_3.qvr",
     "embedded/tests/cli/test_migrate_class_draws_line_199_6.qvr",
