@@ -1,0 +1,14 @@
+# Changing the offset changes the answer while preserving the draw.
+# Changing the scale changes the score of an identical replayed draw.
+object Out : Real 1
+
+program shifted : Unit -> Out
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    let result = x + 0.0
+    return result
+export shifted
+
+program rescored : Unit -> Out
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    return x
+export rescored
