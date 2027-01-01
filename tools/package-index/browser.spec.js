@@ -941,12 +941,12 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(version).toHaveValue("0.2.0");
     await page.getByRole("link", { name: "@bob.example" }).click();
     await expect(page.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
-    await workspace.click();
+    await page.locator(".qv-workspace-title").click();
     const dark = page.getByTitle("Use dark mode", { exact: true });
     await dark.click();
     await page.setViewportSize({ width: 375, height: 860 });
     await expect(page.locator("body")).toHaveAttribute("data-md-color-scheme", "slate");
-    await expect(page.getByRole("heading", { name: "Pinned members" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     expect(requests).toHaveLength(1);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-mobile-dark.png"), fullPage: true });
@@ -1122,10 +1122,10 @@ version="${version}"`, contentType: "text/plain" });
 });
 
 // The provenance network of the design's worked examples, served from its
-// repositories. The index grants the predecessor, so the lineage is official
-// through a publication other than its head.
-async function serveProvenance(page, network, { grant = network.records.oldPackage, documentation = () => "# Documentation" } = {}) {
-    const { ENTRY, INDEX, RELEASE } = await import("./catalog.js");
+// repositories. The index grants one workspace its name, so the packages its
+// releases list are official.
+async function serveProvenance(page, network, { grant = network.records.recordings.value.workspace, documentation = () => "# Documentation" } = {}) {
+    const { ENTRY, INDEX, RELEASE, WORKSPACE_ENTRY } = await import("./catalog.js");
     const { HANDLES } = await import("./fixtures.js");
     const reads = [];
     await page.route("**/*", async route => {
@@ -1153,10 +1153,11 @@ async function serveProvenance(page, network, { grant = network.records.oldPacka
         if (url.hostname === "pds.example") {
             const did = url.searchParams.get("repo");
             if (url.pathname.endsWith("/com.atproto.repo.getRecord")) return route.fulfill({ status: 400, json: { error: "RecordNotFound" } });
-            if (did === INDEX && collection === ENTRY) {
-                const name = grant.value.name;
-                return route.fulfill({ json: { records: [{ uri: `at://${INDEX}/${ENTRY}/${name}`,
-                    value: { $type: ENTRY, name, status: "active", package: grant.uri } }] } });
+            if (did === INDEX && collection === ENTRY) return route.fulfill({ json: { records: [] } });
+            if (did === INDEX && collection === WORKSPACE_ENTRY) {
+                const name = grant.uri.split("/").at(-1);
+                return route.fulfill({ json: { records: [{ uri: `at://${INDEX}/${WORKSPACE_ENTRY}/${name}`,
+                    value: { $type: WORKSPACE_ENTRY, name, status: "active", workspace: grant.uri } }] } });
             }
             reads.push(did + " " + collection);
             return route.fulfill({ json: { records: network.list(did, collection) } });
@@ -1227,7 +1228,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const network = provenanceNetwork();
     const { newPackage, oldPackage, succession, derivation } = network.records;
     derivation.value.dropped[0].supersededBy = [structuredClone(derivation.value.pairs[5].target)];
-    network.put(INDEX, METADATA, { uri: `at://${INDEX}/${METADATA}/timecourse`, cid: "metadata",
+    network.put(INDEX, METADATA, { uri: `at://${INDEX}/${METADATA}/recordings.timecourse`, cid: "metadata",
         value: { $type: METADATA, package: newPackage.uri, description: "Time-course representations.",
             source: "https://github.com/example/recordings" } });
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -1236,7 +1237,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const rows = page.locator(".qv-publication");
     const search = page.getByRole("searchbox", { name: "Find a package" });
     await search.fill("timecourse");
-    // One row per lineage: the head, official through the predecessor's grant.
+    // One row per lineage: the head, official through its workspace's grant.
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).not.toContainText("aaronstevenwhite.io");
     await expect(rows.first()).toContainText("Official");
@@ -1244,7 +1245,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await search.fill("aaronstevenwhite.io");
     await expect(rows.filter({ hasText: "timecourse" })).toHaveCount(1);
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri }));
-    const heading = page.getByRole("heading", { name: "timecourse", exact: true });
+    const heading = page.getByRole("heading", { name: "recordings/timecourse", exact: true });
     await expect(heading).toBeVisible();
     const release = page.locator(".qv-release");
     const history = release.locator(".qv-history");
@@ -1263,7 +1264,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(versions.locator("option")).toHaveText(["0.1.0"]);
     // The orphan published by the predecessor after the move is not a version here.
     await expect(versions.locator("option", { hasText: "0.2.0" })).toHaveCount(0);
-    await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add recordings/timecourse@0.1.0");
     await expect(release).toContainText(OLD_COMMIT);
     await expect(release.locator("dt", { hasText: /^Published$/ }).locator("xpath=following-sibling::dd[1]/time"))
         .toHaveAttribute("datetime", "2026-12-15T09:15:00.000Z");
@@ -1281,13 +1282,13 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const same = plot.locator(`.qv-network-node[data-direction="same-package"]`);
     await expect(same).toHaveCount(1);
     const description = page.locator("#" + await same.getAttribute("aria-describedby"));
-    await expect(description).toContainText("Same package as timecourse 0.1.0 by @quivers.dev.");
+    await expect(description).toContainText("Same package as recordings/timecourse 0.1.0 by @quivers.dev.");
     await expect(description).toContainText("Endorsed by aaronstevenwhite.io.");
     await plot.locator(`path.qv-edge-hit[data-claim="${succession.uri}"]`).dispatchEvent("click");
     const inspector = page.getByRole("dialog", { name: "Claim details" });
     await expect(inspector).toBeVisible();
     await expect(inspector.locator(".qv-claim-endpoint")).toHaveText([
-        "timecourse 0.1.0 @aaronstevenwhite.io", "timecourse 0.1.0 @quivers.dev",
+        "parser_linking/timecourse 0.1.0 @aaronstevenwhite.io", "recordings/timecourse 0.1.0 @quivers.dev",
     ]);
     await expect(inspector.locator(".qv-claim-heading")).toContainText("Same package");
     await expect(inspector).toContainText("established");
@@ -1309,7 +1310,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(intoNodes).toHaveCount(5);
     const eeg = intoNodes.filter({ hasText: "eeg" });
     await expect(page.locator("#" + await eeg.getAttribute("aria-describedby"))).toHaveText(
-        /Derived from response_models 0\.1\.0\. State established\. Components 1 adapted, 1 dropped\./);
+        /Derived from parser_linking\/response_models 0\.1\.0\. State established\. Components 1 adapted, 1 dropped\./);
     const fmriNode = intoNodes.filter({ hasText: "fmri" });
     await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Components 2 same.");
     const eegKey = await eeg.getAttribute("data-key");
@@ -1351,10 +1352,10 @@ test("claim details preserve the connection list and distinguish attestation fro
     const list = page.locator(".qv-network-list");
     await list.locator("summary").click();
     const row = list.locator('li[data-kind="succession"]');
-    const open = row.getByRole("button", { name: "Claim details for timecourse 0.1.0" });
+    const open = row.getByRole("button", { name: "Claim details for parser_linking/timecourse 0.1.0" });
     await expect(row.locator("dt")).toHaveText(["Publisher", "Attested by", "Attested for", "Verified by"]);
     await expect(row.locator("dd")).toHaveText(["@aaronstevenwhite.io", "quivers.dev", "aaronstevenwhite.io", "quivers.dev"]);
-    await expect(row.getByRole("link")).toHaveText("timecourse 0.1.0");
+    await expect(row.getByRole("link")).toHaveText("parser_linking/timecourse 0.1.0");
     await expect(row.locator("small")).toHaveCount(0);
     await expect(open).toHaveAttribute("aria-haspopup", "dialog");
     await open.scrollIntoViewIfNeeded();
@@ -1398,7 +1399,7 @@ test("a predecessor points to its head, keeps its orphans apart, and a lineage r
     const { oldPackage, newPackage, succession } = network.records;
     // An older version at the root of a repository of its own, carried by the move.
     const firstGit = "https://github.com/example/timecourse", firstCommit = "e".repeat(40);
-    const first = network.put(MOVER, RELEASE, { uri: `at://${MOVER}/${RELEASE}/timecourse:0.0.9`, cid: "release-timecourse-0.0.9",
+    const first = network.put(MOVER, RELEASE, { uri: `at://${MOVER}/${RELEASE}/parser_linking.timecourse:0.0.9`, cid: "release-timecourse-0.0.9",
         value: { ...structuredClone(network.records.oldTimecourse.value), version: "0.0.9", git: firstGit, commit: firstCommit, subdir: undefined } });
     succession.value.carried.push({ release: network.strong(first) });
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -1411,10 +1412,10 @@ test("a predecessor points to its head, keeps its orphans apart, and a lineage r
     await expect(currentPublication).toHaveAttribute("href",
         "?" + new URLSearchParams({ package: newPackage.uri, version: "0.1.0" }));
     // A locked build may still use these versions, but a new one installs the head.
-    await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add recordings/timecourse@0.1.0");
     const orphans = page.locator(".qv-orphans");
     await expect(orphans.getByRole("heading", { name: "Published here after the move" })).toBeVisible();
-    await expect(orphans.getByRole("link")).toHaveText(["timecourse 0.2.0"]);
+    await expect(orphans.getByRole("link")).toHaveText(["parser_linking/timecourse 0.2.0"]);
 
     await currentPublication.click();
     const versions = page.getByLabel("Package version");
@@ -1466,7 +1467,7 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     const { provenanceNetwork, attestation } = await import("./fixtures.js");
     const { INDEX, ATTESTATION } = await import("./catalog.js");
     const network = provenanceNetwork();
-    const { recordings, parserLinking, grammarWorkspace, factored, succession, oldPackage } = network.records;
+    const { recordings, parserLinking, grammarWorkspace, factored, succession, newPackage } = network.records;
     // The index checked that the history continues across the lineage edges.
     for (const [n, subject] of [[30, factored], [31, succession]])
         network.put(INDEX, ATTESTATION, attestation(n, subject, "attests", { standsFor: [], checks: ["records", "content", "continuity"] }));
@@ -1484,8 +1485,8 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await expect(claim.locator("dd").nth(1)).toContainText("recordings");
     await claim.getByText("Member history", { exact: true }).click();
     await expect(claim.locator(".qv-member-map li")).toHaveText([
-        /^timecourse 0\.1\.0 → timecourse 0\.1\.0 \(same package · history continues\)$/,
-        /^response_models 0\.1\.0 → eeg 0\.1\.0, meg 0\.1\.0, fmri 0\.1\.0, reading 0\.1\.0, response_core 0\.1\.0 \(derivation\)$/,
+        /^parser_linking\/timecourse 0\.1\.0 → recordings\/timecourse 0\.1\.0 \(same package · history continues\)$/,
+        /^parser_linking\/response_models 0\.1\.0 → recordings\/eeg 0\.1\.0, recordings\/meg 0\.1\.0, recordings\/fmri 0\.1\.0, recordings\/reading 0\.1\.0, recordings\/response_core 0\.1\.0 \(derivation\)$/,
     ]);
     await page.locator(".qv-workspace-graph summary").click();
     const source = page.locator('.qv-network-node[data-kind="workspace"][data-direction="derived-from"]');
@@ -1494,7 +1495,7 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await expect(page.locator('.qv-network-node[data-direction="members"]')).toHaveCount(6);
     await expect(page.locator('.qv-network-plot path[data-kind="factored"]:not(.qv-edge-hit)')).toHaveAttribute("data-state", "established");
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-provenance.png"), fullPage: true });
-    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace(oldPackage.uri.split("/")[2], INDEX) }));
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri }));
     await page.locator(".qv-release > summary").click();
     const move = page.locator('.qv-history-entry[data-kind="succession"]');
     await expect(move.getByText("History continues", { exact: true })).toBeVisible();
@@ -1547,11 +1548,21 @@ test("the current publication lists each move in a multi-hop package lineage", a
 
 test("workspace history connects a split to a merge without flattening its sources", async ({ page }) => {
     const { provenanceNetwork, NEW_GIT, NEW_COMMIT } = await import("./fixtures.js");
-    const { INDEX, WORKSPACE_DERIVATION } = await import("./catalog.js");
+    const { INDEX, SUCCESSION, WORKSPACE_DERIVATION } = await import("./catalog.js");
     const network = provenanceNetwork();
-    const { recordings, grammarWorkspace, newTimecourse, targetReleases, grammars } = network.records;
-    const combined = network.workspace(INDEX, "combined", "0.1.0", [newTimecourse, ...targetReleases, ...grammars],
-        { git: NEW_GIT, commit: NEW_COMMIT });
+    const { recordings, grammarWorkspace, newTimecourse, targetReleases, grammarMembers } = network.records;
+    const members = [newTimecourse, ...targetReleases, ...grammarMembers].map((release, i) => {
+        const moved = network.publish(INDEX, "combined/" + release.value.name, release.value.version,
+            { git: NEW_GIT, commit: NEW_COMMIT, subdir: release.value.subdir, modules: release.value.modules.map(module => module.path) });
+        moved.value.dependencies = release.value.dependencies;
+        network.put(INDEX, SUCCESSION, {
+            uri: "at://" + INDEX + "/" + SUCCESSION + "/22222222223" + "234567abcdef"[i] + "2", cid: "claim-combined-" + release.value.name,
+            value: { $type: SUCCESSION, predecessor: release.value.package, successor: moved.value.package,
+                carried: [{ release: network.strong(release), republished: network.strong(moved) }], createdAt: "2026-12-17T00:00:00Z" },
+        });
+        return moved;
+    });
+    const combined = network.workspace(INDEX, "combined", "0.1.0", members, { git: NEW_GIT, commit: NEW_COMMIT });
     network.put(INDEX, WORKSPACE_DERIVATION, {
         uri: "at://" + INDEX + "/" + WORKSPACE_DERIVATION + "/2222222222243", cid: "claim-merged",
         value: { $type: WORKSPACE_DERIVATION, kind: "merged", target: network.strong(combined),
@@ -1578,13 +1589,13 @@ test("a community install command falls back to the DID if the advertised handle
     const { provenanceNetwork, MOVER } = await import("./fixtures.js");
     const { INDEX } = await import("./catalog.js");
     const network = provenanceNetwork();
-    await serveProvenance(page, network, { grant: network.records.grammars[0] });
+    await serveProvenance(page, network, { grant: network.records.grammarWorkspace.value.workspace });
     const lookup = url => url.hostname === "public.api.bsky.app" && url.searchParams.get("handle") === "quivers.dev";
     await page.route(lookup, route => route.fulfill({ json: { did: MOVER } }));
     const checked = page.waitForResponse(response => lookup(new URL(response.url())));
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: network.records.newPackage.uri }));
     await checked;
-    await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + INDEX + "/timecourse@0.1.0");
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + INDEX + "/recordings/timecourse@0.1.0");
 });
 
 test("the catalog graph, the module graph, and withdrawn claims draw provenance on request", async ({ page }) => {
@@ -2141,7 +2152,7 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     await expect(panel.getByText("Check the content.", { exact: true })).toBeVisible();
     expect(writes).toHaveLength(3);
     await action.selectOption("home");
-    await panel.getByRole("button", { name: "Plan retirement for timecourse" }).click();
+    await panel.getByRole("button", { name: "Plan retirement for recordings/timecourse" }).click();
     const historical = [network.records.oldTimecourse.uri, network.records.responseModels.uri];
     const targets = [network.records.newTimecourse.uri, network.records.targetReleases[0].uri];
     await panel.getByLabel("Historical package versions").selectOption(historical);
@@ -2170,10 +2181,11 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     await action.selectOption("home");
     const profile = panel.getByRole("link", { name: "Edit profile" });
     await expect(profile.locator("svg")).toBeVisible();
-    const tools = panel.getByRole("group", { name: "Actions for timecourse" });
-    const workspaceTools = panel.getByRole("group", { name: "Actions for grammars" });
-    await expect(tools.locator("svg")).toHaveCount(7);
-    await expect(workspaceTools.locator("svg")).toHaveCount(4);
+    const tools = panel.getByRole("group", { name: "Actions for recordings/timecourse" });
+    const workspaceTools = panel.getByRole("group", { name: "Actions for grammars", exact: true });
+    // A member asks for no grant of its own.
+    await expect(tools.locator("svg")).toHaveCount(6);
+    await expect(workspaceTools.locator("svg")).toHaveCount(5);
     await expect(panel.getByText("More actions")).toHaveCount(0);
     await expect(panel.getByRole("heading", { name: "Workspaces", exact: true })).toHaveCSS("border-top-width", "0px");
     for (const width of [1280, 375, 320]) {
@@ -2188,14 +2200,42 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("actions-" + width + ".png") });
     }
-    await tools.getByRole("button", { name: "New release for timecourse" }).click();
-    await expect(panel.getByLabel("Package name")).toHaveValue("timecourse");
+    await tools.getByRole("button", { name: "New release for recordings/timecourse" }).click();
+    await expect(panel.getByLabel("Package name")).toHaveValue("recordings/timecourse");
     await action.selectOption("home");
     await workspaceTools.getByRole("button", { name: "Edit metadata for grammars" }).click();
     await expect(panel.getByRole("combobox", { name: "Workspace", exact: true })).toHaveValue(network.records.grammarWorkspace.value.workspace.uri);
     await action.selectOption("home");
-    await tools.getByRole("button", { name: "Manage availability for timecourse" }).click();
+    await tools.getByRole("button", { name: "Manage availability for recordings/timecourse" }).click();
     await expect(panel.getByRole("combobox", { name: "Version", exact: true })).toHaveValue(network.records.newTimecourse.uri);
     expect(writes).toHaveLength(3);
     expect(errors).toEqual([]);
+});
+
+test("the listing groups official packages under the workspace that makes them official", async ({ page }, testInfo) => {
+    const { provenanceNetwork } = await import("./fixtures.js");
+    const network = provenanceNetwork();
+    await serveProvenance(page, network);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("https://quivers.dev/packages/");
+    const groups = page.locator(".qv-catalog-groups > section");
+    await expect(groups.first().getByRole("heading", { level: 2 })).toHaveText("recordings");
+    await expect(groups.first().locator(".qv-package-link")).toContainText(["recordings/eeg", "recordings/fmri"]);
+    await expect(groups.first().locator(".qv-granted")).toHaveCount(6);
+    // A grant to one workspace makes no other publication official.
+    await expect(page.locator(".qv-granted")).toHaveCount(6);
+    for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("listing-" + width + ".png"), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await groups.first().getByRole("heading", { level: 2 }).getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
+    await expect(page.locator(".qv-install code").first()).toHaveText("qvr add --workspace recordings");
+    await expect(page.locator(".qv-member").first()).toContainText("qvr add recordings/timecourse");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace.png"), fullPage: true });
+    await page.goto("https://quivers.dev/packages/?view=graph");
+    await expect(page.locator(".qv-network-node, .qv-node").first()).toBeVisible();
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("graph.png") });
 });
