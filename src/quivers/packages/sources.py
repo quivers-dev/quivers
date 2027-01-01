@@ -195,7 +195,7 @@ class Package(dx.Model):
         Returns
         -------
         str
-            ``name version`` with the package's whole name and, for a
+            ``name version`` with the package's qualified name and, for a
             dependency, where it came from.
         """
         text = f"{self.identity().render()} {self.version.render()}"

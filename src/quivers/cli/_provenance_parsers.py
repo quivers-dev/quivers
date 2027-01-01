@@ -71,7 +71,7 @@ def add_provenance_parser(
         required=True,
         metavar="@PREDECESSOR",
         help="The package moved from, @<publisher>/[<workspace>/]<name>, or "
-        "@<publisher> alone when it had the same whole name there. NAME itself "
+        "@<publisher> alone when it had the same qualified name there. NAME itself "
         "stays the same.",
     )
     move.add_argument(

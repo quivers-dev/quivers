@@ -206,7 +206,7 @@ class Origin(dx.Model):
     workspace: str = ""
 
     def identity(self, name: str) -> PackageName:
-        """The whole name of the package this origin reaches.
+        """The qualified name of the package this origin reaches.
 
         Parameters
         ----------
@@ -288,7 +288,7 @@ class Node(dx.Model):
         Returns
         -------
         str
-            ``name version`` with the package's whole name, or
+            ``name version`` with the package's qualified name, or
             ``workspace name version`` for a workspace release.
         """
         version = self.version.render()
@@ -535,8 +535,8 @@ def _requirement_text(
         assert minimum is not None
         return f"workspace {name} {minimum.render_line()} from {minimum.render()}"
     if minimum is not None:
-        whole = origin.identity(name).render()
-        return f"{whole} {minimum.render_line()} from {minimum.render()}"
+        qualified = origin.identity(name).render()
+        return f"{qualified} {minimum.render_line()} from {minimum.render()}"
     if origin.kind == "path":
         return f"{name} from path {_relative(Path(origin.location), root)}"
     if origin.kind == "git":
@@ -2487,7 +2487,7 @@ def _two_origins(name: str, left: Origin, right: Origin) -> str:
     Returns
     -------
     str
-        The reason, giving the whole name of each package.
+        The reason, giving the qualified name of each package.
     """
     joined = (
         ", and no established succession joins them"

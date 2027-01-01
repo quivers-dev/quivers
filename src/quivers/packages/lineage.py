@@ -248,7 +248,7 @@ def publication_name(uri: str) -> tuple[str, str]:
     """The collection of a publication and the name it keeps when it moves.
 
     A package may move to another workspace, or into or out of one, and keep the
-    name its modules begin with; a workspace keeps its whole name.
+    name its modules begin with; a workspace keeps its qualified name.
 
     Parameters
     ----------

@@ -125,7 +125,7 @@ def search(url: str, query: str, cache: GitCache) -> Iterator[tuple[str, Version
     url : str
         The registry: an atproto index or a git index.
     query : str
-        The substring, compared with the whole name without case.
+        The substring, compared with the qualified name without case.
     cache : GitCache
         The git cache, for a git index.
 

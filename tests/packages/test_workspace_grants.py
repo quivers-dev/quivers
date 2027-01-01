@@ -283,7 +283,7 @@ def test_a_yanked_package_has_nothing_to_review(network: FakeNetwork) -> None:
 def test_a_migrated_dependency_is_named_by_the_index_that_grants_its_workspace(
     network: FakeNetwork,
 ) -> None:
-    """A target whose workspace is granted depends on the index, named whole."""
+    """A target whose workspace is granted depends on the index by qualified name."""
     name = PackageName(member="worlds", workspace="logics")
     published = publish_version(network, ALICE, name, "0.1.0")
     release = DerivationRelease(

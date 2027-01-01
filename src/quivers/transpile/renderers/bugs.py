@@ -1852,8 +1852,8 @@ class BUGSRenderer(RendererBase):
                 [
                     f"family:MultivariateNormal:non-ref-covariance: "
                     f"the `inverse(...)` relation that turns the "
-                    f"covariance into `dmnorm`'s precision needs a "
-                    f"whole named matrix, and this slot carries a "
+                    f"covariance into `dmnorm`'s precision needs an "
+                    f"entire named matrix, and this slot carries a "
                     f"{type(covariance).__name__}"
                 ],
             )

@@ -114,7 +114,7 @@ class DerivationRelease(dx.Model):
         Returns
         -------
         str
-            ``name version`` with the package's whole name.
+            ``name version`` with the package's qualified name.
         """
         name, _version = split_version_key(rkey_of(self.uri))
         return f"{name.render()} {self.version.render()}"
@@ -797,12 +797,12 @@ class TargetDependency(dx.Model):
             ``version`` with ``index``, ``package``, or, for a workspace
             member an index makes official, both.
         """
-        whole = PackageName(member=self.name, workspace=self.workspace).render()
+        qualified = PackageName(member=self.name, workspace=self.workspace).render()
         fields = {"version": self.version.render()}
         if not self.index:
-            return fields | {"package": f"@{self.publisher}/{whole}"}
+            return fields | {"package": f"@{self.publisher}/{qualified}"}
         if self.workspace:
-            fields["package"] = whole
+            fields["package"] = qualified
         return fields | {"index": self.index}
 
     def describe(self) -> str:
@@ -812,11 +812,11 @@ class TargetDependency(dx.Model):
         -------
         str
             ``name version (index NAME)`` or ``name version (@did)``, with
-            the package's whole name.
+            the package's qualified name.
         """
-        whole = PackageName(member=self.name, workspace=self.workspace).render()
+        qualified = PackageName(member=self.name, workspace=self.workspace).render()
         where = f"index {self.index}" if self.index else f"@{self.publisher}"
-        return f"{whole} {self.version.render()} ({where})"
+        return f"{qualified} {self.version.render()} ({where})"
 
 
 class ManifestEdit(dx.Model):

@@ -611,7 +611,7 @@ class _PatternElaboration:
         Returns
         -------
         tuple[ConstructorDecl, ...]
-            Every constructor whose name is the whole name, in declaration
+            Every constructor whose name is the entire name, in declaration
             order. Only when there is none is a dotted name read as a
             family-qualified ``F.c``: the constructor of family ``F`` named
             ``c`` in ``F``'s module.

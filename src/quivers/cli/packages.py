@@ -245,7 +245,7 @@ def _package_reference(text: str) -> tuple[str, PackageName]:
 
 
 def _own_name(root: Path, member: str) -> str:
-    """The whole name of the package in a directory.
+    """The qualified name of the package in a directory.
 
     Parameters
     ----------
@@ -908,7 +908,7 @@ def _locked_name(text: str | None, lock: Lockfile, own: str, place: str) -> str:
     lock : Lockfile
         The lockfile.
     own : str
-        The root package's whole name.
+        The root package's qualified name.
     place : str
         The lockfile's path, for the refusal.
 

@@ -533,7 +533,7 @@ def test_a_lockfile_round_trips_listings() -> None:
 # -- the registry and the commands ----------------------------------------------------
 
 
-def test_the_registry_lists_members_by_their_whole_names(
+def test_the_registry_lists_members_by_their_qualified_names(
     network: FakeNetwork, tmp_path: Path
 ) -> None:
     kit = _kit(network, tmp_path)
@@ -600,7 +600,7 @@ def _command(monkeypatch: pytest.MonkeyPatch, root: Path, *arguments: str) -> in
         ),
     ],
 )
-def test_add_writes_the_whole_name(
+def test_add_writes_the_qualified_name(
     network: FakeNetwork,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -640,7 +640,7 @@ def test_add_refuses_what_names_no_one_package(
 
 
 @pytest.mark.parametrize("name", ["alpha", "kit/alpha"])
-def test_remove_takes_the_import_name_or_the_whole_name(
+def test_remove_takes_the_import_name_or_the_qualified_name(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     root = _app(tmp_path, OFFICIAL)
@@ -651,7 +651,7 @@ def test_remove_takes_the_import_name_or_the_whole_name(
     assert read_manifest(root).dependency("alpha") is None
 
 
-def test_commands_print_and_take_whole_names(
+def test_commands_print_and_take_qualified_names(
     network: FakeNetwork,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

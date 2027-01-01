@@ -93,10 +93,10 @@ export function provenanceNetwork() {
     const strong = record => ({ uri: record.uri, cid: record.cid });
     const packages = new Map();
     // A package of a workspace is published as workspace/member.
-    function publish(did, whole, version, { git, commit, subdir, modules, dependencies = [], cid, createdAt } = {}) {
-        const key = did + "/" + whole;
-        const [name, home] = whole.split("/").reverse();
-        const rkey = whole.replace("/", ".");
+    function publish(did, qualified, version, { git, commit, subdir, modules, dependencies = [], cid, createdAt } = {}) {
+        const key = did + "/" + qualified;
+        const [name, home] = qualified.split("/").reverse();
+        const rkey = qualified.replace("/", ".");
         modules ??= [name];
         if (!packages.has(key)) packages.set(key, put(did, PACKAGE, {
             uri: `at://${did}/${PACKAGE}/${rkey}`, cid: "package-" + rkey + "-" + did.slice(-4),

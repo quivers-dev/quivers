@@ -1253,7 +1253,7 @@ def _version_lines(
 
 
 def _release_name(release: ClaimRelease) -> str:
-    """A package release a claim relates, by its whole name and version.
+    """A package release a claim relates, by its qualified name and version.
 
     Parameters
     ----------

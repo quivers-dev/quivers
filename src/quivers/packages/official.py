@@ -2,7 +2,7 @@
 
 An index grants a name to a standalone package, or to a workspace. A
 workspace's grant makes each package its releases list official under
-``<workspace>/<member>``. A reference names one package by its whole name, so
+``<workspace>/<member>``. A reference names one package by its qualified name, so
 one that names none is refused, and the refusal lists the packages whose names
 end in the same member without choosing among them.
 """

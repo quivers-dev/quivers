@@ -1,7 +1,7 @@
 """Rewrite package sources so that they name packages with their workspaces.
 
 ``qvr migrate --manifests`` reads a workspace or a package whose manifests name
-the member of a workspace by its member name alone, and writes the whole name
+the member of a workspace by its member name alone, and writes the qualified name
 ``<workspace>/<member>`` wherever a package is named:
 
 * the dependencies of each ``qvr.toml``, whose ``quivers`` constraint is raised
@@ -599,7 +599,7 @@ class _Rewriter:
     def qualify(
         self, actor: str, index: str, member: str, where: str, *, prose: bool = False
     ) -> PackageName:
-        """The whole name of a package named by its member name alone.
+        """The qualified name of a package named by its member name alone.
 
         Parameters
         ----------
@@ -680,7 +680,7 @@ class _Rewriter:
     def reference(
         self, text: str, where: str, *, own: bool = False, index: str = ""
     ) -> str:
-        """A package reference, with a version or without, by its whole name.
+        """A package reference, with a version or without, by its qualified name.
 
         Parameters
         ----------
@@ -714,14 +714,14 @@ class _Rewriter:
                     "migrated"
                 )
                 return text
-            whole = name.with_(workspace=self.own.workspace)
+            rewritten = name.with_(workspace=self.own.workspace)
         else:
-            whole = self.qualify(actor, index, name.member, where)
-        rendered = f"@{actor}/{whole.render()}" if actor else whole.render()
+            rewritten = self.qualify(actor, index, name.member, where)
+        rendered = f"@{actor}/{rewritten.render()}" if actor else rewritten.render()
         return f"{rendered}@{version}" if version else rendered
 
     def manifest(self, text: str, where: str, *, fragment: bool = False) -> str:
-        """A manifest with its dependencies named whole.
+        """A manifest with its dependencies under their qualified names.
 
         Parameters
         ----------
@@ -769,18 +769,18 @@ class _Rewriter:
                 and isinstance(stated.source, IndexSource)
                 else DEFAULT_INDEX_URL
             )
-            whole = self.reference(written or name, here, index=index)
-            qualified = qualified or whole.count("/") > whole.startswith("@")
-            if whole == (written or name):
+            rewritten = self.reference(written or name, here, index=index)
+            qualified = qualified or rewritten.count("/") > rewritten.startswith("@")
+            if rewritten == (written or name):
                 continue
             changed = True
             entry = dependencies[name]
             if written:
                 assert isinstance(entry, MutableMapping)
-                entry["package"] = whole
+                entry["package"] = rewritten
             else:
                 dependencies[name] = _dependency(
-                    {**fields, "package": whole},
+                    {**fields, "package": rewritten},
                     entry if isinstance(entry, Item) else None,
                 )
         package = document.get("package")
@@ -793,7 +793,7 @@ class _Rewriter:
         return document.as_string() if changed else text
 
     def claim(self, text: str, where: str) -> str:
-        """A claim declaration with its packages named whole.
+        """A claim declaration with its packages under their qualified names.
 
         Parameters
         ----------
@@ -831,9 +831,9 @@ class _Rewriter:
             for item in items if isinstance(items, list) else ():
                 if not isinstance(item, str) or item.startswith(SCHEME):
                     continue
-                whole = self.reference(item, f"{where}: {field}", own=True)
-                if whole != item:
-                    edited = _replace_item(edited, field, item, whole)
+                rewritten = self.reference(item, f"{where}: {field}", own=True)
+                if rewritten != item:
+                    edited = _replace_item(edited, field, item, rewritten)
         return edited
 
     def uris(self, text: str, where: str) -> str:
@@ -852,8 +852,8 @@ class _Rewriter:
             The text.
         """
 
-        def whole(match: re.Match[str]) -> str:
-            """One match, with its package named whole.
+        def rewrite(match: re.Match[str]) -> str:
+            """One match, with its package under its qualified name.
 
             Parameters
             ----------
@@ -872,10 +872,10 @@ class _Rewriter:
                 f"{colon}{version}"
             )
 
-        return _RECORD_URI.sub(whole, text)
+        return _RECORD_URI.sub(rewrite, text)
 
     def prose(self, text: str, where: str) -> str:
-        """A Markdown document with its packages named whole.
+        """A Markdown document with its packages under their qualified names.
 
         Parameters
         ----------
@@ -932,7 +932,7 @@ class _Rewriter:
         return self.manifest(body, where, fragment="package" not in read)
 
     def _references(self, text: str, where: str) -> str:
-        """Text whose publisher-qualified references are whole.
+        """Text whose publisher-qualified references are workspace-qualified.
 
         Parameters
         ----------
@@ -947,8 +947,8 @@ class _Rewriter:
             The text.
         """
 
-        def whole(match: re.Match[str]) -> str:
-            """One match, with its package named whole.
+        def rewrite(match: re.Match[str]) -> str:
+            """One match, with its package under its qualified name.
 
             Parameters
             ----------
@@ -971,10 +971,10 @@ class _Rewriter:
             name = self.qualify(actor, "", member, where, prose=True)
             return f"@{actor}/{name.render()}{match['version'] or ''}"
 
-        return _REFERENCE.sub(whole, text)
+        return _REFERENCE.sub(rewrite, text)
 
     def _commands(self, text: str, where: str) -> str:
-        """Code whose ``qvr`` commands name packages whole.
+        """Code whose ``qvr`` commands use qualified names.
 
         Parameters
         ----------
@@ -989,8 +989,8 @@ class _Rewriter:
             The code.
         """
 
-        def whole(match: re.Match[str]) -> str:
-            """One match, with its package named whole.
+        def rewrite(match: re.Match[str]) -> str:
+            """One match, with its package under its qualified name.
 
             Parameters
             ----------
@@ -1015,7 +1015,7 @@ class _Rewriter:
             )
             return f"{match['verb']}{name.render()}{match['version'] or ''}{rest}"
 
-        return _COMMAND.sub(whole, text)
+        return _COMMAND.sub(rewrite, text)
 
 
 def _dependency(fields: Mapping[str, TomlValue], old: Item | None) -> Item:
@@ -1288,7 +1288,7 @@ def _preferences(path: Path, names: _Names) -> Lockfile | None:
 def plan_source_migration(
     directory: Path, *, name: str = "", from_workspaces: Iterable[Path] = ()
 ) -> SourceMigration:
-    """Work out how a directory's sources name packages by their whole names.
+    """Work out how a directory's sources name packages by their qualified names.
 
     Parameters
     ----------

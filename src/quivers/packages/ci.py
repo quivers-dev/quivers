@@ -415,7 +415,7 @@ class MemberDependency(dx.Model):
     index: str = ""
 
     def reference(self) -> tuple[str, PackageName]:
-        """The publisher and the whole name of the depended-on package.
+        """The publisher and the qualified name of the depended-on package.
 
         Returns
         -------
@@ -1121,9 +1121,9 @@ def ordered_members(
 ) -> tuple[Member, ...]:
     """Order members so each follows the siblings it depends on.
 
-    Every sibling dependency must name the sibling whole, after the workspace
-    publisher (``@<publisher>/<workspace>/<name>``), with a minimum the
-    sibling's version satisfies; a dependency on a package outside the
+    Every sibling dependency must name the sibling by its qualified name,
+    after the workspace publisher (``@<publisher>/<workspace>/<name>``), with
+    a minimum the sibling's version satisfies; a dependency on a package outside the
     repository may use any published form.
 
     Parameters
@@ -1703,7 +1703,7 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
 
     Every dependency of every member, further package, and pinned package
     reached from them is then rewritten to name a sibling or a pinned
-    package of the whole name it declares, whose version must satisfy the
+    package of the qualified name it declares, whose version must satisfy the
     declared minimum. A sibling is
     source under development and becomes a path dependency, read as written.
     A pinned package is fetched source and becomes a git dependency on a
@@ -3630,7 +3630,7 @@ def publish(
     Returns
     -------
     tuple[str, ...]
-        The whole names of the members whose records this run wrote.
+        The qualified names of the members whose records this run wrote.
 
     Raises
     ------

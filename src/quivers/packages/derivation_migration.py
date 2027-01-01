@@ -601,7 +601,7 @@ class DerivationMigrator:
         The established derivations, in order.
     prefer : Iterable[str]
         Target packages the dependent chooses (``--to``) when a used symbol
-        has several images, each by its whole name or its member name.
+        has several images, each by its qualified name or its member name.
 
     Raises
     ------
