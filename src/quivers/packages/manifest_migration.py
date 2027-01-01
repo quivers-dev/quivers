@@ -55,7 +55,6 @@ from quivers.packages.atnames import (
     is_actor,
     is_did,
     is_name,
-    package_name_of_key,
     package_uri,
     parse_package_reference,
     split_package_uri,
@@ -348,7 +347,7 @@ class _Names:
                 workspace = record.rkey.partition(":")[0]
                 value = record.value
                 pins = value.get("members") if isinstance(value, dict) else None
-                for pin in pins if isinstance(pins, list) else ():
+                for pin in pins if isinstance(pins, list | tuple) else ():
                     release = pin.get("release") if isinstance(pin, dict) else None
                     uri = release.get("uri") if isinstance(release, dict) else None
                     if isinstance(uri, str) and uri.startswith(f"{SCHEME}{did}/"):

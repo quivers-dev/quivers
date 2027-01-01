@@ -80,6 +80,7 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
     parse_manifest,
+    read_manifest,
     with_member_workspaces,
 )
 from quivers.packages.atindex import PublishedVersion, Publisher
