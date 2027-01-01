@@ -20,6 +20,7 @@ from quivers.packages.interface import PackageInterface
 from quivers.packages.lenses import DependencyLens
 from quivers.packages.release import (
     LENS_DIRECTORY,
+    ComparedVersion,
     bump,
     lens_file,
     package_version_interface,
@@ -408,4 +409,4 @@ def test_bump_refuses_a_manifest_version_that_understates_the_change(
         package_manifest("lib", "1.0.1", modules=MODULES), encoding="utf-8"
     )
     with pytest.raises(BumpError, match="lib 1.0.1 understates the change"):
-        bump(new, old, cache_at(tmp_path))
+        bump(new, ComparedVersion(directory=str(old)), cache_at(tmp_path))

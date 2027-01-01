@@ -351,11 +351,10 @@ def test_a_package_moves_between_workspaces_of_one_account(
         package_uri(ALICE, after),
     )
     assert [item.release.uri for item in claim.carried] == [old.uri]
-    (found,) = successions(package_uri(ALICE, after), ProvenanceView(), TRUST)
-    assert (found.predecessor, found.successor) == (
-        package_uri(ALICE, before),
-        package_uri(ALICE, after),
-    )
+    ends = (package_uri(ALICE, before), package_uri(ALICE, after))
+    for start in ends:
+        (found,) = successions(start, ProvenanceView(), TRUST)
+        assert (found.predecessor, found.successor) == ends
     assert successions(NEW, ProvenanceView(), TRUST) == ()
     unrelated = Publisher(network.repository(ALICE)).version(
         TIMECOURSE, Version.parse("0.1.0")

@@ -31,8 +31,15 @@ from quivers.packages.atnames import (  # noqa: E402
     package_uri,
 )
 from quivers.packages.atrepo import actor_of  # noqa: E402
+from quivers.packages.derivation_lens import (  # noqa: E402
+    DerivationRelease,
+    TargetDependency,
+)
+from quivers.packages.derivation_migration import granting_index  # noqa: E402
 from quivers.packages.index import PackageIndexError  # noqa: E402
+from quivers.packages.manifest import parse_manifest  # noqa: E402
 from quivers.packages.release import ReleaseError, grant  # noqa: E402
+from quivers.packages.versions import Version  # noqa: E402
 
 from tests.packages._network import (  # noqa: E402
     ALICE,
@@ -271,3 +278,39 @@ def test_a_yanked_package_has_nothing_to_review(network: FakeNetwork) -> None:
     )
     reviews = pending_reviews(network.repository(INDEX_DID), network.repository(ALICE))
     assert not list(reviews)
+
+
+def test_a_migrated_dependency_is_named_by_the_index_that_grants_its_workspace(
+    network: FakeNetwork,
+) -> None:
+    """A target whose workspace is granted depends on the index, named whole."""
+    name = PackageName(member="worlds", workspace="logics")
+    published = publish_version(network, ALICE, name, "0.1.0")
+    release = DerivationRelease(
+        uri=published.uri,
+        cid=published.cid,
+        name="worlds",
+        version=Version.parse("0.1.0"),
+    )
+    manifest = parse_manifest(
+        '[package]\nname = "app"\nversion = "0.1.0"\n\n'
+        '[indexes]\nlab = "at://index.test"\n'
+    )
+    release_workspace(network, ALICE, "logics", "0.1.0", {"worlds": "0.1.0"})
+    assert granting_index(manifest, release) == ""
+    grant(
+        "at://index.test",
+        "@alice.test/logics",
+        workspace=True,
+        repository=network.repository(INDEX_DID),
+    )
+    assert granting_index(manifest, release) == "lab"
+    target = TargetDependency(
+        name="worlds", version=release.version, publisher=ALICE, workspace="logics"
+    )
+    assert target.fields()["package"] == f"@{ALICE}/logics/worlds"
+    assert target.with_(index="lab").fields() == {
+        "version": "0.1.0",
+        "package": "logics/worlds",
+        "index": "lab",
+    }

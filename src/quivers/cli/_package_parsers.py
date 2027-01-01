@@ -94,7 +94,11 @@ def add_package_parsers(
     yank = sub.add_parser(
         "yank", help="Change the availability of a published version."
     )
-    yank.add_argument("dependency", metavar="NAME@VERSION")
+    yank.add_argument(
+        "dependency",
+        metavar="[WORKSPACE/]NAME@VERSION",
+        help="The published version.",
+    )
     yank.add_argument(
         "--publisher", metavar="AT_URL", help="Publisher's atproto account."
     )
@@ -241,7 +245,9 @@ def add_package_parsers(
         "metadata", help="Edit a published package's catalog entry."
     )
     metadata.add_argument(
-        "name", metavar="NAME", help="Package owned by the signed-in account."
+        "name",
+        metavar="[WORKSPACE/]NAME",
+        help="Package owned by the signed-in account.",
     )
     metadata.add_argument(
         "--description",

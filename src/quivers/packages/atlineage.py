@@ -1211,11 +1211,30 @@ class MatchedPair:
     def _claims_about(
         self, publication: str, view: ProvenanceView, trusted: tuple[str, ...]
     ) -> list[SuccessionClaim]:
+        """Every succession claim that names a publication and can be found from it.
+
+        These are its own account's claims, and the claims its account endorses
+        or a trusted index attests to.
+
+        Parameters
+        ----------
+        publication : str
+            A package or workspace record's AT-URI.
+        view : ProvenanceView
+            The records.
+        trusted : tuple[str, ...]
+            The DIDs of the trusted indexes.
+
+        Returns
+        -------
+        list[SuccessionClaim]
+            The claims, in any state; one found twice is listed twice.
+        """
         did = did_of(publication)
         found = [
             claim
             for claim in view.succession_claims(did)
-            if claim.successor.uri == publication
+            if publication in (claim.predecessor.uri, claim.successor.uri)
         ]
         subjects = {
             item.subject.uri

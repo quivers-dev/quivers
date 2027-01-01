@@ -1014,19 +1014,38 @@ def release_order(
     )
     order: set[ReleasePair] = set()
     done: set[str] = set()
+    heads: dict[str, str] = {}
+
+    def head(publication: str) -> str:
+        """The newest publication of a package, a compared dependency's too.
+
+        Parameters
+        ----------
+        publication : str
+            The package record's AT-URI.
+
+        Returns
+        -------
+        str
+            The AT-URI of its lineage's head.
+        """
+        if publication not in heads:
+            found = lineages(successions(publication, view, trusted))
+            lineage = lineage_of(publication, found)
+            heads.update(dict.fromkeys(lineage.publications, lineage.head))
+        return heads[publication]
+
     for publication in publications:
         if publication in done:
             continue
-        found = lineages(successions(publication, view, trusted))
-        lineage = lineage_of(publication, found)
-        heads = {item.publications[-1]: item.head for item in found}
-        for item in found:
-            heads.update({member: item.head for member in item.publications})
+        lineage = lineage_of(
+            publication, lineages(successions(publication, view, trusted))
+        )
         done.update(lineage.publications)
         joined = lineage_releases(
             lineage,
             {uri: view.releases(uri) for uri in lineage.publications},
-            lambda uri: heads.get(uri, uri),
+            head,
         )
         order |= lineage_order(joined)
     return frozenset(order)

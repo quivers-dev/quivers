@@ -117,10 +117,12 @@ def test_bump_compares_against_the_root_layout_release(
     path (``packages/x`` did not exist at ``x/v0.3.0``), or resolving a
     published release by anything but its record's commit and subdir.
     """
-    directory = previous_version(moved.package, against, moved.cache)
+    compared = previous_version(moved.package, against, moved.cache)
+    assert (compared.entry is not None) == (against != "x/v0.3.0")
+    directory = Path(compared.directory)
     assert (directory / "x" / "lib.qvr").read_text() == OLD
     assert read_manifest(directory).version == Version.parse("0.3.0")
-    diff = bump(moved.package, directory, moved.cache, emit_lens=False)
+    diff = bump(moved.package, compared, moved.cache, emit_lens=False)
     assert diff.old_version == Version.parse("0.3.0")
     assert diff.level == "minor"
     assert [(change.category, change.symbol) for change in diff.changes] == [
@@ -200,5 +202,5 @@ def test_the_package_at_its_own_place_wins_over_another_of_the_name(
         {"x.lib": OLD},
     )
     commit_all(moved.working, "vendor a copy", tag="vendored")
-    directory = previous_version(moved.package, "vendored", moved.cache)
+    directory = Path(previous_version(moved.package, "vendored", moved.cache).directory)
     assert read_manifest(directory).version == Version.parse("0.4.0")

@@ -1,25 +1,25 @@
-"""Worked example: consolidating five packages into one workspace repository.
+"""Worked example: gathering five packages into one workspace.
 
 One publisher releases ``grammar``, ``categorial``, ``ccg``, ``mg``, and
 ``tlg`` from five repositories, each granted by the index; ``ccg`` and
-``tlg`` depend on ``categorial`` and ``grammar`` by index name. The
-packages then move into one repository that also holds a workspace. No
-identity changes: the publisher, the names, and every version record stay,
-so the move needs no succession and no derivation. The steps, in order:
+``tlg`` depend on ``categorial`` and ``grammar``. The packages then move into
+one repository that holds the workspace ``grammars``, and are named
+``grammars/<name>`` from there on. The steps, in order:
 
 1. the consolidated repository holds the five members and a
    ``qvr-workspace.toml``, with member tags ``<name>/v<version>``;
-2. a lockfile written against the old repositories keeps building;
-3. each package's metadata names the consolidated repository as its source;
-4. the workspace release ``grammars`` 0.1.0 pins the existing 0.3.0 records,
-   accepted because each member directory builds to the same content;
-5. a ``gathered`` workspace claim relates the five 0.3.0 releases to it,
-   established with no endorsement since one account wrote everything;
-6. ``grammar`` 0.4.0 is published from the consolidated repository and
-   checked against 0.3.0 from the old one, and the workspace's next release
-   states that member change;
-7. a dependent may replace its five dependencies with one ``[workspaces]``
-   entry and selects the same releases.
+2. a lockfile written against the five packages keeps building;
+3. each member is published at 0.3.0 with the content its package had, and a
+   succession says the package moved into the workspace, established without an
+   endorsement since one account publishes both;
+4. the workspace release 0.1.0 pins the members, and the index grants the
+   workspace its name;
+5. a ``gathered`` workspace claim relates the five packages' 0.3.0 releases to
+   it, each continued by its succession;
+6. ``grammars/grammar`` 0.4.0 is checked against 0.3.0, and the workspace's
+   next release states that member change;
+7. a dependent of the workspace selects the members, and one that still names a
+   package by the name the index granted it reaches the same member.
 
 Each step asserts what its mutation would break.
 """
@@ -34,9 +34,9 @@ import pytest
 pytest.importorskip("lairs.atproto")
 
 from quivers.packages._workspace_release import publish_workspace  # noqa: E402
-from quivers.packages.atindex import Publisher  # noqa: E402
-from quivers.packages.atlineage import ProvenanceView  # noqa: E402
-from quivers.packages.atnames import COLLECTION, METADATA_COLLECTION  # noqa: E402
+from quivers.packages.atindex import Publisher, record_key  # noqa: E402
+from quivers.packages.atlineage import ProvenanceView, claim_succession  # noqa: E402
+from quivers.packages.atnames import COLLECTION, PackageName, package_uri  # noqa: E402
 from quivers.packages.atprovenance import (  # noqa: E402
     publish_workspace_derivation,
     workspace_establishment,
@@ -44,7 +44,6 @@ from quivers.packages.atprovenance import (  # noqa: E402
 from quivers.packages.atrepo import JsonObject  # noqa: E402
 from quivers.packages.bump import BumpError  # noqa: E402
 from quivers.packages.lineage import StrongRef  # noqa: E402
-from quivers.packages.metadata import write_package_metadata  # noqa: E402
 from quivers.packages.release import grant, publish_record  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import Workspace  # noqa: E402
@@ -67,11 +66,10 @@ from tests.packages._support import (  # noqa: E402
 )
 
 PUBLISHER = "alice.test"
-DEVELOPED_IN = "https://github.com/quivers-dev/grammars"
 NAMES = ("grammar", "categorial", "ccg", "mg", "tlg")
 RELEASE_COLLECTION = "dev.quivers.workspace.release"
 INDEXES = f'default = "{INDEX}"\n'
-ON_INDEX = 'categorial = "0.3.0"\ngrammar = "0.3.0"\n'
+NEEDED = ("categorial", "grammar")
 
 SOURCES = {
     "grammar": """export define unit() : Real !{} =
@@ -128,12 +126,18 @@ def network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakeNet
     yield from fake_network(monkeypatch, tmp_path)
 
 
-def _dependencies(name: str) -> str:
-    return ON_INDEX if name in ("ccg", "tlg") else ""
-
-
-def _manifest(name: str, version: str = "0.3.0") -> str:
-    return package_manifest(name, version, _dependencies(name), INDEXES)
+def _manifest(name: str, version: str = "0.3.0", *, member: bool = False) -> str:
+    """A package's manifest, alone or as a member of the workspace."""
+    declared = (
+        '{{ version = "0.3.0", package = "@alice.test/grammars/{}" }}'
+        if member
+        else '"0.3.0"'
+    )
+    dependencies = "".join(
+        f"{needed} = {declared.format(needed)}\n"
+        for needed in (NEEDED if name in ("ccg", "tlg") else ())
+    )
+    return package_manifest(name, version, dependencies, INDEXES)
 
 
 class Repositories:
@@ -172,12 +176,12 @@ class Repositories:
         for name in NAMES:
             write_package(
                 self.root / "packages" / name,
-                _manifest(name),
+                _manifest(name, member=True),
                 {f"{name}.lib": SOURCES[name]},
             )
         listed = ", ".join(f'"packages/{name}"' for name in NAMES)
         (self.root / "qvr-workspace.toml").write_text(
-            f"[workspace]\nmembers = [{listed}]\n", encoding="utf-8"
+            f'[workspace]\nname = "grammars"\nmembers = [{listed}]\n', encoding="utf-8"
         )
         commit_all(self.root, "consolidate the grammar packages", tag="v0.1.0")
         for name in NAMES:
@@ -186,20 +190,24 @@ class Repositories:
         git(self.root, "push", "--tags", str(self.bare))
 
     def publish_member(self, name: str, version: str, source: str) -> None:
-        """Publish a member version from the consolidated repository."""
+        """Tag and publish a changed member version."""
         write_package(
             self.root / "packages" / name,
-            _manifest(name, version),
+            _manifest(name, version, member=True),
             {f"{name}.lib": source},
         )
         tag = f"{name}/v{version}"
         commit_all(self.root, tag, tag=tag)
         push(self.root, self.bare)
         git(self.root, "push", "--tags", str(self.bare))
+        self.publish_tagged(name, version)
+
+    def publish_tagged(self, name: str, version: str) -> None:
+        """Publish a member version at its tag in the consolidated repository."""
         publish_record(
             f"at://{ALICE}",
             self.url,
-            tag,
+            f"{name}/v{version}",
             self.cache,
             repository=self.network.repository(ALICE),
             subdir=f"packages/{name}",
@@ -209,7 +217,6 @@ class Repositories:
         """Publish a release of the ``grammars`` workspace."""
         return publish_workspace(
             self.network.repository(ALICE),
-            "grammars",
             Version.parse(version),
             self.url,
             tag,
@@ -244,8 +251,12 @@ def _dependent(
     )
 
 
-def _record(network: FakeNetwork, name: str, version: str) -> StrongRef:
-    key = f"{name}:{version}"
+def _record(
+    network: FakeNetwork, name: str, version: str, workspace: str = ""
+) -> StrongRef:
+    key = record_key(
+        PackageName(member=name, workspace=workspace), Version.parse(version)
+    )
     return StrongRef(
         uri=f"at://{ALICE}/{COLLECTION}/{key}", cid=network.cid(ALICE, COLLECTION, key)
     )
@@ -262,32 +273,31 @@ def test_consolidating_the_grammar_packages(
     assert {name: pinned[name] for name in NAMES} == {
         name: _record(network, name, "0.3.0").cid for name in NAMES
     }
-    records = set(network.keys(ALICE, COLLECTION))
 
     # 1. The consolidated repository, with member tags for the old versions.
     repositories.consolidate()
     tags = git(repositories.root, "tag", "--list").split()
     assert {"v0.1.0", *(f"{name}/v0.3.0" for name in NAMES)} <= set(tags)
 
-    # 2. No identity change: every record stays and the old lock still builds.
-    assert set(network.keys(ALICE, COLLECTION)) == records
+    # 2. Nothing that names the five packages changes.
     rebuilt, _modules = before.build()
     assert rebuilt == locked
 
-    # 3. Each package names the repository new versions come from.
+    # 3. Each package moves into the workspace, its 0.3.0 content unchanged.
+    repository = network.repository(ALICE)
     for name in NAMES:
-        write_package_metadata(
-            network.repository(ALICE),
-            name,
-            description=None,
-            tags=None,
-            cache=cache_at(tmp_path, "metadata"),
-            source=DEVELOPED_IN,
+        repositories.publish_tagged(name, "0.3.0")
+        old = _record(network, name, "0.3.0")
+        claim_succession(
+            repository,
+            ProvenanceView(),
+            package_uri(ALICE, PackageName(member=name)),
+            package_uri(ALICE, PackageName(member=name, workspace="grammars")),
+            republished={old.uri: _record(network, name, "0.3.0", "grammars")},
         )
-        assert network.value(ALICE, METADATA_COLLECTION, name)["source"] == DEVELOPED_IN
+    records = set(network.keys(ALICE, COLLECTION))
 
-    # 4. The workspace pins the existing 0.3.0 records: each member directory
-    # builds to their content, so no package version is published.
+    # 4. The workspace pins those records, and no other version is published.
     result = repositories.release_workspace("0.1.0", "v0.1.0")
     assert set(network.keys(ALICE, COLLECTION)) == records
     members = result["members"]
@@ -300,36 +310,42 @@ def test_consolidating_the_grammar_packages(
         uri, cid = release["uri"], release["cid"]
         assert isinstance(uri, str) and isinstance(cid, str)
         released[uri] = cid
-    assert released == {
-        _record(network, name, "0.3.0").uri: _record(network, name, "0.3.0").cid
-        for name in NAMES
-    }
+    pinned_members = [_record(network, name, "0.3.0", "grammars") for name in NAMES]
+    assert released == {record.uri: record.cid for record in pinned_members}
+    grant(
+        INDEX,
+        f"@{PUBLISHER}/grammars",
+        workspace=True,
+        repository=network.repository(INDEX_DID),
+    )
 
-    # 5. A gathered claim: one account, so no witness and no endorsement.
+    # 5. A gathered claim: one account, so no endorsement is missing.
     view = ProvenanceView()
     workspace_release = StrongRef(
         uri=f"at://{ALICE}/{RELEASE_COLLECTION}/grammars:0.1.0",
         cid=network.cid(ALICE, RELEASE_COLLECTION, "grammars:0.1.0"),
     )
     claim = publish_workspace_derivation(
-        network.repository(ALICE),
+        repository,
         view,
         "gathered",
         [_record(network, name, "0.3.0") for name in NAMES],
         workspace_release,
         trust=(INDEX_DID,),
     )
+    assert {edge.via for edge in claim.members or ()} == {"lineage"}
     established = workspace_establishment(view, claim.claim.uri, (INDEX_DID,))
     assert established.state == "established"
     assert established.missing == ()
 
-    # 6. grammar 0.4.0 from the consolidated repository is compared with 0.3.0
-    # from the old one: dropping ``spare`` is breaking, so 0.3.1 is refused.
+    # 6. Dropping ``spare`` from grammars/grammar is breaking, so 0.3.1 is refused.
     with pytest.raises(BumpError):
         repositories.publish_member("grammar", "0.3.1", GRAMMAR_NEXT)
-    assert "grammar:0.3.1" not in network.keys(ALICE, COLLECTION)
+    assert "grammars.grammar:0.3.1" not in network.keys(ALICE, COLLECTION)
     repositories.publish_member("grammar", "0.4.0", GRAMMAR_NEXT)
-    entry = Publisher.open(ALICE).entry("grammar", Version.parse("0.4.0"))
+    entry = Publisher.open(ALICE).entry(
+        PackageName(member="grammar", workspace="grammars"), Version.parse("0.4.0")
+    )
     assert (entry.url, entry.subdir) == (repositories.url, "packages/grammar")
     # The workspace's next release states the member change: grammar left
     # its compatibility line, so the workspace leaves its line too.
@@ -341,17 +357,21 @@ def test_consolidating_the_grammar_packages(
     changed = repositories.release_workspace("0.2.0", "v0.2.0")
     assert changed["change"] == "major"
 
-    # 7. A dependent may depend on the workspace instead; with the 0.1.0
-    # release it selects the same five records the individual lock pinned.
+    # 7. Depending on the workspace, or on the packages by their granted names,
+    # selects the five members the 0.1.0 release pins.
     workspaces = (
         '[workspaces]\ngrammars = { version = "0.1.0", workspace = '
         f'"@{PUBLISHER}/grammars" }}\n'
     )
     after = Workspace(_dependent(tmp_path, "gathered", "", workspaces)).lock()
-    assert {
-        package.name: package.record
-        for package in after.packages
-        if package.name in NAMES
-    } == {name: _record(network, name, "0.3.0").cid for name in NAMES}
     (selected,) = after.workspaces
     assert selected.version == Version.parse("0.1.0")
+    renamed = Workspace(_dependent(tmp_path, "renamed", individually)).lock()
+    for lock in (after, renamed):
+        assert {
+            package.name: package.record
+            for package in lock.packages
+            if package.name in NAMES
+        } == {
+            name: record.cid for name, record in zip(NAMES, pinned_members, strict=True)
+        }
