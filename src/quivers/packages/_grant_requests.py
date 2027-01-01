@@ -9,11 +9,16 @@ from datetime import UTC, datetime
 import didactic.api as dx
 
 from quivers.packages import atindex
-from quivers.packages.atnames import ENTRY_COLLECTION, package_uri, split_package_uri
+from quivers.packages.atnames import (
+    ENTRY_COLLECTION,
+    REQUEST_COLLECTION as REQUEST,
+    PackageName,
+    package_uri,
+    parse_package_name,
+    split_package_uri,
+)
 from quivers.packages.atrepo import JsonObject, RecordRepository, StoredRecord
 from quivers.packages.index import PackageIndexError
-
-REQUEST = "dev.quivers.package.grantRequest"
 
 
 class Review(dx.Model):
@@ -35,7 +40,7 @@ def _key(index: str, package: str) -> str:
 
 
 def _published(
-    publisher: atindex.Publisher, name: str
+    publisher: atindex.Publisher, name: PackageName
 ) -> tuple[atindex.PublishedPackage, str] | None:
     package = publisher.package(name)
     versions = publisher.available(name)
@@ -49,14 +54,14 @@ def request_grant(url: str, name: str) -> str:
     """Record one request per index and package, signed by the publisher."""
     index = atindex.connect_repository(url)
     owner = atindex.connect_owned_repository()
-    uri = package_uri(owner.did, name)
     try:
-        split_package_uri(uri)
+        named = parse_package_name(name)
     except ValueError as error:
-        raise PackageIndexError(f"invalid package name {name!r}") from error
-    if index.get_record(ENTRY_COLLECTION, name) is not None:
+        raise PackageIndexError(f"invalid package name {name!r}: {error}") from error
+    uri = package_uri(owner.did, named)
+    if index.get_record(ENTRY_COLLECTION, named.key()) is not None:
         raise PackageIndexError(f"{url} already grants {name}")
-    found = _published(atindex.Publisher(owner), name)
+    found = _published(atindex.Publisher(owner), named)
     if found is None:
         raise PackageIndexError(f"{name} needs an available release before review")
     package, _ = found
@@ -84,7 +89,7 @@ def request_grant(url: str, name: str) -> str:
 
 def _candidate(
     record: StoredRecord, index: str, publisher: str
-) -> tuple[str, str] | None:
+) -> tuple[PackageName, str] | None:
     value = record.value
     if (
         not isinstance(value, dict)
@@ -119,17 +124,17 @@ def pending_reviews(
         candidate = _candidate(record, index.did, owner.did)
         if candidate is None:
             continue
-        name, cid = candidate
-        if index.get_record(ENTRY_COLLECTION, name) is not None:
+        named, cid = candidate
+        if index.get_record(ENTRY_COLLECTION, named.key()) is not None:
             continue
-        found = _published(publisher, name)
+        found = _published(publisher, named)
         if found is None or found[0].cid != cid:
             continue
         _, version = found
         yield Review(
             index=index.did,
             publisher=owner.did,
-            name=name,
+            name=named.render(),
             version=version,
         )
 

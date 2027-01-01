@@ -33,6 +33,7 @@ from quivers.packages.atnames import (
     COLLECTION,
     DERIVATION_COLLECTION,
     PACKAGE_COLLECTION,
+    parse_package_name,
     SUCCESSION_COLLECTION,
     WORKSPACE_COLLECTION,
     WORKSPACE_DERIVATION_COLLECTION,
@@ -147,7 +148,7 @@ class ReleaseName(dx.Model):
         return record_uri(
             self.publisher,
             self.collection,
-            record_key(self.name, Version.parse(self.version)),
+            record_key(parse_package_name(self.name), Version.parse(self.version)),
         )
 
 
@@ -921,7 +922,9 @@ class ClaimResolution:
         if uri not in self.interfaces:
             release = published_release(self.public, uri)
             publisher = atindex.Publisher(self.public.repository(name.publisher))
-            if release.entry.version not in publisher.available(name.name):
+            if release.entry.version not in publisher.available(
+                parse_package_name(name.name)
+            ):
                 raise CiError(f"{uri} is yanked")
             self.interfaces[uri] = release_interface(release, self.cache)
         return self.interfaces[uri]

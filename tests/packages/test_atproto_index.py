@@ -43,11 +43,10 @@ from quivers.packages.atnames import (  # noqa: E402
     GRANT_STATUSES,
     METADATA_COLLECTION,
     PACKAGE_COLLECTION,
+    PackageName,
     grant_status,
     is_actor,
     package_uri,
-    parse_package_reference,
-    split_package_uri,
 )
 from quivers.packages.atrepo import (  # noqa: E402
     JsonObject,
@@ -109,6 +108,7 @@ from tests.packages._support import (  # noqa: E402
     write_package,
 )
 
+WORLDS_NAME = PackageName(member="worlds")
 WORLDS_URI = f"at://{ALICE}/{PACKAGE_COLLECTION}/worlds"
 BOB_WORLDS_URI = f"at://{BOB}/{PACKAGE_COLLECTION}/worlds"
 
@@ -268,32 +268,20 @@ _DATA = (
 )
 
 _WORLDS_PACKAGE = PublishedPackage(
-    name="worlds",
+    name=WORLDS_NAME,
     uri=WORLDS_URI,
     cid=content_cid({"package": "worlds"}),
     source="https://example.org/w.git",
 )
 
 _LOGIC = IndexRequirement(
-    name="logic", minimum=Version.parse("1.0.0"), package=package_uri(BOB, "logic")
+    name="logic",
+    minimum=Version.parse("1.0.0"),
+    package=package_uri(BOB, PackageName(member="logic")),
 )
 
 
-def test_package_references_and_uris_name_a_publisher_and_a_package() -> None:
-    assert parse_package_reference("@alice.test/worlds") == ("alice.test", "worlds")
-    assert parse_package_reference(f"@{ALICE}/worlds") == (ALICE, "worlds")
-    for bad in ("alice.test/worlds", "@alice/worlds", "@alice.test/Worlds", "@/w"):
-        with pytest.raises(ValueError, match="not a package reference"):
-            parse_package_reference(bad)
-    assert package_uri(ALICE, "worlds") == WORLDS_URI
-    assert split_package_uri(WORLDS_URI) == (ALICE, "worlds")
-    for bad in (
-        f"at://alice.test/{PACKAGE_COLLECTION}/worlds",
-        f"at://{ALICE}/{COLLECTION}/worlds",
-        f"at://{ALICE}/{PACKAGE_COLLECTION}/Worlds",
-    ):
-        with pytest.raises(ValueError, match="not a package's AT-URI"):
-            split_package_uri(bad)
+def test_an_account_url_names_the_account_alone() -> None:
     assert actor_of(f"at://{ALICE}") == ALICE
     assert actor_of("at://alice.test/") == "alice.test"
     with pytest.raises(PackageIndexError, match="naming the account alone"):
@@ -354,21 +342,21 @@ def test_a_version_record_round_trips_an_entry_naming_dependencies_by_uri() -> N
     unnamed = entry.with_(dependencies=(_LOGIC.with_(package=""),))
     with pytest.raises(PackageIndexError, match="without its package's AT-URI"):
         entry_record(unnamed, package=_WORLDS_PACKAGE)
-    assert record_key("worlds", entry.version) == "worlds:1.2.0"
-    assert is_valid_rkey(record_key("my_pkg2", entry.version))
+    assert record_key(WORLDS_NAME, entry.version) == "worlds:1.2.0"
+    assert is_valid_rkey(record_key(PackageName(member="my_pkg2"), entry.version))
 
 
 def test_a_grant_gives_a_package_its_own_name() -> None:
-    granted = Grant(name="worlds", package=WORLDS_URI, status="deprecated")
+    granted = Grant(name="worlds", subject=WORLDS_URI, status="deprecated")
     value = grant_record(granted)
     assert value["$type"] == ENTRY_COLLECTION
-    assert parse_grant(value, where="t") == granted
+    assert parse_grant(value, where="t", kind="package") == granted
     with pytest.raises(PackageIndexError, match="grants planets to"):
-        parse_grant({**value, "name": "planets"}, where="t")
+        parse_grant({**value, "name": "planets"}, where="t", kind="package")
     with pytest.raises(PackageIndexError, match="status 'retired' is not one of"):
-        parse_grant({**value, "status": "retired"}, where="t")
+        parse_grant({**value, "status": "retired"}, where="t", kind="package")
     with pytest.raises(PackageIndexError, match="a app.bsky.feed.post record"):
-        parse_grant({**value, "$type": "app.bsky.feed.post"}, where="t")
+        parse_grant({**value, "$type": "app.bsky.feed.post"}, where="t", kind="package")
 
 
 def test_publishing_writes_the_package_record_then_a_record_per_version(
@@ -390,11 +378,11 @@ def test_publishing_writes_the_package_record_then_a_record_per_version(
     assert network.cid(ALICE, PACKAGE_COLLECTION, "worlds") == package_cid
     publisher = Publisher.open("alice.test")
     assert publisher.did == ALICE
-    assert publisher.versions("worlds") == (
+    assert publisher.versions(WORLDS_NAME) == (
         Version.parse("1.0.0"),
         Version.parse("1.1.0"),
     )
-    published = publisher.version("worlds", Version.parse("1.1.0"))
+    published = publisher.version(WORLDS_NAME, Version.parse("1.1.0"))
     assert published.cid == network.cid(ALICE, COLLECTION, "worlds:1.1.0")
 
 
@@ -421,10 +409,10 @@ def test_two_publishers_each_own_their_package_of_one_name(
 ) -> None:
     _publish_worlds(network, tmp_path)
     _publish_worlds(network, tmp_path, publisher=BOB)
-    assert Publisher.open(ALICE).versions("worlds") == (Version.parse("1.0.0"),)
-    assert Publisher.open(BOB).versions("worlds") == (Version.parse("1.0.0"),)
-    alice = Publisher.open(ALICE).package("worlds")
-    bob = Publisher.open(BOB).package("worlds")
+    assert Publisher.open(ALICE).versions(WORLDS_NAME) == (Version.parse("1.0.0"),)
+    assert Publisher.open(BOB).versions(WORLDS_NAME) == (Version.parse("1.0.0"),)
+    alice = Publisher.open(ALICE).package(WORLDS_NAME)
+    bob = Publisher.open(BOB).package(WORLDS_NAME)
     assert alice is not None and bob is not None
     assert (alice.uri, bob.uri) == (WORLDS_URI, BOB_WORLDS_URI)
 
@@ -692,7 +680,7 @@ def test_granting_needs_a_published_package_and_replaces_the_name(
     uri = _grant(network, "@alice.test/worlds")
     assert uri == f"at://{INDEX_DID}/{ENTRY_COLLECTION}/worlds"
     index = AtprotoIndex.open("main", INDEX)
-    assert index.grant("worlds") == Grant(name="worlds", package=WORLDS_URI)
+    assert index.grant("worlds") == Grant(name="worlds", subject=WORLDS_URI)
     _grant(network, "@alice.test/worlds", "deprecated")
     assert index.grant("worlds").status == "deprecated"
     with pytest.raises(PackageIndexError, match="grants no planets"):
@@ -720,7 +708,7 @@ def test_listing_pages_through_every_version(
                 package=_WORLDS_PACKAGE,
             ),
         )
-    assert [item.render() for item in Publisher.open(ALICE).versions("worlds")] == [
+    assert [item.render() for item in Publisher.open(ALICE).versions(WORLDS_NAME)] == [
         "1.0.0",
         "1.1.0",
         "2.0.0",
@@ -872,14 +860,14 @@ def test_records_validate_against_lexicons() -> None:
     assert value["dependencies"] and value["data"]
     assert_valid(COLLECTION, value)
     assert (
-        package_record("worlds", "https://example.org/w.git")["registry"]
+        package_record(WORLDS_NAME, "https://example.org/w.git")["registry"]
         == "https://quivers.dev/packages/"
     )
     assert_valid(
-        PACKAGE_COLLECTION, package_record("worlds", "https://example.org/w.git")
+        PACKAGE_COLLECTION, package_record(WORLDS_NAME, "https://example.org/w.git")
     )
     assert_valid(
-        ENTRY_COLLECTION, grant_record(Grant(name="worlds", package=WORLDS_URI))
+        ENTRY_COLLECTION, grant_record(Grant(name="worlds", subject=WORLDS_URI))
     )
     entry_definition = definitions(ENTRY_COLLECTION)["main"]
     assert isinstance(entry_definition, dict)
@@ -994,7 +982,7 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert f"publisher  @{ALICE}/worlds" in info
     assert f"docs       {docs}" in info
     assert main(["yank", "worlds@1.1.0", "--undo"]) == 0
-    assert Publisher.open(ALICE).available("worlds")[-1] == Version.parse("1.1.0")
+    assert Publisher.open(ALICE).available(WORLDS_NAME)[-1] == Version.parse("1.1.0")
 
 
 def test_login_saves_tokens_without_the_app_password(
@@ -1040,7 +1028,7 @@ def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
     workspace = Workspace(_app(tmp_path, BY_HANDLE))
     original = workspace.lock()
     publisher = Publisher(network.repository(ALICE))
-    publisher.yank("worlds", Version.parse("1.0.0"), yanked=True)
+    publisher.yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=True)
     assert workspace.build()[0] == original
     with pytest.raises(ResolutionError, match=r"1\.0\.0.*is yanked"):
         workspace.lock()
@@ -1051,7 +1039,7 @@ def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
     pin = replacement.package("worlds")
     assert pin is not None and pin.version.render() == "1.1.0"
     publisher = Publisher(network.repository(ALICE))
-    publisher.yank("worlds", Version.parse("1.0.0"), yanked=False)
+    publisher.yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=False)
     assert workspace.build()[0] == replacement
 
 
@@ -1203,7 +1191,7 @@ def test_review_queue_verifies_ownership_identity_and_availability(
         assert not list(pending_reviews(index, owner))
     network.put(ALICE, REQUEST, key, record)
     assert len(list(pending_reviews(index, owner))) == 1
-    Publisher(owner).yank("worlds", Version.parse("1.0.0"), yanked=True)
+    Publisher(owner).yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=True)
     assert not list(pending_reviews(index, owner))
 
 

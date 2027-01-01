@@ -42,7 +42,15 @@ import didactic.api as dx
 from quivers.packages.atlineage import ProvenanceView, trust_set
 from quivers.packages.atprovenance import derivation_establishment, read_derivation
 from quivers.packages.atindex import AtprotoIndex, Publisher, record_key
-from quivers.packages.atnames import COLLECTION, SCHEME, package_uri
+from quivers.packages.atnames import (
+    COLLECTION,
+    SCHEME,
+    PackageName,
+    package_uri,
+    split_package_uri,
+    split_version_key,
+)
+from quivers.packages.lineage import rkey_of
 from quivers.packages.derivation_lens import (
     ComposedDerivation,
     DerivationDrop,
@@ -267,9 +275,13 @@ def _publisher_of(release: DerivationRelease) -> str:
     return release.uri.removeprefix(SCHEME).split("/", 1)[0]
 
 
+def _package_of(release: DerivationRelease) -> PackageName:
+    return split_version_key(rkey_of(release.uri))[0]
+
+
 def _version_uri(package: Package) -> str:
-    did = package.location.removeprefix(SCHEME).split("/", 1)[0]
-    return f"{SCHEME}{did}/{COLLECTION}/{record_key(package.name, package.version)}"
+    did, name = split_package_uri(package.location)
+    return f"{SCHEME}{did}/{COLLECTION}/{record_key(name, package.version)}"
 
 
 def release_entry(release: DerivationRelease) -> IndexEntry:
@@ -294,7 +306,7 @@ def release_entry(release: DerivationRelease) -> IndexEntry:
         If the record cannot be read.
     """
     published = Publisher.open(_publisher_of(release)).version(
-        release.name, release.version
+        _package_of(release), release.version
     )
     if (published.uri, published.cid) != (release.uri, release.cid):
         raise DerivationMigrationError(
@@ -456,7 +468,7 @@ def granting_index(manifest: Manifest, release: DerivationRelease) -> str:
         The first such index's name in ``[indexes]``, or empty when none
         grants it (actively) to that publication.
     """
-    publication = package_uri(_publisher_of(release), release.name)
+    publication = package_uri(_publisher_of(release), _package_of(release))
     for spec in manifest.indexes:
         if not spec.url.startswith(SCHEME):
             continue
@@ -464,7 +476,7 @@ def granting_index(manifest: Manifest, release: DerivationRelease) -> str:
             grant = AtprotoIndex.open(spec.name, spec.url).grant(release.name)
         except PackageIndexError:
             continue
-        if grant.package == publication and grant.status == "active":
+        if grant.subject == publication and grant.status == "active":
             return spec.name
     return ""
 

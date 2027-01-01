@@ -65,6 +65,7 @@ from quivers.packages.atnames import (
     COLLECTION,
     SCHEME,
     is_did,
+    PackageName,
     package_uri,
     split_package_uri,
 )
@@ -786,7 +787,9 @@ class Resolver:
             self._publishers[did] = found
         return found
 
-    def _published(self, did: str, name: str, version: Version) -> PublishedVersion:
+    def _published(
+        self, did: str, name: PackageName, version: Version
+    ) -> PublishedVersion:
         uri = f"{SCHEME}{did}/{COLLECTION}/{record_key(name, version)}"
         if self.cached_versions is not None:
             cached = self.cached_versions.get(uri)
@@ -957,33 +960,36 @@ class Resolver:
             self._lineage_releases[head] = found
         return found
 
-    def _lineage_versions(self, head: str, name: str) -> tuple[Version, ...]:
+    def _lineage_versions(self, head: str) -> tuple[Version, ...]:
         """Every version of a lineage, ascending."""
         found = self._releases(head)
         if found is not None:
             return tuple(item.version for item in found.versions)
-        did, _name = split_package_uri(head)
+        did, name = split_package_uri(head)
         return self._publisher(did).versions(name)
 
-    def _lineage_available(self, head: str, name: str) -> tuple[Version, ...]:
+    def _lineage_available(self, head: str) -> tuple[Version, ...]:
         """The versions of a lineage whose releases are not yanked."""
         found = self._releases(head)
         if found is None:
-            did, _name = split_package_uri(head)
+            did, name = split_package_uri(head)
             return self._publisher(did).available(name)
         return tuple(
             item.version
             for item in found.versions
-            if item.version in self._publisher(did_of(item.release.uri)).available(name)
+            if self._is_available(publication_of(item.release), item.version)
         )
 
-    def _lineage_version(
-        self, head: str, name: str, version: Version
-    ) -> LineageVersion:
+    def _is_available(self, publication: str, version: Version) -> bool:
+        """Whether a publication has a version and has not yanked it."""
+        did, name = split_package_uri(publication)
+        return version in self._publisher(did).available(name)
+
+    def _lineage_version(self, head: str, version: Version) -> LineageVersion:
         """One version of a lineage: its default release and any alternate."""
         found = self._releases(head)
         if found is None:
-            did, _name = split_package_uri(head)
+            did, name = split_package_uri(head)
             return LineageVersion(
                 version=version, release=self._published(did, name, version)
             )
@@ -1052,7 +1058,7 @@ class Resolver:
                     f"{who} depends on {name}, but {error}"
                 ) from error
             grant = LockedGrant(
-                index=url, name=name, package=found.package, status=found.status
+                index=url, name=name, package=found.subject, status=found.status
             )
         self._grants[key] = grant
         return grant.package
@@ -1137,7 +1143,10 @@ class Resolver:
                 minimum = source.minimum
             elif isinstance(source, PackageSource):
                 origin = self._atproto_origin(
-                    package_uri(self._did(source.publisher), dependency.name)
+                    package_uri(
+                        self._did(source.publisher),
+                        PackageName(member=dependency.name, workspace=source.workspace),
+                    )
                 )
                 minimum = source.minimum
             else:
@@ -1288,7 +1297,7 @@ class Resolver:
                 or self._retains_pin(name, origin, version)
             ):
                 continue
-            available = self._lineage_available(origin.lineage, name)
+            available = self._lineage_available(origin.lineage)
             if version in available:
                 continue
             replacement = next(
@@ -1330,9 +1339,11 @@ class Resolver:
         pinned = self.locked.package(node.name)
         if node.name == self.refresh:
             if node.origin.kind == "atproto":
-                versions = self._lineage_available(node.origin.lineage, node.name)
+                versions = self._lineage_available(node.origin.lineage)
             else:
-                versions = self._indexes[node.origin.location].versions(node.name)
+                versions = self._indexes[node.origin.location].versions(
+                    PackageName(member=node.name)
+                )
             candidates = [
                 version
                 for version in versions
@@ -1402,7 +1413,7 @@ class Resolver:
         assert minimum is not None
         if origin.kind == "atproto":
             versions = (
-                self._lineage_versions(origin.lineage, requirement.name)
+                self._lineage_versions(origin.lineage)
                 if self.cached_versions is None
                 else (minimum,)
             )
@@ -1423,13 +1434,11 @@ class Resolver:
                         self.sources.root_package().name,
                     )
                 )
-            entry = self._lineage_version(
-                origin.lineage, requirement.name, minimum
-            ).release.entry
+            entry = self._lineage_version(origin.lineage, minimum).release.entry
             node = Node(name=entry.name, version=entry.version, origin=origin)
             return node, _entry_manifest(entry), None
         index = self._indexes[origin.location]
-        versions = index.versions(requirement.name)
+        versions = index.versions(PackageName(member=requirement.name))
         if minimum not in versions:
             published = ", ".join(version.render() for version in versions)
             raise UnlistedVersion(
@@ -1446,7 +1455,7 @@ class Resolver:
                     self.sources.root_package().name,
                 ),
             )
-        entry = index.entry(requirement.name, minimum)
+        entry = index.entry(PackageName(member=requirement.name), minimum)
         node = Node(name=entry.name, version=entry.version, origin=origin)
         return node, _entry_manifest(entry), None
 
@@ -1486,11 +1495,11 @@ class Resolver:
         if node.origin.kind in ("index", "atproto"):
             if node.origin.kind == "atproto":
                 entry = self._lineage_version(
-                    node.origin.lineage, node.name, node.version
+                    node.origin.lineage, node.version
                 ).release.entry
             else:
                 entry = self._indexes[node.origin.location].entry(
-                    node.name, node.version
+                    PackageName(member=node.name), node.version
                 )
             found: list[Requirement] = []
             for dependency in entry.dependencies:
@@ -1759,7 +1768,7 @@ class Resolver:
                     ),
                 )
             elif origin.kind == "atproto":
-                item = self._lineage_version(origin.lineage, name, version)
+                item = self._lineage_version(origin.lineage, version)
                 published = item.release
                 kept = self.prior.package(name) if self.prior is not None else None
                 if (
@@ -1772,9 +1781,7 @@ class Resolver:
                 reached[origin.lineage] = publication
                 if not self._retains_pin(
                     name, origin, version
-                ) and version not in self._publisher(did_of(publication)).available(
-                    name
-                ):
+                ) and not self._is_available(publication, version):
                     raise ResolutionError(
                         f"{name} {version.render()} from {publication} is yanked. "
                         "Choose an available version."
@@ -1808,7 +1815,7 @@ class Resolver:
                 )
             else:
                 index = self._indexes[origin.location]
-                entry = index.entry(name, version)
+                entry = index.entry(PackageName(member=name), version)
                 check_runtime(entry)
                 if (
                     self.strict_pins

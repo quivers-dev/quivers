@@ -24,8 +24,9 @@ from quivers.packages.atindex import Publisher
 from quivers.packages.atnames import (
     METADATA_COLLECTION,
     is_did,
+    PackageName,
     package_uri,
-    split_package_uri,
+    parse_package_name,
 )
 from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
 from quivers.packages.git import GitCache
@@ -203,7 +204,7 @@ def _examples(names: Sequence[str]) -> tuple[str, ...]:
         raise PackageIndexError(f"the examples list {error}") from error
 
 
-def _shown_version(publisher: Publisher, name: str, uri: str) -> Version:
+def _shown_version(publisher: Publisher, name: PackageName, uri: str) -> Version:
     """The release the index shows by default: the newest available one."""
     if publisher.package(name) is None:
         raise PackageIndexError(f"{uri} has no published version")
@@ -297,11 +298,12 @@ def write_package_metadata(
     GitError
         If the shown release's commit cannot be read.
     """
-    uri = package_uri(repository.did, name)
     try:
-        split_package_uri(uri)
+        package = parse_package_name(name)
     except ValueError as error:
-        raise PackageIndexError(f"invalid package name {name!r}") from error
+        raise PackageIndexError(f"invalid package name {name!r}: {error}") from error
+    uri = package_uri(repository.did, package)
+    key = package.key()
     if description is None and tags is None and source is None and examples is None:
         raise PackageIndexError(
             "specify a description, tags, a source, examples, or several"
@@ -313,15 +315,15 @@ def write_package_metadata(
     names = _examples(examples) if examples is not None else None
     records = _tag_records(tags) if tags is not None else None
     publisher = Publisher(repository)
-    shown = _shown_version(publisher, name, uri)
+    shown = _shown_version(publisher, package, uri)
     if description is not None or names is not None:
         _check_against(
-            release_catalog(publisher.entry(name, shown), cache),
+            release_catalog(publisher.entry(package, shown), cache),
             description=description,
             examples=names,
         )
 
-    existing = repository.get_record(METADATA_COLLECTION, name)
+    existing = repository.get_record(METADATA_COLLECTION, key)
     if existing is None:
         value: JsonObject = {"$type": METADATA_COLLECTION, "package": uri}
     elif (
@@ -346,12 +348,10 @@ def write_package_metadata(
         listed: list[JsonValue] = [*names]
         value["examples"] = listed
     if existing is None:
-        repository.create_record(METADATA_COLLECTION, name, value)
+        repository.create_record(METADATA_COLLECTION, key, value)
     elif value != existing.value:
-        repository.put_record(
-            METADATA_COLLECTION, name, value, swap_record=existing.cid
-        )
-    return f"at://{repository.did}/{METADATA_COLLECTION}/{name}"
+        repository.put_record(METADATA_COLLECTION, key, value, swap_record=existing.cid)
+    return f"at://{repository.did}/{METADATA_COLLECTION}/{key}"
 
 
 __all__ = ["ReleaseCatalog", "release_catalog", "write_package_metadata"]

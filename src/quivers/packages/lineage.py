@@ -484,9 +484,9 @@ def publication_of(release: PublishedVersion) -> str:
     Returns
     -------
     str
-        ``at://<its DID>/dev.quivers.package.package/<name>``.
+        ``at://<its DID>/dev.quivers.package.package/<key>``.
     """
-    return package_uri(did_of(release.uri), release.entry.name)
+    return package_uri(did_of(release.uri), release.entry.identity())
 
 
 class LineageVersion(dx.Model):

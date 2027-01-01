@@ -46,8 +46,11 @@ from quivers.packages.atnames import (
     grant_status,
     is_actor,
     is_did,
+    PackageName,
     package_uri,
+    parse_package_name,
     parse_package_reference,
+    parse_workspace_reference,
 )
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.atrepo import IDENTIFIER_VARIABLE, is_atproto_index
@@ -172,7 +175,9 @@ def _add_workspace(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
     reference, version = _reference(args.workspace)
     try:
-        publisher, name = parse_package_reference(reference)
+        publisher, name = parse_workspace_reference(reference)
+        if not publisher:
+            raise ValueError(f"{reference!r} names no publisher")
     except ValueError as error:
         raise ManifestError(
             f"--workspace {args.workspace!r} is not a workspace reference: write "
@@ -211,15 +216,17 @@ def _add_main(args: argparse.Namespace) -> int:
     name, version = _reference(args.dependency)
     manifest = read_manifest(workspace.root)
     publisher = args.publisher
+    package = ""
     if name.startswith("@"):
         if any((args.index, args.git, args.path, publisher)):
             raise ManifestError(
                 "a publisher-qualified dependency already names its source"
             )
         try:
-            publisher, name = parse_package_reference(name)
+            publisher, named = parse_package_reference(name)
         except ValueError as error:
             raise ManifestError(str(error)) from error
+        name, package = named.member, named.render()
     if name == STANDARD_LIBRARY_NAME:
         raise ManifestError(f"{name} ships with Quivers and is already available")
     if manifest.dependency(name) is not None:
@@ -239,7 +246,7 @@ def _add_main(args: argparse.Namespace) -> int:
         if args.rev:
             fields["rev"] = args.rev
     else:
-        reference = f"@{publisher}/{name}" if publisher else name
+        reference = f"@{publisher}/{package or name}" if publisher else name
         url = manifest.index_url(args.index) if args.index else ""
         if version is None:
             if not (url or publisher):
@@ -359,7 +366,7 @@ def _search_main(args: argparse.Namespace) -> int:
     return 0
 
 
-def _lineage_lines(directory: Path, publisher: str, name: str) -> list[str]:
+def _lineage_lines(directory: Path, publisher: str, name: PackageName) -> list[str]:
     """The lineage of a publication, as ``qvr info`` reports it.
 
     The trusted indexes are the enclosing package's (`trust_set`), or the
@@ -394,9 +401,9 @@ def _info_main(args: argparse.Namespace) -> int:
     name, version = _reference(args.dependency)
     url = "" if name.startswith("@") else _registry_url(directory, args.index)
     package = registry_info(url, name, _cache(directory), version)
-    print(package.name)
+    print(package.name.render())
     if package.publisher:
-        print(f"publisher  @{package.publisher}/{package.name}")
+        print(f"publisher  @{package.publisher}/{package.name.render()}")
     if url:
         print(f"registry   {url}")
     if package.grant is not None:
@@ -460,7 +467,7 @@ def _yank_main(args: argparse.Namespace) -> int:
     if version is None:
         raise VersionError("qvr yank needs NAME@VERSION")
     publisher = Publisher(connect_owned_repository(args.publisher))
-    uri = publisher.yank(name, version, yanked=not args.undo)
+    uri = publisher.yank(parse_package_name(name), version, yanked=not args.undo)
     print(f"{'restored' if args.undo else 'yanked'} {name} {version.render()} ({uri})")
     return 0
 

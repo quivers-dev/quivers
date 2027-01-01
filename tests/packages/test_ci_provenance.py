@@ -226,7 +226,7 @@ class Scenario:
         monkeypatch.setattr(atlineage, "new_tid", self.tid)
         monkeypatch.setattr(atlineage, "_now", lambda created: STAMP)
         monkeypatch.setattr(atprovenance, "_timestamp", lambda created: STAMP)
-        monkeypatch.setattr(atindex, "_now", lambda created: STAMP)
+        monkeypatch.setattr(atindex, "record_time", lambda created=None: STAMP)
         monkeypatch.setattr(self.own, "create_record", self.write)
 
     def connect(self, url: str | None = None) -> MemoryRepository:

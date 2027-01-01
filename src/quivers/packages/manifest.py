@@ -92,7 +92,12 @@ import didactic.api as dx
 
 from quivers.dsl.modules.identity import parse_module_path
 from quivers.packages._runtime import constraint, excludes_before
-from quivers.packages.atnames import SCHEME, is_actor, parse_package_reference
+from quivers.packages.atnames import (
+    SCHEME,
+    is_actor,
+    parse_package_reference,
+    parse_workspace_reference,
+)
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
 MANIFEST_NAME = "qvr.toml"
@@ -209,10 +214,14 @@ class PackageSource(DependencySource):
     minimum : Version
         The version the dependent was built against; any later version on
         its compatibility line satisfies it.
+    workspace : str
+        The workspace the package belongs to; empty for a package of no
+        workspace.
     """
 
     publisher: str
     minimum: Version
+    workspace: str = ""
     kind: Literal["package"] = "package"
 
 
@@ -755,13 +764,21 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
             publisher, named = parse_package_reference(_string(value, "package", here))
         except ValueError as error:
             raise ManifestError(f"{here}.package: {error}") from error
-        if named != name:
+        if not publisher:
             raise ManifestError(
-                f"{here}.package names the package {named}; a dependency is named "
+                f"{here}.package: {named.render()} names no publisher: write "
+                f"@<handle-or-did>/{named.render()}"
+            )
+        if named.member != name:
+            raise ManifestError(
+                f"{here}.package names the package {named.render()}; a dependency is named "
                 "by its package's own name, the first segment of its module paths"
             )
         return Dependency(
-            name=name, source=PackageSource(publisher=publisher, minimum=minimum)
+            name=name,
+            source=PackageSource(
+                publisher=publisher, minimum=minimum, workspace=named.workspace
+            ),
         )
     index = _string(value, "index", here) if "index" in value else ""
     return Dependency(name=name, source=IndexSource(index=index, minimum=minimum))
@@ -790,9 +807,14 @@ def _workspace_dependency(
     except VersionError as error:
         raise ManifestError(f"{here}: {error}") from error
     try:
-        publisher, name = parse_package_reference(_string(value, "workspace", here))
+        publisher, name = parse_workspace_reference(_string(value, "workspace", here))
     except ValueError as error:
         raise ManifestError(f"{here}.workspace: {error}") from error
+    if not publisher:
+        raise ManifestError(
+            f"{here}.workspace: {name} names no publisher: write "
+            f"@<handle-or-did>/{name}"
+        )
     return WorkspaceDependency(
         label=label, publisher=publisher, name=name, minimum=minimum
     )

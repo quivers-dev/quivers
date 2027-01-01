@@ -111,7 +111,9 @@ from quivers.packages.ci_provenance import (
 from quivers.packages.atnames import (
     ENTRY_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     package_uri,
+    split_version_key,
 )
 from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
 from quivers.packages.git import GitCache, GitError, run_git
@@ -1374,8 +1376,8 @@ def previous_workspace_release(
         uri = release.get("uri") if isinstance(release, dict) else None
         if not isinstance(uri, str):
             raise CiError(f"{name} {released.render()} has a malformed member pin")
-        member, _, member_version = uri.rsplit("/", 1)[-1].partition(":")
-        members[member] = Version.parse(member_version)
+        member, member_version = split_version_key(uri.rsplit("/", 1)[-1])
+        members[member.member] = Version.parse(member_version)
     return released, members
 
 
@@ -2859,11 +2861,12 @@ def check_existing(
         each difference.
     """
     version = Version.parse(member.version)
-    if version not in publisher.versions(member.name):
+    name = PackageName(member=member.name)
+    if version not in publisher.versions(name):
         return None
-    record = publisher.version(member.name, version)
+    record = publisher.version(name, version)
     entry = record.entry
-    if version not in publisher.available(member.name):
+    if version not in publisher.available(name):
         raise CiError(f"{record.uri} is yanked; release a new version of {member.name}")
     same_source = (
         entry.url.removesuffix(".git") == identity.git.removesuffix(".git")
@@ -3006,7 +3009,7 @@ def _plan_claims(
         name: atindex.parse_record(
             json.loads(records[name]),
             where="publication plan",
-            package=package_uri(identity.settings.publisher, name),
+            package=package_uri(identity.settings.publisher, PackageName(member=name)),
         )
         for name in sorted(republications & records.keys())
     }
@@ -3136,11 +3139,12 @@ def _published_versions(
 ) -> dict[str, dict[str, str]]:
     return {
         member.name: {
-            version.render(): publisher.version(member.name, version).cid
-            for version in publisher.versions(member.name)
+            version.render(): publisher.version(name, version).cid
+            for version in publisher.versions(name)
             if version != Version.parse(member.version)
         }
         for member in members
+        for name in (PackageName(member=member.name),)
     }
 
 
@@ -3152,7 +3156,9 @@ def _check_external(member: Member, siblings: set[str]) -> None:
         minimum = Version.parse(dependency.version)
         if not any(
             minimum.compatible(version) and version.key() >= minimum.key()
-            for version in atindex.Publisher.open(actor).available(dependency.name)
+            for version in atindex.Publisher.open(actor).available(
+                PackageName(member=dependency.name)
+            )
         ):
             raise CiError(
                 f"no available release satisfies {member.name}'s dependency "
@@ -3163,9 +3169,10 @@ def _check_external(member: Member, siblings: set[str]) -> None:
 def _package_reference(
     identity: ReleaseIdentity, member: Member
 ) -> atindex.PublishedPackage:
+    name = PackageName(member=member.name)
     return atindex.PublishedPackage(
-        name=member.name,
-        uri=package_uri(identity.settings.publisher, member.name),
+        name=name,
+        uri=package_uri(identity.settings.publisher, name),
         cid="",
         source=identity.git,
     )
@@ -3311,7 +3318,9 @@ def _planned_entry(
     entry = atindex.parse_record(
         json.loads(approved.records[member.name]),
         where=str(where),
-        package=package_uri(identity.settings.publisher, member.name),
+        package=package_uri(
+            identity.settings.publisher, PackageName(member=member.name)
+        ),
     )
     if (
         entry.name != member.name
@@ -3360,9 +3369,11 @@ def request_grants(config: CiConfig, members: Sequence[Member]) -> tuple[str, ..
             request_grant(index, member.name)
             requested.append(member.name)
             continue
-        grant = atindex.parse_grant(stored.value, where=index)
-        if grant.package != package_uri(config.release.publisher, member.name):
-            raise CiError(f"{index} already grants {member.name} to {grant.package}")
+        grant = atindex.parse_grant(stored.value, where=index, kind="package")
+        if grant.subject != package_uri(
+            config.release.publisher, PackageName(member=member.name)
+        ):
+            raise CiError(f"{index} already grants {member.name} to {grant.subject}")
     return tuple(requested)
 
 

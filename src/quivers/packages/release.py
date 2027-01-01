@@ -37,8 +37,10 @@ from quivers.packages.atnames import (
     GrantStatus,
     COLLECTION,
     is_did,
+    PackageName,
     package_uri,
     parse_package_reference,
+    split_package_uri,
 )
 from quivers.packages.atrepo import RecordRepository, is_atproto_index
 from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
@@ -297,7 +299,7 @@ class ComparisonError(ReleaseError):
 
 
 def _published_directory(
-    publisher: Publisher, name: str, version: Version, cache: GitCache
+    publisher: Publisher, name: PackageName, version: Version, cache: GitCache
 ) -> Path:
     """The source of a published version, read through its version record.
 
@@ -305,7 +307,7 @@ def _published_directory(
     ----------
     publisher : Publisher
         The publisher's repository.
-    name : str
+    name : PackageName
         The package.
     version : Version
         The version.
@@ -329,8 +331,8 @@ def _published_directory(
         listed = ", ".join(item.render() for item in published) or "none"
         raise ComparisonError(
             "bump-version-unpublished",
-            f"{SCHEME}{publisher.did} publishes no {name} {version.render()} "
-            f"(its published versions of {name}: {listed})",
+            f"{SCHEME}{publisher.did} publishes no {name.render()} "
+            f"{version.render()} (its published versions of {name.render()}: {listed})",
         )
     entry = publisher.entry(name, version)
     return fetched_directory(
@@ -446,7 +448,7 @@ def previous_version(
         version = Version.parse(against)
     except VersionError:
         return _revision_directory(directory, against, name, cache)
-    return _published_directory(reach(None), name, version, cache)
+    return _published_directory(reach(None), PackageName(member=name), version, cache)
 
 
 def _reach_publisher(actor: str | None) -> Publisher:
@@ -615,8 +617,8 @@ def _publishable_entry(
     *,
     check: Callable[[Manifest, Dependency], None],
     pin: Callable[[Package], str],
-    versions: Callable[[str], tuple[Version, ...]],
-    earlier: Callable[[str, Version], IndexEntry],
+    versions: Callable[[PackageName], tuple[Version, ...]],
+    earlier: Callable[[PackageName, Version], IndexEntry],
     listed: str,
     documentation: str = "",
     subdir: str = "",
@@ -709,7 +711,8 @@ def _publishable_entry(
     current = Workspace(directory, cache=cache)
     resolution = current.resolve()
     built = _interface(current, resolution)
-    if manifest.version in versions(manifest.name):
+    name = PackageName(member=manifest.name)
+    if manifest.version in versions(name):
         raise ReleaseError(
             f"{listed} {manifest.name} {manifest.version.render()}; a published "
             "version never changes"
@@ -718,7 +721,7 @@ def _publishable_entry(
     published = (
         tuple(item.version for item in history.versions)
         if history is not None
-        else versions(manifest.name)
+        else versions(name)
     )
     if republish is not None:
         if (republish.entry.name, republish.entry.version) != (
@@ -745,7 +748,7 @@ def _publishable_entry(
     ]
     if before:
         previous = (
-            earlier(manifest.name, before[-1])
+            earlier(name, before[-1])
             if history is None
             else _lineage_entry(history, before[-1])
         )
@@ -810,7 +813,7 @@ def _lineage_history(did: str, manifest: Manifest) -> LineageReleases | None:
             heads[uri] = lineage_of(uri, lineages(successions(uri, view, trust))).head
         return heads[uri]
 
-    publication = package_uri(did, manifest.name)
+    publication = package_uri(did, PackageName(member=manifest.name))
     try:
         found = lineage_of(publication, lineages(successions(publication, view, trust)))
         if len(found.publications) < 2:
@@ -992,9 +995,13 @@ def _built_entry(
         source = dependency.source
         resolved = resolution.package(dependency.name)
         assert isinstance(source, IndexSource | PackageSource) and resolved is not None
+        package = head_pin(resolved)
         requirements.append(
             IndexRequirement(
-                name=dependency.name, minimum=source.minimum, package=head_pin(resolved)
+                name=dependency.name,
+                minimum=source.minimum,
+                package=package,
+                workspace=_workspace_of(package),
             )
         )
     used, requirements = _expand_workspaces(
@@ -1014,6 +1021,22 @@ def _built_entry(
         modules=tuple(module.pin() for module in built.modules),
         data=tuple(sorted(data, key=lambda item: item.name)),
     )
+
+
+def _workspace_of(package: str) -> str:
+    """The workspace of the package an index requirement names.
+
+    Parameters
+    ----------
+    package : str
+        The package's AT-URI, or empty for a package of a git index.
+
+    Returns
+    -------
+    str
+        The workspace's name; empty for a package of no workspace.
+    """
+    return split_package_uri(package)[1].workspace if package else ""
 
 
 def _expand_workspaces(
@@ -1080,8 +1103,12 @@ def _expand_workspaces(
                 )
             explicit = listed.get(member.name)
             if explicit is None:
+                package = pin(resolved)
                 listed[member.name] = IndexRequirement(
-                    name=member.name, minimum=member.version, package=pin(resolved)
+                    name=member.name,
+                    minimum=member.version,
+                    package=package,
+                    workspace=_workspace_of(package),
                 )
                 continue
             if not explicit.minimum.compatible(member.version):
@@ -1306,7 +1333,7 @@ def publish(
     )
     if dry_run:
         return entry
-    target = index_checkout / entry_path(entry.name, entry.version)
+    target = index_checkout / entry_path(entry.identity(), entry.version)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_entry(entry), encoding="utf-8")
     relative = target.relative_to(index_checkout).as_posix()
@@ -1316,7 +1343,7 @@ def publish(
             "commit",
             "--quiet",
             "-m",
-            f"publish {entry.name} {entry.version.render()}",
+            f"publish {entry.identity().render()} {entry.version.render()}",
             "--",
             relative,
         ],
@@ -1326,7 +1353,7 @@ def publish(
 
 
 def _listed_entry(
-    index: PackageIndex | None, name: str, version: Version
+    index: PackageIndex | None, name: PackageName, version: Version
 ) -> IndexEntry:
     assert index is not None
     return index.entry(name, version)
@@ -1422,7 +1449,7 @@ def publish_record(
     if dry_run:
         return (
             entry,
-            f"{SCHEME}{publisher.did}/{COLLECTION}/{record_key(entry.name, entry.version)}",
+            f"{SCHEME}{publisher.did}/{COLLECTION}/{record_key(entry.identity(), entry.version)}",
         )
     return entry, publisher.publish(entry).uri
 
@@ -1470,6 +1497,10 @@ def grant(
         actor, name = parse_package_reference(reference)
     except ValueError as error:
         raise ReleaseError(str(error)) from error
+    if not actor:
+        raise ReleaseError(
+            f"{reference} names no publisher: write @<handle-or-did>/{reference}"
+        )
     publisher = Publisher.open(actor)
     package = publisher.package(name)
     if package is None or not publisher.versions(name):
@@ -1481,7 +1512,7 @@ def grant(
         repository if repository is not None else connect_owned_repository(index_url)
     )
     index = AtprotoIndex("granting", index_url, target)
-    record = Grant(name=name, package=package.uri, status=status)
+    record = Grant(name=name.member, subject=package.uri, status=status)
     return record, index.put(record)
 
 

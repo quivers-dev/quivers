@@ -10,8 +10,8 @@ later lexicon version on purpose turns that off with ``validate_writes``.
 Accounts: three publishers (alice, bob, carol) and two indexes (index, the
 default the tests trust, and ``other-index``, which no manifest names).
 Record CIDs have the real CIDv1 shape (`tests.packages._lexicons.content_cid`).
-``deleteRecord`` is served as well, so tests can delete an endorsement the
-way an account would.
+``deleteRecord`` and ``describeRepo`` are served as well, so tests can delete a
+record and list an account's collections the way an account would.
 """
 
 from __future__ import annotations
@@ -117,8 +117,22 @@ class FakeNetwork:
             did = self.did(payload["repo"])
             if did is None:
                 return httpx.Response(401, json={"error": "AuthRequired"})
-            self.records.pop((did, payload["collection"], payload["rkey"]), None)
+            key = (did, payload["collection"], payload["rkey"])
+            if (
+                "swapRecord" in payload
+                and self.records.get(key, (None,))[0] != payload["swapRecord"]
+            ):
+                return httpx.Response(400, json={"error": "InvalidSwap"})
+            self.records.pop(key, None)
             return httpx.Response(200, json={})
+        if method == "com.atproto.repo.describeRepo":
+            did = self.did(params.get("repo"))
+            if did is None:
+                return httpx.Response(400, json={"error": "RepoNotFound"})
+            held = sorted({kind for owner, kind, _ in self.records if owner == did})
+            return httpx.Response(
+                200, json={"did": did, "handle": "", "collections": held}
+            )
         return httpx.Response(501, json={"error": "MethodNotImplemented"})
 
     def put(self, did: str, collection: str, rkey: str, value: JsonObject) -> None:

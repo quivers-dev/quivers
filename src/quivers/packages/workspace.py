@@ -85,7 +85,7 @@ from quivers.packages.manifest import (
 from quivers.packages.atindex import PublishedVersion, Publisher
 from quivers.packages.atworkspace import PublishedWorkspaceRelease
 from quivers.packages.lineage import Succession, lineage_of, lineages
-from quivers.packages.atnames import split_package_uri
+from quivers.packages.atnames import PackageName, split_package_uri
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import (
     Edge,
@@ -486,7 +486,7 @@ class Workspace:
                     self.cache,
                     commit=index_record.commit,
                 )
-                entry = index.entry(pinned.name, pinned.version)
+                entry = index.entry(PackageName(member=pinned.name), pinned.version)
                 check_runtime(entry)
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
@@ -553,8 +553,8 @@ class Workspace:
             If the version record's CID or commit is not the one the
             lockfile pins.
         """
-        did, _name = split_package_uri(pinned.location)
-        published = Publisher.open(did).version(pinned.name, pinned.version)
+        did, name = split_package_uri(pinned.location)
+        published = Publisher.open(did).version(name, pinned.version)
         if published.cid != pinned.record:
             raise PackageError(
                 "package-lock-stale",

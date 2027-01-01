@@ -13,7 +13,13 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from quivers.packages.atindex import Publisher, record_key
-from quivers.packages.atnames import COLLECTION, DISCOVERY_ANCHOR, is_did
+from quivers.packages.atnames import (
+    COLLECTION,
+    DISCOVERY_ANCHOR,
+    PackageName,
+    is_did,
+    split_version_key,
+)
 from quivers.packages.atworkspace import WorkspacePublisher
 from quivers.packages.atrepo import (
     JsonObject,
@@ -74,7 +80,9 @@ def _create(
     value: JsonObject,
 ) -> StoredRecord:
     try:
-        return repo.create_record(collection, key, {**value, "createdAt": record_time()})
+        return repo.create_record(
+            collection, key, {**value, "createdAt": record_time()}
+        )
     except PackageIndexError:
         # A retry can follow either a concurrent write or a response that was lost.
         existing = repo.get_record(collection, key)
@@ -121,15 +129,14 @@ def _member_pins(
         manifest = read_manifest(project.root)
         if not _VERSION.fullmatch(manifest.version.render()):
             raise PackageIndexError(f"{manifest.name}: the member version is too long")
-        package = publisher.package(manifest.name)
+        name = PackageName(member=manifest.name)
+        package = publisher.package(name)
         if package is None:
             raise PackageIndexError(
                 f"publish {manifest.name} before releasing the workspace"
             )
-        published = publisher.version(manifest.name, manifest.version)
-        stored = repo.get_record(
-            COLLECTION, record_key(manifest.name, manifest.version)
-        )
+        published = publisher.version(name, manifest.version)
+        stored = repo.get_record(COLLECTION, record_key(name, manifest.version))
         if (
             stored is None
             or stored.cid != published.cid
@@ -222,8 +229,8 @@ def _member_versions(pins: list[JsonValue]) -> dict[str, Version]:
         assert isinstance(pin, dict)
         release = pin["release"]
         assert isinstance(release, dict) and isinstance(release["uri"], str)
-        name, _, text = release["uri"].rpartition("/")[2].partition(":")
-        versions[name] = Version.parse(text)
+        name, text = split_version_key(release["uri"].rpartition("/")[2])
+        versions[name.member] = Version.parse(text)
     return versions
 
 
@@ -369,7 +376,7 @@ def publish_workspace(
         else _hosted_readme(url, commit, root, subdir)
     )
 
-    key = record_key(name, version)
+    key = f"{name}:{version.render()}"
     uri = _uri(repository, _RELEASE, key)
     workspace = _uri(repository, _WORKSPACE, name)
     identity: JsonObject = {

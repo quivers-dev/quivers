@@ -63,6 +63,7 @@ from quivers.packages.atnames import (
     WORKSPACE_RELEASE_COLLECTION,
     is_actor,
     package_uri,
+    parse_package_name,
 )
 from quivers.packages.atprovenance import (
     read_derivation,
@@ -206,6 +207,17 @@ class _DryRun:
             f"provenance commands never replace a record ({collection}/{rkey})",
         )
 
+    def delete_record(
+        self, collection: str, rkey: str, *, swap_record: str | None = None
+    ) -> None:
+        raise CommandError(
+            "provenance-refused",
+            f"provenance commands never delete a record ({collection}/{rkey})",
+        )
+
+    def collections(self) -> tuple[str, ...]:
+        return self._inner.collections()
+
 
 class _Context:
     """What every command reads through: the view, the trust set, and the cache."""
@@ -264,9 +276,9 @@ class _Context:
         actor, name, version = _split_release(text)
         try:
             return Publisher(self.view.repository(self.did(actor))).version(
-                name, version
+                parse_package_name(name), version
             )
-        except PackageIndexError as error:
+        except ValueError as error:
             raise CommandError("provenance-reference", str(error)) from error
 
     def workspace_release(self, text: str) -> StrongRef:
@@ -560,8 +572,13 @@ def _move(context: _Context) -> Outcome:
     args = context.args
     repository = atindex.connect_owned_repository(None)
     actor, _, named = str(args.source).removeprefix("@").partition("/")
-    predecessor = package_uri(context.did(actor), named or args.name)
-    successor = package_uri(repository.did, args.name)
+    try:
+        predecessor = package_uri(
+            context.did(actor), parse_package_name(named or args.name)
+        )
+        successor = package_uri(repository.did, parse_package_name(args.name))
+    except ValueError as error:
+        raise CommandError("provenance-reference", str(error)) from error
     try:
         check_succession_ends(predecessor, successor)
     except LineageError as error:
@@ -1033,7 +1050,10 @@ def _publication(context: _Context, subject: str) -> str:
             f"{subject!r} is not a package or a release: write "
             "@<handle-or-did>/<name>[@<version>]",
         )
-    publication = package_uri(context.did(actor), name)
+    try:
+        publication = package_uri(context.did(actor), parse_package_name(name))
+    except ValueError as error:
+        raise CommandError("provenance-reference", str(error)) from error
     context.record(publication)
     return publication
 

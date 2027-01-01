@@ -9,7 +9,9 @@ from quivers.packages._runtime import compatible, runtime_version
 from quivers.packages.atindex import AtprotoIndex, Grant, Publisher
 from quivers.packages.atlineage import ProvenanceView, successions
 from quivers.packages.atnames import (
+    PackageName,
     is_did,
+    parse_package_name,
     parse_package_reference,
     split_package_uri,
 )
@@ -23,6 +25,7 @@ from quivers.packages.lineage import (
     lineage_of,
     lineage_releases,
     lineages,
+    publication_of,
 )
 from quivers.packages.versions import Version
 
@@ -58,35 +61,52 @@ def search(url: str, query: str, cache: GitCache) -> Iterator[tuple[str, Version
         trust = (actor if is_did(actor) else view.repository(actor).did,)
         rows: dict[str, tuple[Lineage, list[Grant]]] = {}
         for grant in index.grants():
-            if query not in grant.name.casefold():
+            if grant.kind() != "package" or query not in grant.name.casefold():
                 continue
             found = lineage_of(
-                grant.package, lineages(successions(grant.package, view, trust))
+                grant.subject, lineages(successions(grant.subject, view, trust))
             )
             rows.setdefault(found.head, (found, []))[1].append(grant)
-        for head in sorted(rows, key=lambda uri: split_package_uri(uri)[1]):
+        for head in sorted(rows, key=lambda uri: split_package_uri(uri)[1].render()):
             found, grants = rows[head]
             versions = _lineage_available(found, view, trust)
             if not versions:
                 continue
-            did, name = split_package_uri(head)
+            _did, name = split_package_uri(head)
             statuses = ", ".join(sorted({grant.status for grant in grants}))
-            where = f"@{did}/{name} ({statuses})"
+            where = f"{_written(head)} ({statuses})"
             earlier = [
-                "@" + "/".join(split_package_uri(publication))
+                _written(publication)
                 for publication in found.publications
                 if publication != head
             ]
             if earlier:
                 where += f", moved from {', '.join(earlier)}"
-            yield name, versions[-1], where
+            yield name.render(), versions[-1], where
     else:
         index = PackageIndex.open("registry", url, cache)
         for name in index.packages():
-            if query in name.casefold():
+            if query in name.render().casefold():
                 versions = index.versions(name)
                 if versions:
-                    yield name, versions[-1], url
+                    yield name.render(), versions[-1], url
+
+
+def _written(publication: str) -> str:
+    """A package's AT-URI as a reference.
+
+    Parameters
+    ----------
+    publication : str
+        The AT-URI.
+
+    Returns
+    -------
+    str
+        ``@<did>/<package>``.
+    """
+    did, name = split_package_uri(publication)
+    return f"@{did}/{name.render()}"
 
 
 def _lineage_available(
@@ -98,8 +118,8 @@ def _lineage_available(
     a longer one has the versions its successions carry and its head
     publishes, each available from the publication of its release.
     """
-    did, name = split_package_uri(found.head)
     if len(found.publications) == 1:
+        did, name = split_package_uri(found.head)
         return Publisher.open(did).available(name)
 
     def lineage_key(uri: str) -> str:
@@ -122,6 +142,7 @@ def _lineage_available(
         owner = did_of(item.release.uri)
         if owner not in publishers:
             publishers[owner] = Publisher.open(owner)
+        _did, name = split_package_uri(publication_of(item.release))
         if item.version in publishers[owner].available(name):
             available.append(item.version)
     return tuple(available)
@@ -129,7 +150,7 @@ def _lineage_available(
 
 def _listing(
     url: str, reference: str, cache: GitCache
-) -> tuple[Publisher | PackageIndex, str, Grant | None]:
+) -> tuple[Publisher | PackageIndex, PackageName, Grant | None]:
     if reference.startswith("@"):
         try:
             actor, name = parse_package_reference(reference)
@@ -138,9 +159,13 @@ def _listing(
         return Publisher.open(actor), name, None
     if is_atproto_index(url):
         grant = AtprotoIndex.open("registry", url).grant(reference)
-        actor, name = split_package_uri(grant.package)
+        actor, name = split_package_uri(grant.subject)
         return Publisher.open(actor), name, grant
-    return PackageIndex.open("registry", url, cache), reference, None
+    try:
+        name = parse_package_name(reference)
+    except ValueError as error:
+        raise PackageIndexError(str(error)) from error
+    return PackageIndex.open("registry", url, cache), name, None
 
 
 def registry_entry(
@@ -177,7 +202,7 @@ def registry_entry(
 class RegistryPackage:
     """The releases and selected entry of a package listing."""
 
-    name: str
+    name: PackageName
     publisher: str
     grant: Grant | None
     available: tuple[Version, ...]

@@ -20,7 +20,7 @@ from typing import Literal
 
 from quivers.packages.atindex import PublishedVersion
 from quivers.packages.atlineage import ProvenanceView, SuccessionClaim
-from quivers.packages.atnames import COLLECTION, package_uri
+from quivers.packages.atnames import COLLECTION, package_uri, split_version_key
 from quivers.packages.atrepo import JsonObject, JsonValue
 from quivers.packages.claims import Problem
 from quivers.packages.continuity import Continuity, history_continues
@@ -63,7 +63,10 @@ def published_release(view: ProvenanceView, uri: str) -> PublishedVersion:
     """
     if collection_of(uri) != COLLECTION:
         raise ProvenanceSourceError(f"{uri} is not a {COLLECTION} record")
-    name = rkey_of(uri).partition(":")[0]
+    try:
+        name, _version = split_version_key(rkey_of(uri))
+    except ValueError as error:
+        raise ProvenanceSourceError(f"{uri}: {error}") from error
     for release in view.releases(package_uri(did_of(uri), name)):
         if release.uri == uri:
             return release
