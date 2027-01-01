@@ -155,7 +155,7 @@ def check(request: dict[str, Any]) -> dict[str, Any]:
             dry_run=True,
         )
         if (
-            entry.name != request["name"]
+            entry.identity().render() != request["name"]
             or entry.version.render() != request["version"]
         ):
             raise ValueError("The manifest name or version differs from the request.")
@@ -163,7 +163,6 @@ def check(request: dict[str, Any]) -> dict[str, Any]:
     elif action == "workspace":
         report = publish_workspace(
             repo,
-            request["name"],
             Version.parse(request["version"]),
             request["git"],
             request["commit"],
