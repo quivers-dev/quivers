@@ -406,7 +406,7 @@ def shape_problem(held: HeldRecord) -> str:
     try:
         return _PARSERS[held.collection](held)
     except ValueError as error:
-        return str(error)
+        return str(error).removeprefix(f"{held.uri()}: ")
 
 
 def _key_problem(held: HeldRecord, field: str, subject: str) -> str:
