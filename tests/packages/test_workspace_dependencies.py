@@ -28,6 +28,7 @@ from quivers.packages.bump import BumpError  # noqa: E402
 from quivers.packages.index import PackageIndexError  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
     LockedWorkspace,
+    Lockfile,
     LockfileError,
     parse_lockfile,
     read_lockfile,
@@ -271,31 +272,23 @@ def test_inherited_and_own_labels_must_name_one_workspace(tmp_path: Path) -> Non
 # -- lockfiles ------------------------------------------------------------------
 
 
-def test_workspace_lock_entries_round_trip_and_need_format_four() -> None:
-    text = render_lockfile(
-        parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n').with_(
-            workspaces=(
-                LockedWorkspace(
-                    uri=KIT_URI,
-                    version=Version.parse("0.1.0"),
-                    record="bafyrelease",
-                    members=("alpha", "beta"),
-                ),
-            )
-        )
+def test_workspace_lock_entries_round_trip() -> None:
+    lock = Lockfile(
+        root="app",
+        workspaces=(
+            LockedWorkspace(
+                uri=KIT_URI,
+                version=Version.parse("0.1.0"),
+                record="bafyrelease",
+                members=("alpha", "beta"),
+            ),
+        ),
     )
-    assert "lock-version = 4" in text
+    text = render_lockfile(lock)
     assert "[[workspace]]" in text
-    lock = parse_lockfile(text)
-    assert render_lockfile(lock) == text
-    assert lock.workspace(KIT_URI) is not None
-    # A lockfile with no workspace or succession keeps the older layout.
-    plain = parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n')
-    assert "lock-version = 1" in render_lockfile(plain)
-    with pytest.raises(LockfileError, match="need lock-version 4"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 3"))
-    with pytest.raises(LockfileError, match="lock-version must be one of"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 6"))
+    assert parse_lockfile(text) == lock
+    with pytest.raises(LockfileError, match="version"):
+        parse_lockfile(text.replace('version = "0.1.0"', 'version = "0.1"'))
 
 
 # -- workspace versions -----------------------------------------------------------

@@ -255,8 +255,11 @@ def _scaffold_main(args: argparse.Namespace) -> int:
 def _add_workspace(args: argparse.Namespace) -> int:
     if args.dependency is not None:
         raise ManifestError("give either NAME or --workspace, not both")
-    if args.rev or args.publisher:
-        raise ManifestError("--workspace names its publisher and takes no --rev")
+    if args.rev or args.publisher or args.path or args.git:
+        raise ManifestError(
+            "--workspace names a published workspace and takes no --rev, --publisher, "
+            "--path, or --git"
+        )
     workspace = _workspace(args)
     reference, version = _reference(args.workspace)
     try:

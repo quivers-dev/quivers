@@ -43,11 +43,12 @@ def add_package_parsers(
     )
     origin.add_argument("--path", metavar="DIR", help="Use a local package directory.")
     origin.add_argument("--git", metavar="URL", help="Use a git repository.")
-    origin.add_argument(
+    add.add_argument(
         "--workspace",
-        metavar="@PUBLISHER/NAME[@VERSION]",
+        metavar="[@PUBLISHER/]NAME[@VERSION]",
         help="Depend on every member of a published workspace (in [workspaces]); "
-        "the newest release when VERSION is omitted.",
+        "the newest release when VERSION is omitted. A name without a publisher is "
+        "the one a registry grants.",
     )
     add.add_argument(
         "--as",
