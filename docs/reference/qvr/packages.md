@@ -635,18 +635,21 @@ contacting its dependencies’ publishers.
 ## Package indexes
 
 An index is a git repository of package metadata; no service is needed. Each published version is
-one file, `<name>/<version>.toml`:
+one file, `<name>/<version>.toml` for a standalone package and
+`<workspace>/<member>/<version>.toml` for a member of a workspace:
 
 ```toml
 [package]
 name = "worlds"
+workspace = "logics"
 version = "1.0.0"
 language = "v0.98.0"
 git = "https://example.org/worlds.git"
 commit = "3f0c1d9e2a7b5c4d6e8f0a1b2c3d4e5f6a7b8c9d"
 
 [dependencies]
-logic = "1.0.0"
+frames = { version = "1.0.0", package = "logics/frames" }
+counts = "0.3.0"
 
 [[module]]
 path = "worlds.boolean"
