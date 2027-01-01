@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.succession",
-  "description": "A claim, in the successor's repository, that a package or workspace record of the same name under another account and this one are one package or workspace, so their version histories join. It takes effect when the predecessor endorses it (dev.quivers.provenance.endorsement) or a trusted index attests for the predecessor.",
+  "description": "A claim, in the successor's repository, that another package or workspace record and one of this repository are one package or workspace, so their version histories join. Both records are of one collection and have the same package (or workspace) name; they are published by different accounts or, for packages, belong to different workspaces. It takes effect when the predecessor endorses it (dev.quivers.provenance.endorsement) or a trusted index attests for the predecessor.",
   "defs": {
     "main": {
       "type": "record",
@@ -18,7 +18,7 @@
           "successor": {
             "type": "ref",
             "ref": "com.atproto.repo.strongRef",
-            "description": "The successor's record of the same collection and name, in this repository."
+            "description": "The successor's record of the same collection and the same package (or workspace) name, in this repository. A package's workspace may differ from the predecessor's."
           },
           "carried": {
             "type": "array",

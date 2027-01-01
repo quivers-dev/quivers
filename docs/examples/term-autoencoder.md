@@ -24,7 +24,7 @@ calculation and train the second for a few steps.
 ## QVR source
 
 The manifest declares the dependency on the
-[`grammar`](https://github.com/quivers-dev/grammar) package, whose
+[`grammars/grammar`](https://github.com/quivers-dev/grammars) package, whose
 [derivation trees](https://github.com/quivers-dev/grammar/blob/main/grammar/derivation.qvr.md#computing-over-a-derivation)
 the first module folds over.
 
@@ -164,7 +164,7 @@ describes how a term with a binder is built as a host value.
 
 ## Try it
 
-From the repository root, fetch the `grammar` package before running the
+From the repository root, fetch the `grammars/grammar` package before running the
 Python blocks. The [package guide](../reference/qvr/packages.md)
 describes installation and lockfiles.
 
@@ -249,7 +249,7 @@ binder, and that loss is lower after the eight steps than before them.
 ## Discussion
 
 The reconstruction error of Socher et al. is a fold over a tree, and
-the program computes it with the fold that the `grammar` package
+the program computes it with the fold that the `grammars/grammar` package
 provides for derivation trees of any formalism. The reproduction stops
 at the objective for a given tree. It omits the learning of the weights
 and word vectors, the greedy search over bracketings that minimizes the

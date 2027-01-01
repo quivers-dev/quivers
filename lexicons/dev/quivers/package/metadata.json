@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.metadata",
-  "description": "Public, editable metadata for a package. The record uses the package's record key and lives in the same repository.",
+  "description": "Public, editable metadata for a package. The record lives in the same repository under the package's record key, <workspace>.<name> for a member of a workspace and <name> for a package of no workspace.",
   "defs": {
     "main": {
       "type": "record",

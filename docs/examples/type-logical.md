@@ -12,7 +12,7 @@ L-theorems, each chart derivation is L-derivable. The fragment is sound
 but incomplete. The example below gives an L-theorem whose proof needs
 hypothetical reasoning beyond the chart rules.
 
-The [`tlg`](https://github.com/quivers-dev/tlg) package, installed with `qvr add tlg`, declares this
+The [`grammars/tlg`](https://github.com/quivers-dev/grammars) package, installed with `qvr add grammars/tlg`, declares this
 chart fragment together with
 [a sequent chart](https://github.com/quivers-dev/tlg/blob/main/tlg/chart.qvr.md) that reasons with
 hypotheses and [a checker](https://github.com/quivers-dev/tlg/blob/main/tlg/proof.qvr.md) for explicit

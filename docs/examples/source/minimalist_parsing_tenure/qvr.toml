@@ -10,5 +10,5 @@ modules = [
 ]
 
 [dependencies]
-grammar = "0.3.0"
-mg = "0.3.0"
+grammar = { version = "0.3.0", package = "@quivers.dev/grammars/grammar" }
+mg = { version = "0.3.0", package = "@quivers.dev/grammars/mg" }

@@ -11,9 +11,13 @@
         "ref": {
           "type": "ref",
           "ref": "com.atproto.repo.strongRef",
-          "description": "The dev.quivers.package.version or dev.quivers.workspace.release record."
+          "description": "The dev.quivers.package.version or dev.quivers.workspace.release record. A package release's key names the package's workspace."
         },
-        "name": { "type": "string", "maxLength": 256 },
+        "name": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The package's name without its workspace, or the workspace's name."
+        },
         "version": { "type": "string", "maxLength": 64 },
         "exports": { "type": "ref", "ref": "#exports" }
       }

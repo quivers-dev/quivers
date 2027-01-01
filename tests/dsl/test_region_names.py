@@ -26,7 +26,7 @@ def _system(source: str) -> tuple[ModuleSystem, RegionRef]:
     """An elaborator of a file, and the region of the file's first module."""
     graph: ModuleGraph = load_source_graph(source)
     region, *_ = graph.loaded[graph.root].names.regions
-    return ModuleSystem(graph, {}), RegionRef(file=graph.root, vid=region.vid)
+    return ModuleSystem(graph), RegionRef(file=graph.root, vid=region.vid)
 
 
 def test_every_lookup_shares_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:

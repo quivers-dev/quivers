@@ -1,6 +1,8 @@
 """Publish a workspace snapshot alongside its member packages.
 
-A release's version must state its member changes from the newest earlier
+The workspace is named by ``[workspace] name`` in the ``qvr-workspace.toml`` the
+release snapshots, and its members are published as
+``<workspace>.<member>``. A release's version must state its member changes from the newest earlier
 release of the workspace (`quivers.packages.workspace_versions`): a version
 that understates them is refused, naming each member change.
 """
@@ -12,14 +14,25 @@ import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from quivers.packages.atindex import Publisher, _now, record_key
-from quivers.packages.atnames import COLLECTION, DISCOVERY_ANCHOR, is_did
-from quivers.packages.atworkspace import WorkspacePublisher
+from quivers.packages.atindex import Publisher, record_key
+from quivers.packages.atnames import (
+    COLLECTION,
+    DISCOVERY_ANCHOR,
+    SCHEME,
+    WORKSPACE_COLLECTION,
+    WORKSPACE_METADATA_COLLECTION,
+    WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
+    is_did,
+    split_version_key,
+)
+from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
 from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
     RecordRepository,
     StoredRecord,
+    record_time,
 )
 from quivers.packages.git import GitCache, run_git, same_repository
 from quivers.packages.index import IndexEntry, PackageIndexError, documentation_url
@@ -29,20 +42,17 @@ from quivers.packages.projects import workspace_members
 from quivers.packages.release import (
     ReleaseError,
     _hosted_readme,
+    released_workspace,
     release_content_differences,
 )
 from quivers.packages.versions import Version
 from quivers.packages.workspace_versions import WorkspaceDiff, diff_workspace_members
 
-_WORKSPACE = "dev.quivers.workspace.workspace"
-_METADATA = "dev.quivers.workspace.metadata"
-_RELEASE = "dev.quivers.workspace.release"
-_NAME = re.compile(r"[a-z_][a-z0-9_]{0,255}")
 _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,14})(?:[.](?:0|[1-9][0-9]{0,14})){2}")
 
 
 def _uri(repo: RecordRepository, collection: str, key: str) -> str:
-    return f"at://{repo.did}/{collection}/{key}"
+    return f"{SCHEME}{repo.did}/{collection}/{key}"
 
 
 def _path(path: str) -> str:
@@ -73,7 +83,9 @@ def _create(
     value: JsonObject,
 ) -> StoredRecord:
     try:
-        return repo.create_record(collection, key, {**value, "createdAt": _now(None)})
+        return repo.create_record(
+            collection, key, {**value, "createdAt": record_time()}
+        )
     except PackageIndexError:
         # A retry can follow either a concurrent write or a response that was lost.
         existing = repo.get_record(collection, key)
@@ -100,6 +112,7 @@ def _tree(mirror: Path, commit: str, subdir: str) -> bytes:
 
 def _member_pins(
     repo: RecordRepository,
+    workspace: str,
     mirror: Path,
     root: Path,
     url: str,
@@ -120,15 +133,14 @@ def _member_pins(
         manifest = read_manifest(project.root)
         if not _VERSION.fullmatch(manifest.version.render()):
             raise PackageIndexError(f"{manifest.name}: the member version is too long")
-        package = publisher.package(manifest.name)
+        name = PackageName(member=manifest.name, workspace=workspace)
+        package = publisher.package(name)
         if package is None:
             raise PackageIndexError(
-                f"publish {manifest.name} before releasing the workspace"
+                f"publish {name.render()} before releasing the workspace"
             )
-        published = publisher.version(manifest.name, manifest.version)
-        stored = repo.get_record(
-            COLLECTION, record_key(manifest.name, manifest.version)
-        )
+        published = publisher.version(name, manifest.version)
+        stored = repo.get_record(COLLECTION, record_key(name, manifest.version))
         if (
             stored is None
             or stored.cid != published.cid
@@ -221,8 +233,8 @@ def _member_versions(pins: list[JsonValue]) -> dict[str, Version]:
         assert isinstance(pin, dict)
         release = pin["release"]
         assert isinstance(release, dict) and isinstance(release["uri"], str)
-        name, _, text = release["uri"].rpartition("/")[2].partition(":")
-        versions[name] = Version.parse(text)
+        name, text = split_version_key(release["uri"].rpartition("/")[2])
+        versions[name.member] = Version.parse(text)
     return versions
 
 
@@ -275,27 +287,86 @@ def _write_metadata(
 ) -> None:
     if not fields:
         return
-    identity: JsonObject = {"$type": _METADATA, "workspace": workspace}
-    record = repo.get_record(_METADATA, name)
+    identity: JsonObject = {
+        "$type": WORKSPACE_METADATA_COLLECTION,
+        "workspace": workspace,
+    }
+    record = repo.get_record(WORKSPACE_METADATA_COLLECTION, name)
     if record is None:
         try:
-            repo.create_record(_METADATA, name, {**identity, **fields})
+            repo.create_record(
+                WORKSPACE_METADATA_COLLECTION, name, {**identity, **fields}
+            )
         except PackageIndexError:
-            record = repo.get_record(_METADATA, name)
+            record = repo.get_record(WORKSPACE_METADATA_COLLECTION, name)
             if record is None:
                 raise
         else:
             return
-    _same(record, identity, uri=_uri(repo, _METADATA, name))
+    _same(record, identity, uri=_uri(repo, WORKSPACE_METADATA_COLLECTION, name))
     assert isinstance(record.value, dict)
     value = {**record.value, **fields}
     if value != record.value:
-        repo.put_record(_METADATA, name, value, swap_record=record.cid)
+        repo.put_record(
+            WORKSPACE_METADATA_COLLECTION, name, value, swap_record=record.cid
+        )
+
+
+def _settle_source(
+    repo: RecordRepository, stored: StoredRecord, identity: JsonObject, *, write: bool
+) -> StoredRecord:
+    """Give a workspace record the repository the workspace is released from.
+
+    Publishing a member before its workspace has any release creates the
+    workspace record with the member's own repository as its source, which is
+    another one when the member is published from a repository of its own.
+    The first release states the workspace's repository; no record pins the
+    workspace record by CID before it.
+
+    Parameters
+    ----------
+    repo : RecordRepository
+        The publisher's repository.
+    stored : StoredRecord
+        The workspace record.
+    identity : JsonObject
+        The fields the released workspace's record has.
+    write : bool
+        Whether to write the record, or only to check that it could be.
+
+    Returns
+    -------
+    StoredRecord
+        The record, with the release's source when it was written.
+
+    Raises
+    ------
+    PackageIndexError
+        If the workspace has a release and the record another source, or the
+        record differs in anything else.
+    """
+    uri = workspace_uri(repo.did, stored.rkey)
+    if WorkspacePublisher(repo).versions(stored.rkey):
+        _same(stored, identity, uri=uri)
+        return stored
+    _same(
+        stored,
+        {key: value for key, value in identity.items() if key != "source"},
+        uri=uri,
+    )
+    assert isinstance(stored.value, dict)
+    if not write or stored.value.get("source") == identity["source"]:
+        return stored
+    return repo.put_record(
+        WORKSPACE_COLLECTION,
+        stored.rkey,
+        {**stored.value, "source": identity["source"]},
+        swap_record=stored.cid,
+    )
 
 
 def publish_workspace(
     repository: RecordRepository,
-    name: str,
     version: Version,
     url: str,
     revision: str,
@@ -309,9 +380,52 @@ def publish_workspace(
     check: bool = False,
     exact_members: bool = False,
 ) -> JsonObject:
-    """Validate the workspace's published members and publish or check a release."""
-    if not _NAME.fullmatch(name):
-        raise PackageIndexError(f"{name!r} is not a workspace identifier")
+    """Validate a workspace's published members and publish or check a release.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The publisher's repository.
+    version : Version
+        The release's version.
+    url : str
+        The workspace's repository.
+    revision : str
+        The commit, tag, or branch to release; empty for the repository's
+        default branch.
+    cache : GitCache
+        The project cache.
+    subdir : str
+        The workspace's directory in the repository, empty for its root.
+    documentation : str
+        The release's HTTPS documentation URL; the workspace's README when
+        empty.
+    display_name : str | None
+        The display name to record in the workspace's metadata, if any.
+    description : str | None
+        The description to record there, if any.
+    dry_run : bool
+        Validate the release without writing it.
+    check : bool
+        Check that the release is published as it would be, without writing.
+    exact_members : bool
+        Whether every member's release must be at the released commit.
+
+    Returns
+    -------
+    JsonObject
+        The release's status, URI, name, version, commit, member pins, CID,
+        and change from the newest earlier release.
+
+    Raises
+    ------
+    PackageIndexError
+        If the workspace has no name, a member is not published, its release
+        differs from the workspace's directory, or the release exists with
+        other content (or, for ``check``, does not exist).
+    BumpError
+        If the version understates the member changes.
+    """
     if not _VERSION.fullmatch(version.render()) or not is_did(repository.did):
         raise PackageIndexError(
             "a workspace needs a catalog version and a publisher DID"
@@ -349,8 +463,13 @@ def publish_workspace(
     ):
         raise PackageIndexError(f"no advertised ref of {url} contains {commit}")
     root = package_directory(cache.checkout(url, commit), subdir)
+    try:
+        name = released_workspace(root)
+    except ReleaseError as error:
+        raise PackageIndexError(f"{url} at {commit}: {error}") from error
     members = _member_pins(
         repository,
+        name,
         mirror,
         root,
         url,
@@ -368,17 +487,17 @@ def publish_workspace(
         else _hosted_readme(url, commit, root, subdir)
     )
 
-    key = record_key(name, version)
-    uri = _uri(repository, _RELEASE, key)
-    workspace = _uri(repository, _WORKSPACE, name)
+    key = f"{name}:{version.render()}"
+    uri = _uri(repository, WORKSPACE_RELEASE_COLLECTION, key)
+    workspace = workspace_uri(repository.did, name)
     identity: JsonObject = {
-        "$type": _WORKSPACE,
+        "$type": WORKSPACE_COLLECTION,
         "name": name,
         "source": url,
         "registry": DISCOVERY_ANCHOR,
     }
     value: JsonObject = {
-        "$type": _RELEASE,
+        "$type": WORKSPACE_RELEASE_COLLECTION,
         "name": name,
         "version": version.render(),
         "git": url,
@@ -389,11 +508,13 @@ def publish_workspace(
         value["subdir"] = subdir
     if docs:
         value["documentation"] = docs
-    identity_record = repository.get_record(_WORKSPACE, name)
+    identity_record = repository.get_record(WORKSPACE_COLLECTION, name)
     if identity_record is not None:
-        _same(identity_record, identity, uri=workspace)
+        identity_record = _settle_source(
+            repository, identity_record, identity, write=not (dry_run or check)
+        )
         value["workspace"] = {"uri": workspace, "cid": identity_record.cid}
-    release = repository.get_record(_RELEASE, key)
+    release = repository.get_record(WORKSPACE_RELEASE_COLLECTION, key)
     if release is not None:
         if identity_record is None:
             raise PackageIndexError(f"{uri} has no workspace record")
@@ -407,12 +528,12 @@ def publish_workspace(
         status = "already published" if release else "would publish"
     else:
         if identity_record is None:
-            identity_record = _create(repository, _WORKSPACE, name, identity)
+            identity_record = _create(repository, WORKSPACE_COLLECTION, name, identity)
             value["workspace"] = {"uri": workspace, "cid": identity_record.cid}
         _write_metadata(repository, name, workspace, metadata)
         status = "already published" if release else "published"
         if release is None:
-            release = _create(repository, _RELEASE, key, value)
+            release = _create(repository, WORKSPACE_RELEASE_COLLECTION, key, value)
 
     return {
         "status": status,

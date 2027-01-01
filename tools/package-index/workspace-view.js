@@ -1,6 +1,7 @@
-import { el, timestamp } from "./dom.js";
+import { el, packageLabel, timestamp } from "./dom.js";
+import { standingLabel } from "./official.js";
 
-export function workspaceRows(items, { open, publisherLink }) {
+export function workspaceRows(items, { open, publisherLink, standing }) {
     const list = el("ul", null, "qv-catalog qv-workspace-list");
     for (const item of items) {
         const release = item.versions[0];
@@ -14,7 +15,9 @@ export function workspaceRows(items, { open, publisherLink }) {
         if (item.description) main.append(el("p", item.description));
         const details = el("div", null, "qv-list-meta");
         const count = release.members.length;
+        const status = standing(item.uri);
         details.append(el("span", release.version, "qv-version"),
+            el("span", standingLabel(status), status ? "qv-granted" : ""),
             el("span", count + (count === 1 ? " member" : " members")));
         row.append(main, details);
         list.append(row);
@@ -38,7 +41,8 @@ export function workspaceRelease(item, release, options) {
     const title = el("div");
     const heading = el("h1", item.displayName || item.name);
     heading.tabIndex = -1;
-    title.append(heading, options.publisherLink(item.did));
+    title.append(heading, el("span", options.standing, options.official ? "qv-granted" : "qv-standing"), " · ",
+        options.publisherLink(item.did));
     if (item.displayName && item.displayName !== item.name) title.append(el("code", item.name));
     const label = el("label", "Workspace version");
     const select = el("select");
@@ -72,7 +76,7 @@ export function workspaceRelease(item, release, options) {
     body.append(sources);
     if (options.provenance) body.append(options.provenance);
     disclosure.append(el("summary", "Dependencies and source"), body);
-    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header, disclosure);
+    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header, options.install, disclosure);
     if (options.provenance) {
         // The workspace graph draws the claims above as edges between
         // workspace releases, and the pinned members on request.
@@ -88,14 +92,17 @@ export function workspaceRelease(item, release, options) {
     }
     page.append(options.navigation);
     if (options.documentFirst) page.append(options.article);
-    page.append(el("h2", "Pinned members"));
+    page.append(el("h2", "Members"));
 
     const list = el("ul", null, "qv-members");
     for (const member of release.members) {
         const row = el("li", null, "qv-member");
         const pkg = options.packageRecord(member.uri);
         const { release: pinned, mismatch } = verifyMember(member, pkg);
-        const name = pinned ? options.memberLink(member, item, release) : el("strong", member.name);
+        // A member whose record is gone has no page to open and no release to add.
+        if (!pinned && !mismatch && options.read) continue;
+        const name = pinned ? options.memberLink(member, item, release) : el("strong");
+        name.replaceChildren(packageLabel(member.name));
         const identification = el("span", null, "qv-member-id");
         identification.append(name, el("span", member.version, "qv-version"));
         const path = el("code", member.path, "qv-member-path");
@@ -105,6 +112,7 @@ export function workspaceRelease(item, release, options) {
         const note = mismatch ? "Record pin mismatch" : pinned?.yanked ? "Yanked version" :
             !pinned ? options.finished ? "Version unavailable" : "Checking version…" : "";
         if (note) row.append(el("small", note, "qv-member-note"));
+        else row.append(options.memberInstall(member));
         list.append(row);
     }
     page.append(list);

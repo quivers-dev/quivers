@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.workspace.release",
-  "description": "A published snapshot of a workspace and its member package versions. The record key is <name>:<version>.",
+  "description": "A published snapshot of a workspace and its member package versions. The record key is <name>:<version>. When an index grants the workspace its name, every package listed here is official under <workspace>/<member>.",
   "defs": {
     "main": {
       "type": "record",
@@ -75,7 +75,7 @@
         "package": {
           "type": "ref",
           "ref": "com.atproto.repo.strongRef",
-          "description": "The member's package record in this publisher's repository."
+          "description": "The member's package record in this publisher's repository. It belongs to this workspace: its key is <workspace>.<member>."
         },
         "release": {
           "type": "ref",

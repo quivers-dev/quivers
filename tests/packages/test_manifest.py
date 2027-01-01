@@ -124,7 +124,7 @@ def test_a_manifest_reads_every_table() -> None:
             '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
             'w = { version = "1.0.0", index = "main", package = "@a.example/w" }\n'
             '[indexes]\nmain = "u"\n',
-            "gives both index and package",
+            "gives both an index and a publisher",
         ),
         (
             '[package]\nname = "d"\nversion = "1.0.0"\n[dependencies]\n'
@@ -254,10 +254,10 @@ def test_a_lockfile_renders_deterministically_and_reads_back() -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ('lock-version = 6\nroot = "x"\n', "lock-version must be one of 1, 2, 3, 4, 5"),
-        ("lock-version = 1\n", "root must be a string"),
+        ('lock-version = 5\nroot = "x"\n', "lock-version is 5"),
+        ("lock-version = 6\n", "root must be a string"),
         (
-            'lock-version = 1\nroot = "x"\n[[package]]\nname = "w"\nversion = "1.0.0"\n'
+            'lock-version = 6\nroot = "x"\n[[package]]\nname = "w"\nversion = "1.0.0"\n'
             'source = "ftp"\n',
             "is not a source kind",
         ),

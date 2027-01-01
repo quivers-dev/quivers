@@ -41,15 +41,21 @@ def _email(review: Review, recipient: str, key: str) -> None:
     message = EmailMessage()
     message["From"] = sender
     message["To"] = recipient
-    message["Subject"] = f"Quivers grant review for {review.name}"
+    message["Subject"] = f"Quivers grant review for the {review.kind} {review.name}"
     message["Date"] = formatdate(localtime=False)
     message["Message-ID"] = f"<{key}@{message['From'].addresses[0].domain}>"
     message.set_content(
-        f"{review.reference} requests the short name {review.name} on at://{review.index}.\n"
-        f"Latest available version when checked: {review.version}.\n\n"
-        f"Inspect the publisher and source with\n  qvr info {review.reference}\n\n"
+        f"The {review.kind} {review.reference} requests the name {review.name} on "
+        f"at://{review.index}.\n"
+        + (
+            "Granting it makes every package its releases list official.\n"
+            if review.kind == "workspace"
+            else ""
+        )
+        + f"Latest available version when checked: {review.version}.\n\n"
+        f"Inspect the publisher and source with\n  qvr info {review.arguments()}\n\n"
         f"After review, check that the name is still free before granting it with\n"
-        f"  qvr grant at://{review.index} {review.reference}\n"
+        f"  qvr grant at://{review.index} {review.arguments()}\n"
     )
     port = int(os.environ.get("QVR_SMTP_PORT", "465"))
     with smtplib.SMTP_SSL(
@@ -70,7 +76,7 @@ def _mention(
     review: Review, handle: str, did: str, bot: RecordRepository, key: str
 ) -> None:
     label = f"@{handle}"
-    text = f"{label} Please review {review.reference} ({review.version}) for a short name on at://{review.index}."
+    text = f"{label} Please review the {review.kind} {review.reference} ({review.version}) for its name on at://{review.index}."
     if len(text) > 300:
         text = f"{label} Quivers grant review pending."
     previous = bot.get_record(_POST, key)
@@ -104,7 +110,7 @@ def _deliver(
     send: Callable[[str], None],
 ) -> None:
     # The same name request may be rewritten or republished between polls.
-    identity = f"{review.index}\n{review.reference}\n{destination}"
+    identity = f"{review.index}\n{review.kind}\n{review.reference}\n{destination}"
     key = hashlib.sha256(identity.encode()).hexdigest()
     with db:
         db.execute("INSERT OR IGNORE INTO delivery VALUES (?, ?, 0)", (key, _tid()))
@@ -118,7 +124,7 @@ def _deliver(
             return
         send(tid if destination.startswith("mention:") else key)
         db.execute("UPDATE delivery SET sent = 1 WHERE id = ?", (key,))
-    print(f"notified {destination} for {review.reference}")
+    print(f"notified {destination} for the {review.kind} {review.reference}")
 
 
 def _reviews(
@@ -214,7 +220,8 @@ def notify_grants(
             for review in reviews:
                 count += 1
                 print(
-                    f"pending {review.reference} {review.version} on at://{review.index}"
+                    f"pending {review.kind} {review.reference} {review.version} on "
+                    f"at://{review.index}"
                 )
             if not count and not errors:
                 print(f"no pending grant requests at {url}")

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { parse } from "yaml";
-import { ATTESTATION, DERIVATION, ENDORSEMENT, INDEX, PACKAGE, RELEASE, REVOCATION,
-    SUCCESSION, WORKSPACE, WORKSPACE_RELEASE, WORKSPACE_METADATA, YANK, publications, workspacePublications } from "./catalog.js";
+import { ATTESTATION, DERIVATION, ENDORSEMENT, ENTRY, INDEX, PACKAGE, RELEASE, REVOCATION,
+    SUCCESSION, WORKSPACE, WORKSPACE_ENTRY, WORKSPACE_METADATA, WORKSPACE_RELEASE, WORKSPACE_REQUEST, YANK,
+    publications, workspacePublications } from "./catalog.js";
 import { MOVER, provenanceNetwork, tid } from "./fixtures.js";
 import { evaluateClaims, parseClaims, recordView } from "./provenance.js";
 import { checkWorkflow, checkedRecords, decodeResult, releaseRequest, repository } from "./checks.js";
@@ -22,9 +23,9 @@ function load() {
         workspaces.push(...workspacePublications(did, list(WORKSPACE), list(WORKSPACE_RELEASE)));
     }
     const view = recordView(packages, workspaces);
-    const claims = parseClaims(INDEX, [network.records.succession]);
-    const { results } = evaluateClaims(claims, {}, { view, packages, indexes: [INDEX] });
-    const state = { view, results, lineageOf: uri => uri };
+    const claims = parseClaims(INDEX, [network.records.succession, ...network.records.grammarMoves]);
+    const { results, lineages } = evaluateClaims(claims, {}, { view, packages, indexes: [INDEX] });
+    const state = { view, results, lineageOf: uri => lineages.byURI.get(uri)?.head.uri ?? uri };
     const client = { record: async (did, type, key) => network.list(did, type).find(row =>
         row.uri.endsWith("/" + key)) ?? null };
     return { state, packages, client, network, ...network.records };
@@ -44,7 +45,7 @@ function account(did) {
 test("OAuth advertises only supported operations and grants immutable collections create only", async () => {
     const metadata = JSON.parse(await readFile("../../docs/packages/client-metadata.json", "utf8"));
     assert.deepEqual(recordWriteCollections(metadata.scope), new Set(editCollections));
-    assert.equal(editCollections.length, 16);
+    assert.equal(editCollections.length, 18);
     for (const collection of [RELEASE, PACKAGE, WORKSPACE, WORKSPACE_RELEASE, ENDORSEMENT, ATTESTATION,
         SUCCESSION, DERIVATION, REVOCATION]) {
         const scope = recordEditScope(new Set([collection]));
@@ -115,16 +116,32 @@ test("evidence pins a claim, rejects stale records and never upgrades record che
 });
 
 test("grant requests and yanks pin available versions and their publisher", async () => {
-    const { client, newTimecourse, newPackage, state } = load();
-    const pack = state.view.record(newPackage.uri).item;
+    const { client, grammars, newTimecourse, newPackage, recordings, state } = load();
+    const pack = state.view.record(grammars[0].value.package.uri).item;
     const request = await grantRecord(INDEX, pack, { index: MOVER }, client);
     assert.match(request.rkey, /^[a-f0-9]{64}$/);
     assert.deepEqual(request.value.package, { uri: pack.uri, cid: pack.cid });
     assert.equal(await pendingRequest(MOVER, INDEX, request, [pack], client), pack);
     assert.equal(await pendingRequest(MOVER, INDEX, request, [{ ...pack, cid: "changed" }], client), undefined);
     assert.equal(await pendingRequest(MOVER, INDEX, { ...request, uri: request.uri + "0" }, [pack], client), undefined);
+    // A workspace is granted as a whole; its packages carry no grant of their own.
+    const workspace = state.view.record(recordings.value.workspace.uri).item;
+    const whole = await grantRecord(INDEX, workspace, { index: MOVER }, client);
+    assert.equal(whole.collection, WORKSPACE_REQUEST);
+    assert.equal(await pendingRequest(MOVER, INDEX, whole, [workspace], client), workspace);
+    const grant = await grantRecord(INDEX, workspace, { status: "active" }, client);
+    assert.equal(grant.uri, `at://${INDEX}/${WORKSPACE_ENTRY}/recordings`);
+    assert.deepEqual([grant.value.name, grant.value.workspace, grant.value.package], ["recordings", workspace.uri, undefined]);
+    const member = state.view.record(newPackage.uri).item;
+    await assert.rejects(grantRecord(INDEX, member, { index: MOVER }, client), /Choose the workspace/);
+    assert.equal(await pendingRequest(MOVER, INDEX, { ...request, value: { ...request.value, package: { uri: member.uri, cid: member.cid } } },
+        [member], client), undefined);
+    // One name is granted to a package or to a workspace.
+    const taken = { record: async (_, type) => type === ENTRY ? { uri: "taken" } : null };
+    await assert.rejects(grantRecord(INDEX, workspace, { status: "active" }, taken), /already grants/);
+    await assert.rejects(grantRecord(INDEX, workspace, { index: MOVER }, taken), /already grants/);
     const withdraw = await availability(INDEX, newTimecourse, true, client);
-    assert.equal(withdraw.rkey, "timecourse:0.1.0");
+    assert.equal(withdraw.rkey, "recordings.timecourse:0.1.0");
     assert.equal(withdraw.value.yanked, true);
     await assert.rejects(availability(MOVER, newTimecourse, true, client));
 });
@@ -145,10 +162,10 @@ test("GitHub and Tangled run the same isolated planner with no account secrets",
 
 test("CI result binding and retry after the first record has been created", async () => {
     const { newTimecourse, newPackage } = load();
-    const request = releaseRequest(INDEX, { action: "package", name: "timecourse", version: "0.1.0", subdir: newTimecourse.value.subdir,
+    const request = releaseRequest(INDEX, { action: "package", name: "recordings/timecourse", version: "0.1.0", subdir: newTimecourse.value.subdir,
         commit: newTimecourse.value.commit, git: newTimecourse.value.git, documentation: "", republish: "" });
-    const result = { request, records: [[PACKAGE, "timecourse", newPackage.value],
-        [RELEASE, "timecourse:0.1.0", { ...newTimecourse.value, package: { uri: newPackage.uri, cid: "(dry run)" } }]] };
+    const result = { request, records: [[PACKAGE, "recordings.timecourse", newPackage.value],
+        [RELEASE, "recordings.timecourse:0.1.0", { ...newTimecourse.value, package: { uri: newPackage.uri, cid: "(dry run)" } }]] };
     const encoded = gzipSync(JSON.stringify(result)).toString("base64");
     const parsed = await decodeResult("2026-01-01 QVR-PLAN-0 " + encoded + "\nQVR-END");
     const client = { record: async () => null };

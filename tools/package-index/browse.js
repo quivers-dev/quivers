@@ -1,4 +1,5 @@
-import { el } from "./dom.js";
+import { el, packageLabel } from "./dom.js";
+import { standingLabel } from "./official.js";
 import { PAGE_SIZE, latestRelease, profileFields } from "./discovery.js";
 import { MAX_PROFILE_LINKS } from "./profile.js";
 
@@ -27,18 +28,40 @@ export function pagination({ count, page, total }, move) {
     return row;
 }
 
-export function packageRows(items, { nodes, summary, publisherLink, open, versionState }) {
+export function packageGroupRows(groups, options) {
+    const listing = el("div", null, "qv-catalog-groups");
+    for (const group of groups) {
+        const section = el("section");
+        const head = el("header", null, "qv-catalog-group");
+        const title = el("h2");
+        const workspace = group.workspace && options.workspace(group.workspace);
+        if (!group.workspace) title.append((group.official ? "Official" : "Community") + " standalone packages");
+        else title.append(workspace ? options.openWorkspace(workspace, workspace.versions[0]) : group.name);
+        head.append(title);
+        if (workspace?.displayName && workspace.displayName !== group.name) head.append(el("code", group.name));
+        if (group.workspace) head.append(options.publisherLink(group.did));
+        section.append(head, packageRows(group.items, { ...options, publisher: !group.workspace }));
+        listing.append(section);
+    }
+    return listing;
+}
+
+export function packageRows(items, { nodes, summary, publisherLink, open, versionState, publisher = true }) {
     const table = el("ul", null, "qv-catalog");
     for (const item of items) {
         const newest = latestRelease(item);
         const row = el("li", null, "qv-publication");
         const main = el("div", null, "qv-list-main");
-        const title = item.versions ? open(item) : el("strong", item.name);
+        const title = item.versions ? open(item) : el("strong");
+        title.replaceChildren(packageLabel(item.name));
         title.className = "qv-package-link";
-        const by = publisherLink(item.did);
-        by.classList.add("qv-by");
         const heading = el("div", null, "qv-list-heading");
-        heading.append(title, by);
+        heading.append(title);
+        if (publisher) {
+            const by = publisherLink(item.did);
+            by.classList.add("qv-by");
+            heading.append(by);
+        }
         main.append(heading);
         const description = newest ? summary(item, newest) : item.metadata?.description;
         if (description) main.append(el("p", description));
@@ -46,8 +69,7 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
         const count = nodes.get(item.uri)?.incoming.length ?? 0;
         const version = newest?.version ?? (item.versions ? "All yanked" : versionState(item));
         metrics.append(el("span", version, "qv-version"),
-            el("span", item.status === "active" ? "Official" :
-                item.status ? "Official · " + item.status : "Community", item.status ? "qv-granted" : ""),
+            el("span", standingLabel(item.status), item.status ? "qv-granted" : ""),
             el("span", "Used by " + count, "qv-used-by"));
         row.append(main, metrics);
         table.append(row);

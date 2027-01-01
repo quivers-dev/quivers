@@ -16,7 +16,8 @@ import pytest
 pytest.importorskip("lairs.atproto")
 
 import quivers.cli.migrate as migrate_cli  # noqa: E402
-from quivers.packages.projects import sibling_directories  # noqa: E402
+from quivers.packages.resolve import SiblingPackage  # noqa: E402
+from quivers.packages.projects import sibling_packages  # noqa: E402
 from quivers.packages.resolve import ResolutionError  # noqa: E402
 from quivers.packages.workspace import Workspace, package_build  # noqa: E402
 from tests.packages._network import (  # noqa: E402
@@ -108,7 +109,7 @@ def test_a_member_supplies_what_another_member_depends_on(
     app = _member(tmp_path, "app", _FLAT.format(imported="middle"), needs="middle")
     _workspace(tmp_path, "base", "middle", "app")
 
-    build = package_build(Workspace(app), members=sibling_directories(app))
+    build = package_build(Workspace(app), members=sibling_packages(app))
     assert {
         package.name: Path(package.directory).name
         for package in build.packages
@@ -136,7 +137,7 @@ def test_a_member_the_requirement_excludes_supplies_nothing(
     _workspace(tmp_path, "base", "app")
 
     with pytest.raises(ResolutionError, match="base"):
-        package_build(Workspace(app), members=sibling_directories(app))
+        package_build(Workspace(app), members=sibling_packages(app))
 
 
 def test_a_directory_the_workspace_does_not_list_has_no_siblings(
@@ -147,5 +148,7 @@ def test_a_directory_the_workspace_does_not_list_has_no_siblings(
     other = _member(tmp_path, "other", _WIDE)
     _workspace(tmp_path, "base", "app")
 
-    assert sibling_directories(app) == {"base": base.resolve()}
-    assert sibling_directories(other) == {}
+    assert sibling_packages(app) == {
+        "base": SiblingPackage(directory=str(base.resolve()))
+    }
+    assert sibling_packages(other) == {}

@@ -14,6 +14,12 @@ on:
     - cron: "30 4 * * *"
   # Runs every gate on a commit, which certifies it for a release.
   workflow_dispatch:
+    inputs:
+      dependencies:
+        description: Install the versions of uv.lock, or the newest releases as the nightly run does.
+        type: choice
+        options: [locked, newest]
+        default: locked
 
 # A new push to a pull request supersedes the run before it. A run on any
 # other event is for a commit of its own and always completes.
@@ -30,7 +36,7 @@ env:
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
   OPENBLAS_NUM_THREADS: "1"
-  DEPENDENCIES: ${{ github.event_name == 'schedule' && 'newest' || 'locked' }}
+  DEPENDENCIES: ${{ (github.event_name == 'schedule' || inputs.dependencies == 'newest') && 'newest' || 'locked' }}
 
 jobs:
   plan:
@@ -154,6 +160,28 @@ jobs:
           dependencies: ${{ env.DEPENDENCIES }}
       - name: Compare the published lexicons with the repository
         run: python -m tools.lexicons.check
+
+  # The records the Quivers index and its publishers hold must be coherent: each
+  # names records that exist, and none is left without a use. Runs on the daily
+  # schedule. The repository variable RECORD_ACCOUNTS lists the accounts, by
+  # handle or DID and separated by spaces, that publish beside the index.
+  record-coherence:
+    name: Published records
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: layers
+          dependencies: ${{ env.DEPENDENCIES }}
+      - name: Check the published records
+        env:
+          ACCOUNTS: ${{ vars.RECORD_ACCOUNTS }}
+        run: |
+          read -ra accounts <<< "$ACCOUNTS"
+          qvr records check quivers.dev "${accounts[@]}"
 
   # The export policy's documentation rule: every public name renders
   # in the API reference. The site build is strict, so a broken

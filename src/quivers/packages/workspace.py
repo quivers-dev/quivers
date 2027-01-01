@@ -80,18 +80,20 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
     parse_manifest,
+    read_manifest,
     with_member_workspaces,
 )
 from quivers.packages.atindex import PublishedVersion, Publisher
 from quivers.packages.atworkspace import PublishedWorkspaceRelease
 from quivers.packages.lineage import Succession, lineage_of, lineages
 from quivers.packages.atnames import split_package_uri
-from quivers.packages.index import PackageIndex
+from quivers.packages.index import IndexEntry, PackageIndex
 from quivers.packages.resolve import (
     Edge,
     Resolution,
     ResolutionError,
     Resolver,
+    SiblingPackage,
     UnlistedVersion,
     check_runtime,
 )
@@ -331,6 +333,9 @@ class Workspace:
         omitted.
     standard_library_root : Path
         Where the standard library's modules are.
+    root_entry : IndexEntry | None
+        The record of the root package when it is a published release, whose
+        requirements then come from the record (`Resolver`).
     """
 
     def __init__(
@@ -339,8 +344,10 @@ class Workspace:
         *,
         cache: GitCache | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
+        root_entry: IndexEntry | None = None,
     ) -> None:
         self.root = root.resolve()
+        self.root_entry = root_entry
         self.cache = cache if cache is not None else GitCache.for_package(self.root)
         self.sources = PackageSources(self.root, self.cache)
         self.standard_library_root = standard_library_root
@@ -390,7 +397,7 @@ class Workspace:
         locked: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
         prior: Lockfile | None = None,
-        members: Mapping[str, Path] | None = None,
+        members: Mapping[str, SiblingPackage] | None = None,
     ) -> Resolution:
         """Resolve the root manifest.
 
@@ -404,9 +411,9 @@ class Workspace:
         prior : Lockfile | None
             The lockfile being replaced, whose release of a within-version
             pair a fresh resolution keeps.
-        members : Mapping[str, Path] | None
-            Package directories, by name, that supply a published dependency
-            they satisfy in place of its release (`Resolver`).
+        members : Mapping[str, SiblingPackage] | None
+            Packages, by member name, that supply a published dependency they
+            satisfy in place of its release (`Resolver`).
 
         Returns
         -------
@@ -425,6 +432,7 @@ class Workspace:
             features=features,
             members=members,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         ).resolve()
 
     def locked_build(self, locked: Lockfile) -> Resolution:
@@ -477,7 +485,8 @@ class Workspace:
                 if index_record is None:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins {pinned.name} from the index {pinned.location}, "
+                        f"qvr.lock pins {pinned.identity().render()} from the index "
+                        f"{pinned.location}, "
                         "which it records no commit of",
                     )
                 index = PackageIndex.open(
@@ -486,19 +495,20 @@ class Workspace:
                     self.cache,
                     commit=index_record.commit,
                 )
-                entry = index.entry(pinned.name, pinned.version)
+                entry = index.entry(pinned.identity(), pinned.version)
                 check_runtime(entry)
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                        f"qvr.lock pins {pinned.identity().render()} "
+                        f"{pinned.version.render()} at "
                         f"{pinned.commit[:12]}, but the index {pinned.location} now "
                         f"lists it at {entry.commit[:12]}",
                     )
                 if entry.data != pinned.data:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins the data of {pinned.name} "
+                        f"qvr.lock pins the data of {pinned.identity().render()} "
                         f"{pinned.version.render()} as {_data_summary(pinned.data)}, "
                         f"but the index {pinned.location} now publishes "
                         f"{_data_summary(entry.data)}",
@@ -508,6 +518,7 @@ class Workspace:
                 )
                 package = package.with_(
                     location=pinned.location,
+                    workspace=pinned.workspace,
                     published=entry.modules,
                     published_data=entry.data,
                     language=entry.language or package.language,
@@ -515,7 +526,8 @@ class Workspace:
             if package.version != pinned.version:
                 raise PackageError(
                     "package-lock-stale",
-                    f"qvr.lock pins {pinned.name} {pinned.version.render()}, but its "
+                    f"qvr.lock pins {pinned.identity().render()} "
+                    f"{pinned.version.render()}, but its "
                     f"source now holds {package.describe()}",
                 )
             check_runtime(package.manifest)
@@ -531,6 +543,7 @@ class Workspace:
             edges=tuple(sorted(edges, key=lambda item: item.package)),
             indexes=locked.indexes,
             grants=locked.grants,
+            listings=locked.listings,
             handles=locked.handles,
         )
 
@@ -553,8 +566,8 @@ class Workspace:
             If the version record's CID or commit is not the one the
             lockfile pins.
         """
-        did, _name = split_package_uri(pinned.location)
-        published = Publisher.open(did).version(pinned.name, pinned.version)
+        did, name = split_package_uri(pinned.location)
+        published = Publisher.open(did).version(name, pinned.version)
         if published.cid != pinned.record:
             raise PackageError(
                 "package-lock-stale",
@@ -566,7 +579,8 @@ class Workspace:
         if entry.commit != pinned.commit:
             raise PackageError(
                 "package-lock-stale",
-                f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                f"qvr.lock pins {pinned.identity().render()} "
+                f"{pinned.version.render()} at "
                 f"{pinned.commit[:12]}, but {published.uri} names "
                 f"{entry.commit[:12]}",
             )
@@ -664,12 +678,15 @@ class Workspace:
                 if prior is not None and prior[0] != hole.default:
                     raise PackageError(
                         "package-link-conflict",
-                        f"packages {prior[1]} and {package.name} give the hole "
+                        f"packages {prior[1]} and {package.identity().render()} give the "
+                        f"hole "
                         f"{hole.path} different defaults ({prior[0]} and "
                         f"{hole.default}); link it in [links] of "
                         f"{resolution.root.name}",
                     )
-                defaults.setdefault(hole.path, (hole.default, package.name))
+                defaults.setdefault(
+                    hole.path, (hole.default, package.identity().render())
+                )
         merged = {path: module for path, (module, _package) in defaults.items()}
         merged.update(own)
         return dict(sorted(merged.items()))
@@ -805,7 +822,8 @@ class Workspace:
         if provider.name not in resolution.dependencies_of(importer.name):
             raise PackageError(
                 "package-not-a-dependency",
-                f"module {dotted} belongs to package {provider.name}, which package "
+                f"module {dotted} belongs to package {provider.identity().render()}, which "
+                f"package "
                 f"{importer.name} does not depend on; add it to [dependencies] of "
                 f"{importer.name}",
                 location,
@@ -814,7 +832,8 @@ class Workspace:
             exposed = ", ".join(provider.manifest.modules) or "none"
             raise PackageError(
                 "package-module-private",
-                f"module {dotted} is private to package {provider.name}; it exposes "
+                f"module {dotted} is private to package "
+                f"{provider.identity().render()}; it exposes "
                 f"{exposed}",
                 location,
             )
@@ -968,7 +987,7 @@ class Workspace:
             if exposed not in available:
                 raise PackageError(
                     "package-module-missing",
-                    f"package {package.name} exposes {exposed}, which is no file "
+                    f"package {package.identity().render()} exposes {exposed}, which is no file "
                     f"below {package.module_root()}",
                 )
         return (
@@ -1018,14 +1037,14 @@ class Workspace:
         for path in sorted(declared - listed):
             raise PackageError(
                 "package-hole-unlisted",
-                f"package {package.name} declares the hole {path}, which [holes] of "
+                f"package {package.identity().render()} declares the hole {path}, which [holes] of "
                 "its manifest does not list; list it, with its default link if it "
                 "has one",
             )
         for path in sorted(listed - declared):
             raise PackageError(
                 "package-hole-unknown",
-                f"package {package.name} lists the hole {path} in [holes], but none "
+                f"package {package.identity().render()} lists the hole {path} in [holes], but none "
                 "of its modules declares it",
             )
 
@@ -1143,9 +1162,67 @@ class Workspace:
                 raise
             return updated
 
+    def relock(self, preferences: Lockfile, *, jobs: int = 1) -> Lockfile:
+        """Write the lockfile of the manifest as it stands, preferring a build.
+
+        Parameters
+        ----------
+        preferences : Lockfile
+            The versions and git commits to keep where the manifest still
+            admits them. Nothing else it holds is read.
+        jobs : int
+            Maximum number of worker processes for module checks.
+
+        Returns
+        -------
+        Lockfile
+            The lockfile, also written beside the manifest.
+
+        Raises
+        ------
+        ResolutionError
+            If the manifest does not resolve.
+        """
+        with exclusive_file_lock(self._lock_guard()):
+            manifest = with_member_workspaces(read_manifest(self.root), self.root)
+            resolution = self._resolve_kept(manifest, preferences, adding=False)
+            lockfile = self._lockfile(resolution, jobs=jobs)
+            self._write_lock(lockfile)
+            return lockfile
+
     def _resolve_edit(
         self, manifest: Manifest, locked: Lockfile | None, *, adding: bool
     ) -> Resolution:
+        resolution = self._resolve_kept(manifest, locked, adding=adding)
+        if locked is not None:
+            self._check_retained_sources(locked, resolution)
+        return resolution
+
+    def _resolve_kept(
+        self, manifest: Manifest, locked: Lockfile | None, *, adding: bool
+    ) -> Resolution:
+        """Resolve a manifest, keeping as many locked selections as it admits.
+
+        Parameters
+        ----------
+        manifest : Manifest
+            The manifest.
+        locked : Lockfile | None
+            The selections to keep.
+        adding : bool
+            Whether an index may be read anew for a version its locked
+            commit does not list.
+
+        Returns
+        -------
+        Resolution
+            The build.
+
+        Raises
+        ------
+        ResolutionError
+            If the manifest does not resolve.
+        """
         sources = PackageSources(self.root, self.cache, root_manifest=manifest)
 
         refreshed: set[str] = set()
@@ -1159,6 +1236,7 @@ class Workspace:
                     fresh_indexes=frozenset(refreshed),
                     keep=keep,
                     standard_library_root=self.standard_library_root,
+                    root_entry=self.root_entry,
                 )
                 try:
                     return resolver.resolve()
@@ -1191,8 +1269,6 @@ class Workspace:
                 except ResolutionError:
                     continue
                 retained = trial
-        if locked is not None:
-            self._check_retained_sources(locked, resolution)
         return resolution
 
     def update(self, name: str, *, dry_run: bool = False, jobs: int = 1) -> Lockfile:
@@ -1302,7 +1378,8 @@ class Workspace:
                 and (package.commit, package.record) != (old.commit, old.record)
             ):
                 raise ResolutionError(
-                    f"the published source of {package.name} {package.version.render()} "
+                    f"the published source of {package.identity().render()} "
+                    f"{package.version.render()} "
                     "changed under its lockfile pin"
                 )
 
@@ -1322,6 +1399,7 @@ class Workspace:
             upper=upper,
             index_commit=index_commit,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         )
 
     def _lockfile(
@@ -1395,6 +1473,7 @@ class Workspace:
                         version=package.version,
                         source=package.source,
                         location=package.location,
+                        workspace=package.workspace,
                         commit=package.commit,
                         revision=package.revision,
                         record=package.record,
@@ -1420,6 +1499,7 @@ class Workspace:
             packages=tuple(packages),
             data=data,
             grants=resolution.grants,
+            listings=resolution.listings,
             handles=resolution.handles,
             features=resolution.root.manifest.active_features,
             selective=resolution.selective,
@@ -1479,6 +1559,7 @@ class Workspace:
             locked=locked,
             strict_pins=True,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         )
         resolution = resolver.resolve()
         self._check_against(locked, resolution)
@@ -1629,8 +1710,14 @@ class Workspace:
         for grant in resolution.grants:
             if grant not in locked.grants:
                 stale.append(
-                    f"{grant.index} grants {grant.name} to {grant.package}, which the "
+                    f"{grant.index} grants {grant.name} to {grant.subject}, which the "
                     "lockfile does not record"
+                )
+        for listing in resolution.listings:
+            if listing not in locked.listings:
+                stale.append(
+                    f"{listing.release} (record {listing.record}) lists "
+                    f"{listing.package}, which the lockfile does not record"
                 )
         resolved = resolution.locked_workspaces()
         for release in locked.workspaces:
@@ -1666,16 +1753,19 @@ class Workspace:
         names = {package.name for package in resolution.packages}
         for package in locked.packages:
             if package.name not in names:
-                stale.append(f"{package.name} is no longer part of the build")
+                stale.append(
+                    f"{package.identity().render()} is no longer part of the build"
+                )
         for package in resolution.packages:
             pinned = locked.package(package.name)
             if pinned is None:
-                stale.append(f"{package.name} is new to the build")
+                stale.append(f"{package.identity().render()} is new to the build")
                 continue
             current = (
                 package.version,
                 package.source,
                 package.location,
+                package.workspace,
                 package.commit,
                 package.record,
                 resolution.dependencies_of(package.name),
@@ -1684,6 +1774,7 @@ class Workspace:
                 pinned.version,
                 pinned.source,
                 pinned.location,
+                pinned.workspace,
                 pinned.commit,
                 pinned.record,
                 pinned.dependencies,
@@ -1691,7 +1782,8 @@ class Workspace:
             if current != recorded:
                 stale.append(
                     f"{package.name} resolves to {package.describe()}, but the "
-                    f"lockfile has {pinned.name} {pinned.version.render()}"
+                    f"lockfile has {pinned.identity().render()} "
+                    f"{pinned.version.render()}"
                     + (f" at {pinned.commit[:12]}" if pinned.commit else "")
                 )
                 continue
@@ -1728,7 +1820,7 @@ def _stale_surface(package: Package, pinned: LockedPackage) -> tuple[str, ...]:
     if pinned.surface == surface and pinned.language in ("", written):
         return ()
     return (
-        f"the modules of {package.name} are pinned as read at the QVR surface "
+        f"the modules of {package.identity().render()} are pinned as read at the QVR surface "
         f"{pinned.surface or pinned.language or written}, and this Quivers reads them "
         f"at {surface or written}",
     )
@@ -1974,6 +2066,7 @@ def _offline_resolution(
         cached_workspaces=workspaces,
         cached_successions=successions,
         standard_library_root=workspace.standard_library_root,
+        root_entry=workspace.root_entry,
     )
     resolution = resolver.resolve()
     workspace._check_against(locked, resolution)
@@ -2011,7 +2104,7 @@ def standing_build(build: Resolution) -> Iterator[None]:
 
 
 def package_build(
-    workspace: Workspace, *, members: Mapping[str, Path] | None = None
+    workspace: Workspace, *, members: Mapping[str, SiblingPackage] | None = None
 ) -> Resolution:
     """The build a package's modules are read in.
 
@@ -2019,9 +2112,9 @@ def package_build(
     ----------
     workspace : Workspace
         The package's workspace.
-    members : Mapping[str, Path] | None
-        Package directories, by name, that supply a published dependency
-        they satisfy when the manifest is resolved. A lockfile already
+    members : Mapping[str, SiblingPackage] | None
+        Packages, by member name, that supply a published dependency they
+        satisfy when the manifest is resolved. A lockfile already
         records where each package comes from, so it is read as written.
 
     Returns

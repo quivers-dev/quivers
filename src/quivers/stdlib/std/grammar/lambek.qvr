@@ -16,9 +16,9 @@
 # `Times(A, B)` by adding `product_clause` to the clauses std.grammar.ccg
 # asks of it.
 #
-# The [`tlg`](https://github.com/quivers-dev/tlg) package declares this fragment
+# The [`grammars/tlg`](https://github.com/quivers-dev/grammars) package declares this fragment
 # together with a sequent chart that reasons with hypotheses, multimodal
-# structural control, and proof checkers. Add it with `qvr add tlg` from the
+# structural control, and proof checkers. Add it with `qvr add grammars/tlg` from the
 # [package index](https://quivers.dev/packages/).
 
 import std.grammar.ccg as C

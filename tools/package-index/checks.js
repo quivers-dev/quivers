@@ -1,5 +1,5 @@
 import { ANCHOR, ATTESTATION, DERIVATION, ENDORSEMENT, NAME, VERSION, PACKAGE, WORKSPACE, RELEASE,
-    WORKSPACE_RELEASE, TID, identity, publicURL, publications, workspacePublications } from "./catalog.js";
+    WORKSPACE_RELEASE, TID, identity, packageName, publicURL, publications, workspacePublications } from "./catalog.js";
 import { parseClaims, parseEvidence } from "./provenance.js";
 import { newRecord, readRecord } from "./publishing.js";
 
@@ -26,7 +26,7 @@ export function checkWorkflow(github, runner) {
         'docker run --rm -i --platform linux/amd64 -v "$PWD/' + requestFile + ':/check/' + requestFile + ':ro" -w /check ' +
             "python:3.14-slim sh -ec 'export DEBIAN_FRONTEND=noninteractive; " +
             "apt-get update -qq </dev/null; apt-get install -qq -y --no-install-recommends git </dev/null; " +
-            'pip install --quiet uv==0.13.10 </dev/null; uv pip install --system --torch-backend=cpu "quivers[layers]==0.92.0" </dev/null; ' +
+            'pip install --quiet uv==0.13.10 </dev/null; uv pip install --system --torch-backend=cpu "quivers[layers]==0.100.0" </dev/null; ' +
             "exec python -I -' <<'QVR_CHECK'",
         runner.trimEnd(), "QVR_CHECK",
     ].join("\n").split("\n").map(line => (github ? "          " : "        ") + line).join("\n");
@@ -58,8 +58,9 @@ steps:
 export function releaseRequest(did, fields) {
     const { action, name, version, git, commit, subdir, documentation } = fields;
     repository(git);
-    if (!["package", "workspace"].includes(action) || !NAME.test(name) || !VERSION.test(version))
-        throw new Error("Use a lowercase identifier and a version such as 0.1.0.");
+    const named = action === "package" ? packageName(name) : action === "workspace" && NAME.test(name);
+    if (!named || !VERSION.test(version))
+        throw new Error("Use lowercase names, as in workspace/package, and a version such as 0.1.0.");
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error("Enter the full source commit.");
     if (subdir && !subdir.split("/").every(part => /^[\w.-]+$/.test(part) && part !== "." && part !== ".."))
         throw new Error("Enter a relative directory within the repository.");
@@ -124,8 +125,10 @@ export async function checkedRecords(result, request, client, signal) {
     const type = workspace ? WORKSPACE : PACKAGE;
     const release = workspace ? WORKSPACE_RELEASE : RELEASE;
     const [collection, key, value] = records.at(-1);
-    const uri = "at://" + did + "/" + type + "/" + name;
-    if (collection !== release || key !== name + ":" + version || value.$type !== release || value.name !== name ||
+    // A package's records carry its own name under a key with its workspace's.
+    const { key: base, member } = workspace ? { key: name, member: name } : packageName(name) ?? invalid();
+    const uri = "at://" + did + "/" + type + "/" + base;
+    if (collection !== release || key !== base + ":" + version || value.$type !== release || value.name !== member ||
         value.version !== version || value.commit !== commit || (value.subdir ?? "") !== request.subdir ||
         repository(value.git).base !== repository(git).base || value[action]?.uri !== uri ||
         (request.documentation && value.documentation !== request.documentation)) invalid();
@@ -133,18 +136,18 @@ export async function checkedRecords(result, request, client, signal) {
     let parent = await readRecord(client, uri, signal);
     if (records.length === 2) {
         const [c, k, v] = records[0];
-        if (type !== c || k !== name || v.$type !== type || v.name !== name || v.source !== value.git ||
+        if (type !== c || k !== base || v.$type !== type || v.name !== member || v.source !== value.git ||
             v.registry !== ANCHOR || value[action].cid !== "(dry run)") invalid();
         if (!parent) {
-            const create = newRecord(did, type, v, name);
+            const create = newRecord(did, type, v, base);
             plans.push(create);
             parent = { ...create, cid: "(dry run)" };
         } else {
-            if (parent.value.name !== name || parent.value.source !== v.source) invalid();
+            if (parent.value.name !== member || parent.value.source !== v.source) invalid();
             value[action].cid = parent.cid;
         }
     }
-    if (!parent || value[action].cid !== parent.cid || parent.value.name !== name) invalid();
+    if (!parent || value[action].cid !== parent.cid || parent.value.name !== member) invalid();
     const plan = newRecord(did, release, value, key);
     const read = workspace ? workspacePublications : publications;
     const items = read(did, [parent], [{ ...plan, cid: "draft" }], []);

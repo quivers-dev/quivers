@@ -56,15 +56,23 @@ def add_provenance_parser(
     actions = command.add_subparsers(dest="action", required=True)
 
     move = actions.add_parser(
-        "move", help="Claim that a package moved to the signed-in account."
+        "move",
+        help="Claim that a package moved to the signed-in account, or to another "
+        "workspace of it.",
     )
-    move.add_argument("name", metavar="NAME")
+    move.add_argument(
+        "name",
+        metavar="[WORKSPACE/]NAME",
+        help="The package as the signed-in account publishes it.",
+    )
     move.add_argument(
         "--from",
         dest="source",
         required=True,
         metavar="@PREDECESSOR",
-        help="The predecessor account, @<handle-or-did> or @<handle-or-did>/<name>.",
+        help="The package moved from, @<publisher>/[<workspace>/]<name>, or "
+        "@<publisher> alone when it had the same qualified name there. NAME itself "
+        "stays the same.",
     )
     move.add_argument(
         "--republish",
@@ -86,7 +94,8 @@ def add_provenance_parser(
         action="append",
         default=[],
         metavar="REL",
-        help="A source release, @<publisher>/<name>@<version> or an AT-URI.",
+        help="A source release, @<publisher>/[<workspace>/]<name>@<version> or an "
+        "AT-URI (repeatable).",
     )
     derive.add_argument(
         "--from-file",
@@ -102,7 +111,8 @@ def add_provenance_parser(
         action="append",
         required=True,
         metavar="REL",
-        help="A target release of the signed-in account.",
+        help="A target release of the signed-in account, in the same form "
+        "(repeatable).",
     )
     derive.add_argument("--draft", metavar="FILE", help="Write the draft claim here.")
     _common(derive, writes=False, trusts=False)
@@ -123,10 +133,16 @@ def add_provenance_parser(
         action="append",
         required=True,
         metavar="REL",
-        help="A source workspace release (a package release for gathered).",
+        help="A source workspace release, @<publisher>/<workspace>@<version> or an "
+        "AT-URI; for gathered, a package release, "
+        "@<publisher>/[<workspace>/]<name>@<version> (repeatable).",
     )
     workspace.add_argument(
-        "--to", dest="target", required=True, metavar="WSREL", help="The target."
+        "--to",
+        dest="target",
+        required=True,
+        metavar="WSREL",
+        help="The target workspace release, in the same form.",
     )
     workspace.add_argument(
         "--witness",
@@ -204,7 +220,7 @@ def add_provenance_parser(
     show = actions.add_parser(
         "show", help="Print a package's lineage and its derivations."
     )
-    show.add_argument("subject", metavar="REL|@PUBLISHER/NAME")
+    show.add_argument("subject", metavar="REL|@PUBLISHER/[WORKSPACE/]NAME")
     show.add_argument(
         "--components",
         action="store_true",

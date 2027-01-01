@@ -69,7 +69,7 @@ export async function saveMetadata(session, packageURI, { description, tags, exa
     if (examples?.length) value.examples = normalizedExamples(examples);
     else if (examples) delete value.examples;
     return putEditableRecord(session, {
-        repo: pack.did, collection: METADATA, rkey: pack.name, uri, existing, value, label: "package metadata",
+        repo: pack.did, collection: METADATA, rkey: pack.key, uri, existing, value, label: "package metadata",
     }, signal);
 }
 

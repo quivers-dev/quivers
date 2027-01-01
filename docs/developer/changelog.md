@@ -4,6 +4,53 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.100.0] - 2027-01-01
+
+This release has two themes. First, a package that belongs to a workspace is named with its workspace, as in `timeseries/observation`, and an index grants a name to a workspace: every package that a release of the workspace lists is then official under `workspace/member`. Second, `qvr records` lists the records of an account, checks them against one another, and rewrites them from a reviewed plan. The release also fixes three defects in the computation of a package's public interface, each of which stopped `qvr publish` for some packages.
+
+### Changed
+
+#### Names of packages in workspaces
+
+- **Migrate manifests before using them with 0.100.0.** `qvr migrate --manifests DIR...` rewrites `qvr.toml`, `qvr-workspace.toml`, `.github/qvr-ci.toml`, claim declarations, READMEs and literate prose so that they name packages by their qualified names, and writes each `qvr.lock` again, keeping its versions where the manifest admits them. `--dry-run` lists the files without writing them. A package whose workspace is unknown or ambiguous is refused before anything is written.
+- A package in a workspace has the qualified name `workspace/member`: `logics/worlds` from an index and `@alice.example/logics/worlds` from a publisher. Its publisher, its workspace and its member name together identify it, so two workspaces of one account can each have a member of the same name. 0.99.0 named such a package by its member name alone. A package that belongs to no workspace keeps its bare name.
+- A manifest states a dependency on a workspace member as `worlds = { version = "0.1.0", package = "logics/worlds" }`. Modules are imported as `worlds`, as before.
+- `qvr-workspace.toml` states the workspace's name as `[workspace] name`. `qvr ci` reads the name there and refuses `[release].workspace` in `.github/qvr-ci.toml`. `qvr publish-workspace` takes the version alone.
+- A name that names no package is refused, and the message lists the packages it may mean. Two packages with the same member name in one build are refused, and the message gives both qualified names.
+- `qvr.lock` has lock-version 6. It records, for each official package, the grant and the workspace release that make it official. A lockfile of an earlier lock-version is refused; `qvr migrate --manifests` writes it again.
+- A git index files a workspace member at `<workspace>/<member>/<version>.toml`, and its entry names the workspaces of the package and of its dependencies.
+
+#### Records
+
+- **Records written by 0.99.0 for a workspace member are not read.** Package, metadata, version and yank records of a workspace member are keyed `<workspace>.<member>`, with `:<version>` after it for a version or a yank, and the package record names the workspace's record. `qvr records rename` plans the move of an account's records to these keys.
+- A package in a workspace is published, released, claimed and yanked under its qualified name, and every `qvr` command takes and prints that name. Succession, derivation, endorsement and attestation claims name the qualified package.
+- A succession between two publications of one account is refused with the code `succession-same-publication` when the workspace and the name are both the same. In 0.99.0 the code was `succession-same-account`, and every succession inside one account was refused.
+- `dev.quivers.index.entry` grants names only to packages that belong to no workspace. A workspace member is official through the grant of its workspace.
+- A workspace release lists only packages of that workspace, published by the same account.
+- `qvr ci` asks an index once for the whole workspace, where 0.99.0 asked once for each member. An empty `[release].index` asks for nothing.
+
+### Added
+
+#### Workspace grants
+
+- An index grants a name to a workspace with a `dev.quivers.index.workspaceEntry` record, and a publisher asks for the grant with a `dev.quivers.workspace.grantRequest` record. `qvr grant --workspace @PUBLISHER/WORKSPACE` writes the first and `qvr request-grant --workspace WORKSPACE` the second. An index refuses to grant one name to both a package and a workspace.
+- `qvr search` lists the members of a granted workspace under their qualified names. `qvr add logics/worlds` takes the version that the newest suitable release of the workspace pins.
+- `[workspaces]` accepts the name an index grants, as in `logics = { version = "0.1.0", workspace = "logics" }`, and `qvr add --workspace logics` writes it.
+- A package can move between workspaces of one account. The move is recorded by the same succession claim as a move between accounts.
+- The package index lists official packages by workspace. The page of a workspace gives the command that adds the workspace and the command that adds each member.
+
+#### Records of an account
+
+- `qvr records list ACCOUNT...` prints every Quivers record of an account and the records each one names. It needs no sign-in.
+- `qvr records check ACCOUNT...` reports records that are malformed, that name a missing or changed record, or that serve no purpose, such as the grant of a package with no available version. It exits with status 1 on any finding.
+- `qvr records rename` and `qvr records delete` write a plan of changes to an account's records as a file to review, and `qvr records apply` makes the changes. `apply` writes nothing unless every record is as the plan found it, keeps a copy of the account's Quivers records first, and can be run again after an interruption.
+
+### Fixed
+
+- `qvr publish` and `qvr ci publish` compute the public interface of a package with a signature that includes a theory, or with a view of a theory into a signature. In 0.99.0 such a package stopped with `flat line N precedes every file`.
+- `qvr publish`, `qvr ci publish` and `qvr bump` compute the interface of a package that exports a handler. A handler is compared by the effect it handles, the resumption grades of its clauses, its parameters, its types and the effects it introduces.
+- Computing the interface of a package with a functor takes time linear in the number of the functor's declarations. In 0.99.0 a family of a dozen constructors in a functor kept `qvr publish` from finishing.
+
 ## [0.99.0] - 2026-12-30
 
 This release has four themes. First, the codomain of a program names the value the program returns, so a finite codomain holds elements of its set. Second, a parameter of a draw is matched to the draw's axes by the objects they range over, which corrects several values that 0.98.0 returned without an error. Third, the chart of a deduction is settled by one indexed query in every semiring, and a certificate search takes a search order. Fourth, QVR computations can call structural judgments. Migrate sources with `qvr migrate` before loading them with 0.99.0.

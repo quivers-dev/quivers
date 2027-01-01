@@ -243,7 +243,7 @@ def file_resolutions(graph: ModuleGraph) -> tuple[NameResolution, ...]:
     names = graph.loaded[graph.root].names
     if not names.regions:
         return tuple(found)
-    system = ModuleSystem(graph, {})
+    system = ModuleSystem(graph)
     for region in names.regions:
         found.extend(
             system.checked(RegionRef(file=graph.root, vid=region.vid)).resolutions

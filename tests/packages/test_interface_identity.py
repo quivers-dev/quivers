@@ -17,8 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from quivers.packages.interface import PackageInterface
+from quivers.dsl.modules import ModuleIdentity
+from quivers.packages.interface import PackageInterface, SyntaxIdentities
 from quivers.packages.release import package_version_interface
+from quivers.qiec.content_hash import CoreJson
 
 from tests.packages._support import cache_at, package_manifest, write_package
 
@@ -313,3 +315,178 @@ export signature ExtendedTimeline
     current = identity("original", source)
     assert current == identity("copy", source)
     assert current != identity("changed", source.replace("Bool", "Int"))
+
+
+_LATTICE = """export theory Semilattice
+    sorts V
+    operations
+        meet : V, V -> V
+    equations
+        idempotent : meet(x, x) = x
+"""
+
+_VIEWED = """
+export signature Carrier
+    family V : Type
+
+export signature Values
+    include Carrier
+    define meet(x : V, y : V) : V !{}
+
+view laws : Semilattice -> Values
+    V => V
+    meet => meet
+"""
+
+_INCLUDED = """
+export signature Values
+    include Semilattice
+    define top() : V !{}
+"""
+
+
+@pytest.mark.parametrize("stated", [_VIEWED, _INCLUDED], ids=["view", "include"])
+@pytest.mark.parametrize("reexported", [False, True], ids=["own", "imported"])
+def test_a_signature_with_a_theorys_laws_is_identified(
+    tmp_path: Path, stated: str, reexported: bool
+) -> None:
+    """A signature whose laws a theory states has one identity in every build.
+
+    An item such a signature includes is read from the signature, whose laws
+    are located where the theory and the view are declared: in the exposed
+    module's file or in one it imports.
+    """
+
+    def identity(label: str, text: str) -> str:
+        module = "lib.outer" if reexported else "lib.values"
+        directory = write_package(
+            tmp_path / label,
+            package_manifest("lib", "1.0.0", modules=(module,)),
+            {
+                "lib.values": text,
+                "lib.outer": """import lib.values as L
+
+export signature Outer
+    include L.Values
+    define join(x : V, y : V) : V !{}
+""",
+            },
+        )
+        interface = package_version_interface(directory, cache_at(tmp_path)).interface
+        item = interface.symbol(f"{module}.{'Outer' if reexported else 'Values'}")
+        assert item is not None
+        return item.identity
+
+    source = _LATTICE + stated
+    current = identity("original", source)
+    assert current == identity("copy", source)
+    assert current == identity("moved", "\n# A comment.\n\n" + source)
+    changed = source.replace(
+        "export signature Values\n",
+        "export signature Values\n    define spare() : Bool !{}\n",
+    )
+    assert current != identity("changed", changed)
+
+
+_RULES = 14
+_STEPS = 12
+
+
+def _calculus(rules: int = _RULES, last: str = "A.Name", base: str = "n") -> str:
+    """A functor whose family has many constructors and whose code calls itself.
+
+    Each computation calls the one before it twice, and every declaration
+    refers to the functor through its parameter.
+
+    Parameters
+    ----------
+    rules : int
+        How many constructors the family has.
+    last : str
+        The field type of the last constructor.
+    base : str
+        What the first computation returns.
+
+    Returns
+    -------
+    str
+        The module's source.
+    """
+    names = [f"Rule{number}" for number in range(rules)]
+    constructors = "".join(
+        f"        constructor {name} : A.Name, Rule -> Rule\n" for name in names
+    )
+    steps = "".join(
+        f"""
+    export define step{number}(n : Int, r : Rule) : Int !{{}} =
+        let left <- step{number - 1}(n, r)
+        step{number - 1}(left, r)
+"""
+        for number in range(1, _STEPS)
+    )
+    return f"""export signature Atoms
+    family Name : Type
+
+export module Calculus(A : Atoms)
+    export family Rule : Type
+        constructor Start : {last} -> Rule
+{constructors}
+    export define step0(n : Int, r : Rule) : Int !{{}} =
+        return {base}
+{steps}"""
+
+
+def test_a_functor_is_encoded_in_steps_linear_in_its_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the order of constructors nor the paths of calls are enumerated."""
+    encoded: list[str] = []
+    original = SyntaxIdentities._declaration_form
+
+    def counted(self: SyntaxIdentities, module: ModuleIdentity, name: str) -> CoreJson:
+        encoded.append(name)
+        assert len(encoded) < 40 * (_RULES + _STEPS)
+        return original(self, module, name)
+
+    monkeypatch.setattr(SyntaxIdentities, "_declaration_form", counted)
+
+    def identity(label: str, source: str) -> str:
+        encoded.clear()
+        item = _interface(tmp_path, label, "lib.calculus", source).symbol(
+            "lib.calculus.Calculus"
+        )
+        assert item is not None
+        assert encoded
+        return item.identity
+
+    current = identity("original", _calculus())
+    assert current == identity("copy", _calculus())
+    assert current != identity("fewer", _calculus(rules=_RULES - 1))
+    assert current != identity("field", _calculus(last="Int"))
+    assert current != identity("body", _calculus(base="n + 1"))
+
+
+def test_the_constructors_of_a_functor_s_family_are_told_apart(tmp_path: Path) -> None:
+    """A reference to a constructor says which one of its family it is."""
+
+    def identity(label: str, chosen: str) -> str:
+        source = f"""export signature Atoms
+    family Name : Type
+
+export module Calculus(A : Atoms)
+    export family Side : Type
+        constructor Left : Side
+        constructor Right : Side
+        constructor Named : A.Name -> Side
+
+    export define side() : Side !{{}} =
+        return {chosen}
+"""
+        item = _interface(tmp_path, label, "lib.calculus", source).symbol(
+            "lib.calculus.Calculus"
+        )
+        assert item is not None
+        return item.identity
+
+    assert identity("left", "Left") == identity("again", "Left")
+    assert identity("left_side", "Left") != identity("right", "Right")

@@ -65,7 +65,9 @@ runs:
         if [ "$DEPENDENCIES" = locked ]; then
           uv export --frozen --all-extras --no-hashes --no-emit-project --quiet > "$constraints"
         fi
-        uv pip install --constraint "$constraints" --editable ".[$EXTRAS]"
+        # Only final releases count as the newest versions: a beta or a
+        # release candidate of a dependency is not what an install resolves.
+        uv pip install --prerelease disallow --constraint "$constraints" --editable ".[$EXTRAS]"
 
     # An editable checkout compiles the grammar's parser once, into a directory
     # named by its content.

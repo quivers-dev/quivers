@@ -21,13 +21,14 @@ pytest.importorskip("lairs.atproto")
 from quivers.cli import main  # noqa: E402
 from quivers.dsl.modules.errors import ModuleError  # noqa: E402
 from quivers.packages._workspace_release import publish_workspace  # noqa: E402
-from quivers.packages.atnames import COLLECTION  # noqa: E402
+from quivers.packages.atnames import COLLECTION, WORKSPACE_COLLECTION  # noqa: E402
 from quivers.packages.atrepo import JsonObject, JsonValue  # noqa: E402
 from quivers.packages.atworkspace import workspace_uri  # noqa: E402
 from quivers.packages.bump import BumpError  # noqa: E402
 from quivers.packages.index import PackageIndexError  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
     LockedWorkspace,
+    Lockfile,
     LockfileError,
     parse_lockfile,
     read_lockfile,
@@ -125,7 +126,8 @@ class KitRepository:
             )
         listed = ", ".join(f'"packages/{name}"' for name in sorted(members))
         (self.root / "qvr-workspace.toml").write_text(
-            f"[workspace]\nmembers = [{listed}]\n{extra}", encoding="utf-8"
+            f'[workspace]\nname = "kit"\nmembers = [{listed}]\n{extra}',
+            encoding="utf-8",
         )
         commit_all(self.root, tag, tag=tag)
         if self.bare.exists():
@@ -146,7 +148,6 @@ class KitRepository:
     def release(self, version: str, tag: str) -> JsonObject:
         return publish_workspace(
             self.network.repository(ALICE),
-            "kit",
             Version.parse(version),
             self.url,
             tag,
@@ -271,31 +272,23 @@ def test_inherited_and_own_labels_must_name_one_workspace(tmp_path: Path) -> Non
 # -- lockfiles ------------------------------------------------------------------
 
 
-def test_workspace_lock_entries_round_trip_and_need_format_four() -> None:
-    text = render_lockfile(
-        parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n').with_(
-            workspaces=(
-                LockedWorkspace(
-                    uri=KIT_URI,
-                    version=Version.parse("0.1.0"),
-                    record="bafyrelease",
-                    members=("alpha", "beta"),
-                ),
-            )
-        )
+def test_workspace_lock_entries_round_trip() -> None:
+    lock = Lockfile(
+        root="app",
+        workspaces=(
+            LockedWorkspace(
+                uri=KIT_URI,
+                version=Version.parse("0.1.0"),
+                record="bafyrelease",
+                members=("alpha", "beta"),
+            ),
+        ),
     )
-    assert "lock-version = 4" in text
+    text = render_lockfile(lock)
     assert "[[workspace]]" in text
-    lock = parse_lockfile(text)
-    assert render_lockfile(lock) == text
-    assert lock.workspace(KIT_URI) is not None
-    # A lockfile with no workspace or succession keeps the older layout.
-    plain = parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n')
-    assert "lock-version = 1" in render_lockfile(plain)
-    with pytest.raises(LockfileError, match="need lock-version 4"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 3"))
-    with pytest.raises(LockfileError, match="lock-version must be one of"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 6"))
+    assert parse_lockfile(text) == lock
+    with pytest.raises(LockfileError, match="version"):
+        parse_lockfile(text.replace('version = "0.1.0"', 'version = "0.1"'))
 
 
 # -- workspace versions -----------------------------------------------------------
@@ -381,7 +374,7 @@ def test_workspace_dependency_expands_to_members(
         _app(
             tmp_path,
             workspaces="",
-            dependencies='alpha = { version = "0.1.0", package = "@alice.test/alpha" }\n',
+            dependencies='alpha = { version = "0.1.0", package = "@alice.test/kit/alpha" }\n',
             name="plain",
             run=USES_BOTH,
         )
@@ -394,7 +387,7 @@ def test_workspace_members_are_minima(network: FakeNetwork, tmp_path: Path) -> N
     kit = _kit(network, tmp_path)
     kit.commit({"alpha": ("0.1.1", ALPHA_WIDER), "beta": ("0.1.0", BETA)}, "v0.1.1")
     kit.publish_member("alpha", "v0.1.1")
-    later = 'alpha = { version = "0.1.1", package = "@alice.test/alpha" }\n'
+    later = 'alpha = { version = "0.1.1", package = "@alice.test/kit/alpha" }\n'
     lock = Workspace(_app(tmp_path, dependencies=later)).lock()
     alpha = next(pin for pin in lock.packages if pin.name == "alpha")
     assert alpha.version == Version.parse("0.1.1")
@@ -536,11 +529,11 @@ def test_a_member_conflict_explains_through_the_workspace(
     kit = _kit(network, tmp_path)
     kit.commit({"alpha": ("0.2.0", ALPHA), "beta": ("0.1.0", BETA)}, "v0.2.0")
     kit.publish_member("alpha", "v0.2.0")
-    newer = 'alpha = { version = "0.2.0", package = "@alice.test/alpha" }\n'
+    newer = 'alpha = { version = "0.2.0", package = "@alice.test/kit/alpha" }\n'
     with pytest.raises(ResolutionError) as raised:
         Workspace(_app(tmp_path, dependencies=newer)).lock()
     message = str(raised.value)
-    assert "workspace kit 0.1.0 pins alpha 0.1.x from 0.1.0" in message
+    assert "workspace kit 0.1.0 pins kit/alpha 0.1.x from 0.1.0" in message
     assert "app uses workspace kit 0.1.x from 0.1.0" in message
 
 
@@ -632,7 +625,6 @@ def test_publish_workspace_reports_its_change_as_json(
     with pytest.raises(PackageIndexError, match="does not exist"):
         publish_workspace(
             network.repository(ALICE),
-            "kit",
             Version.parse("0.3.0"),
             kit.url,
             "v0.1.1",
@@ -645,6 +637,9 @@ def test_member_from_another_repository(network: FakeNetwork, tmp_path: Path) ->
     # gamma is published by alice from its own repository.
     solo = tmp_path / "gamma-src"
     write_package(solo, package_manifest("gamma", "0.1.0"), {"gamma.lib": ALPHA})
+    (solo / "qvr-workspace.toml").write_text(
+        '[workspace]\nname = "kit"\nmembers = ["."]\n', encoding="utf-8"
+    )
     commit_all(solo, "gamma", tag="v0.1.0")
     solo_url = bare_clone(solo, tmp_path / "gamma.git")
     publish_record(
@@ -654,11 +649,21 @@ def test_member_from_another_repository(network: FakeNetwork, tmp_path: Path) ->
         cache_at(tmp_path, "gamma-publisher"),
         repository=network.repository(ALICE),
     )
+    record = network.value(ALICE, WORKSPACE_COLLECTION, "kit")
+    assert record["source"] == solo_url
     # The workspace repository holds a content-equal copy of gamma.
     kit = KitRepository(network, tmp_path)
     kit.commit({"beta": ("0.1.0", BETA), "gamma": ("0.1.0", ALPHA)}, "v0.1.0")
     kit.publish_member("beta", "v0.1.0")
     result = kit.release("0.1.0", "v0.1.0")
+    # The first release states the repository the workspace is released from.
+    settled = network.value(ALICE, WORKSPACE_COLLECTION, "kit")
+    assert settled == {**record, "source": kit.url}
+    release = network.value(ALICE, RELEASE_COLLECTION, "kit:0.1.0")
+    assert release["workspace"] == {
+        "uri": KIT_URI,
+        "cid": network.cid(ALICE, WORKSPACE_COLLECTION, "kit"),
+    }
     pinned: dict[str, JsonValue] = {}
     for member in _objects(result["members"]):
         package, release = member["package"], member["release"]
@@ -666,7 +671,7 @@ def test_member_from_another_repository(network: FakeNetwork, tmp_path: Path) ->
         uri = package["uri"]
         assert isinstance(uri, str)
         pinned[uri.rsplit("/", 1)[-1]] = release["cid"]
-    assert pinned["gamma"] == network.cid(ALICE, COLLECTION, "gamma:0.1.0")
+    assert pinned["kit.gamma"] == network.cid(ALICE, COLLECTION, "kit.gamma:0.1.0")
     # A copy whose content differs is refused, naming the difference.
     kit.commit({"beta": ("0.1.0", BETA), "gamma": ("0.1.0", ALPHA_WIDER)}, "v0.2.0")
     with pytest.raises(
@@ -680,10 +685,44 @@ def test_member_from_another_repository(network: FakeNetwork, tmp_path: Path) ->
     with pytest.raises(PackageIndexError, match="--exact-members"):
         publish_workspace(
             network.repository(ALICE),
-            "kit",
             Version.parse("0.3.0"),
             kit.url,
             "v0.3.0",
             kit.cache,
             exact_members=True,
         )
+
+
+def test_a_released_workspace_keeps_its_repository(
+    network: FakeNetwork, tmp_path: Path
+) -> None:
+    # Mutation: settling the source of a workspace that has a release would
+    # change the record its releases pin by CID.
+    kit = _kit(network, tmp_path)
+    before = network.cid(ALICE, WORKSPACE_COLLECTION, "kit")
+    copied = bare_clone(kit.root, tmp_path / "copied.git")
+    with pytest.raises(PackageIndexError, match="already exists with different"):
+        publish_workspace(
+            network.repository(ALICE),
+            Version.parse("0.1.1"),
+            copied,
+            "v0.1.0",
+            kit.cache,
+        )
+    assert network.cid(ALICE, WORKSPACE_COLLECTION, "kit") == before
+
+
+def test_a_member_and_a_release_need_the_workspaces_name(
+    network: FakeNetwork, tmp_path: Path
+) -> None:
+    kit = KitRepository(network, tmp_path)
+    kit.commit({"alpha": ("0.1.0", ALPHA)}, "named")
+    path = kit.root / "qvr-workspace.toml"
+    path.write_text('[workspace]\nmembers = ["packages/alpha"]\n', encoding="utf-8")
+    commit_all(kit.root, "unnamed", tag="unnamed")
+    push(kit.root, kit.bare)
+    with pytest.raises(ReleaseError, match="names no workspace"):
+        kit.publish_member("alpha", "unnamed")
+    with pytest.raises(PackageIndexError, match="names no workspace"):
+        kit.release("0.1.0", "unnamed")
+    assert not network.records

@@ -15,7 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from quivers.packages.atindex import PublishedVersion
-from quivers.packages.atnames import package_uri
+from quivers.packages.atnames import PackageName, package_uri
 from quivers.packages.index import IndexEntry, IndexRequirement
 from quivers.packages.interface import InterfaceSymbol
 from quivers.packages.lockfile import LockedData, LockedModule
@@ -653,7 +653,7 @@ def test_composite_labels_are_recomputed() -> None:
 
 
 def _publication(did: str, name: str = "timecourse") -> str:
-    return package_uri(did, name)
+    return package_uri(did, PackageName(member=name))
 
 
 def _succession(
@@ -679,8 +679,23 @@ def test_succession_requires_equal_names() -> None:
     with pytest.raises(LineageError, match="succession-name-mismatch") as caught:
         lineages([_succession(_publication(BOB), _publication(ALICE, "timecourse2"))])
     assert caught.value.code == "succession-name-mismatch"
-    with pytest.raises(LineageError, match="succession-same-account"):
+    with pytest.raises(LineageError, match="succession-same-publication"):
         lineages([_succession(_publication(ALICE), _publication(ALICE))])
+
+
+def test_a_package_keeps_its_name_and_changes_its_workspace() -> None:
+    """A workspace is part of which package it is, and no part of its own name."""
+    alone = _publication(ALICE)
+    signals, recordings = (
+        package_uri(ALICE, PackageName(member="timecourse", workspace=workspace))
+        for workspace in ("signals", "recordings")
+    )
+    chain = [_succession(alone, signals, "a"), _succession(signals, recordings, "b")]
+    (found,) = lineages(chain)
+    assert found.publications == (alone, signals, recordings)
+    workspace = f"at://{ALICE}/dev.quivers.workspace.workspace/timecourse"
+    with pytest.raises(LineageError, match="succession-name-mismatch"):
+        lineages([_succession(alone, workspace)])
 
 
 def test_lineages_are_chains() -> None:
@@ -747,7 +762,7 @@ def _entry(
             IndexRequirement(
                 name="worlds",
                 minimum=Version.parse(minimum),
-                package=dependency or package_uri(BOB, "worlds"),
+                package=dependency or package_uri(BOB, PackageName(member="worlds")),
             ),
         ),
     )
@@ -851,17 +866,26 @@ def test_within_version_pair_is_content_identical(entry: IndexEntry) -> None:
 
 
 def test_dependencies_compare_by_lineage() -> None:
-    worlds_lineage = {package_uri(BOB, "worlds"), package_uri(ALICE, "worlds")}
+    worlds_lineage = {
+        package_uri(BOB, PackageName(member="worlds")),
+        package_uri(ALICE, PackageName(member="worlds")),
+    }
 
     def key(uri: str) -> str:
-        return package_uri(ALICE, "worlds") if uri in worlds_lineage else uri
+        return (
+            package_uri(ALICE, PackageName(member="worlds"))
+            if uri in worlds_lineage
+            else uri
+        )
 
     old = _published(BOB, _entry("0.1.0"))
     accepted = _published(
-        ALICE, _entry("0.1.0", dependency=package_uri(ALICE, "worlds"))
+        ALICE,
+        _entry("0.1.0", dependency=package_uri(ALICE, PackageName(member="worlds"))),
     )
     refused = _published(
-        ALICE, _entry("0.1.0", dependency=package_uri(CAROL, "worlds"))
+        ALICE,
+        _entry("0.1.0", dependency=package_uri(CAROL, PackageName(member="worlds"))),
     )
     assert content_differences(old.entry, accepted.entry, key) == ()
     (difference,) = content_differences(old.entry, refused.entry, key)

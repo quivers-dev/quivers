@@ -4,4 +4,4 @@ version = "0.1.0"
 modules = ["montague_nli"]
 
 [dependencies]
-ccg = "0.3.0"
+ccg = { version = "0.3.0", package = "@quivers.dev/grammars/ccg" }

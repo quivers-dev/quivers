@@ -1,0 +1,20 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.workspace.grantRequest",
+  "description": "A publisher asks an index account to review a workspace for its name, under which every member a release of the workspace lists becomes official. The record key is the lowercase hexadecimal SHA-256 digest of the index's DID, a line feed, and the workspace's AT-URI.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["index", "workspace", "createdAt"],
+        "properties": {
+          "index": { "type": "string", "format": "did" },
+          "workspace": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

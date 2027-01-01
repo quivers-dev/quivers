@@ -20,10 +20,14 @@ its records and the lexicon tree that interprets them.
 
 A package published to atproto is locked by its package's AT-URI in DID form
 and the CID of its version record, which a build checks, so a rewritten
-record is refused. The atproto facts resolution read are recorded too: each
-index grant (``[[grant]]``) and each publisher handle's DID (``[[handle]]``),
-so a locked build resolves to the same packages after a grant is repointed or
-a handle moves. Each established succession resolution followed between two
+record is refused. A package from a git index is locked by the index's
+repository and, when it belongs to a workspace, the workspace's name. The
+atproto facts resolution read are recorded too: each index grant
+(``[[grant]]``) of a name to a package or a workspace, the workspace release
+that lists each package reached through a workspace's grant (``[[listing]]``),
+and each publisher handle's DID (``[[handle]]``), so a locked build resolves to
+the same packages after a grant is repointed, a later workspace release
+appears, or a handle moves. Each established succession resolution followed between two
 publications of one package (``[[succession]]``) is recorded with the
 records that established it, and each workspace release a ``[workspaces]``
 dependency selected (``[[workspace]]``) with its member names, so a locked
@@ -53,21 +57,18 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.packages.atnames import GrantStatus, grant_status
+from quivers.packages.atnames import (
+    GrantStatus,
+    PackageName,
+    grant_status,
+    is_name,
+    split_package_uri,
+)
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 5
-"""The newest lockfile layout this module reads and writes.
-
-Layout 5 records the language surface of each fetched package. Layout 4
-records successions and workspace releases. Layout 3 records
-feature choices and selective resolution. Layout 2 records data and atproto
-pins. Lockfiles that need none of those fields use layout 1: a lockfile is
-written in the oldest layout that holds its content.
-"""
-
-_READABLE_FORMATS = (1, 2, 3, 4, LOCK_FORMAT)
+LOCK_FORMAT = 6
+"""The lockfile layout this module reads and writes."""
 
 type DataKind = Literal["file", "layers"]
 """How a locked data dependency was read."""
@@ -153,6 +154,10 @@ class LockedPackage(dx.Model):
         repository (``git``), the index's URL (``index``), or the
         package's AT-URI in DID form (``atproto``); empty for the builtin
         package.
+    workspace : str
+        For ``index``, the workspace the package belongs to, empty for a
+        standalone package; empty for every other source (an AT-URI
+        names the workspace itself).
     commit : str
         The git commit of its source, for ``git``, ``index``, and
         ``atproto``.
@@ -187,6 +192,20 @@ class LockedPackage(dx.Model):
     dependencies: tuple[str, ...] = ()
     modules: tuple[LockedModule, ...] = ()
     data: tuple[LockedData, ...] = ()
+    workspace: str = ""
+
+    def identity(self) -> PackageName:
+        """The package's name, with the workspace its source names.
+
+        Returns
+        -------
+        PackageName
+            The name; without a workspace for a directory, a git repository,
+            and the standard library.
+        """
+        if self.source == "atproto":
+            return split_package_uri(self.location)[1]
+        return PackageName(member=self.name, workspace=self.workspace)
 
     def module(self, path: str) -> LockedModule | None:
         """The pin of one module.
@@ -233,17 +252,39 @@ class LockedGrant(dx.Model):
     index : str
         The index's URL, as the manifest that names it writes it.
     name : str
-        The granted name, the package's own name.
-    package : str
-        The package's AT-URI in DID form.
+        The granted name: a package's own, or a workspace's.
+    subject : str
+        The AT-URI, in DID form, of the package or the workspace the index
+        grants it to.
     status : GrantStatus
         The grant's status.
     """
 
     index: str
     name: str
-    package: str
+    subject: str
     status: GrantStatus = "active"
+
+
+class LockedListing(dx.Model):
+    """The workspace release that lists a package reached through a workspace.
+
+    A member of a workspace an index grants is official when a release of the
+    workspace lists it.
+
+    Parameters
+    ----------
+    package : str
+        The package's AT-URI in DID form.
+    release : str
+        The workspace release record's AT-URI.
+    record : str
+        Its CID.
+    """
+
+    package: str
+    release: str
+    record: str
 
 
 class LockedHandle(dx.Model):
@@ -345,6 +386,9 @@ class Lockfile(dx.Model):
         The root package's data dependencies' pins, by name.
     grants : tuple[LockedGrant, ...]
         The atproto index grants resolution read, by index and name.
+    listings : tuple[LockedListing, ...]
+        The release that lists each package reached through a workspace's
+        grant, by package.
     handles : tuple[LockedHandle, ...]
         The publisher handles resolution resolved, by handle.
     features : tuple[str, ...] | None
@@ -368,6 +412,26 @@ class Lockfile(dx.Model):
     selective: bool = False
     successions: tuple[LockedSuccession, ...] = ()
     workspaces: tuple[LockedWorkspace, ...] = ()
+    listings: tuple[LockedListing, ...] = ()
+
+    def listing(self, package: str) -> LockedListing | None:
+        """The locked listing of a package.
+
+        Parameters
+        ----------
+        package : str
+            The package's AT-URI in DID form.
+
+        Returns
+        -------
+        LockedListing | None
+            The listing, or ``None`` when the build reached the package
+            through no workspace's grant.
+        """
+        for listing in self.listings:
+            if listing.package == package:
+                return listing
+        return None
 
     def workspace(self, uri: str) -> LockedWorkspace | None:
         """The locked release of a workspace.
@@ -539,23 +603,9 @@ def render_lockfile(lock: Lockfile) -> str:
         Deterministic TOML: the same lockfile always renders to the same
         bytes.
     """
-    layout = 1
-    if (
-        lock.data
-        or lock.grants
-        or lock.handles
-        or any(package.data or package.source == "atproto" for package in lock.packages)
-    ):
-        layout = 2
-    if lock.features is not None or lock.selective:
-        layout = 3
-    if lock.successions or lock.workspaces:
-        layout = 4
-    if any(package.language for package in lock.packages):
-        layout = LOCK_FORMAT
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
-        f"lock-version = {layout}",
+        f"lock-version = {LOCK_FORMAT}",
         f"root = {_string(lock.root)}",
         f"dependencies = {_strings(lock.dependencies)}",
     ]
@@ -580,8 +630,18 @@ def render_lockfile(lock: Lockfile) -> str:
                 "[[grant]]",
                 f"index = {_string(grant.index)}",
                 f"name = {_string(grant.name)}",
-                f"package = {_string(grant.package)}",
+                f"subject = {_string(grant.subject)}",
                 f"status = {_string(grant.status)}",
+            ]
+        )
+    for listing in sorted(lock.listings, key=lambda item: item.package):
+        lines.extend(
+            [
+                "",
+                "[[listing]]",
+                f"package = {_string(listing.package)}",
+                f"release = {_string(listing.release)}",
+                f"record = {_string(listing.record)}",
             ]
         )
     for handle in sorted(lock.handles, key=lambda item: item.handle):
@@ -639,6 +699,8 @@ def render_lockfile(lock: Lockfile) -> str:
         )
         if package.location:
             lines.append(f"location = {_string(package.location)}")
+        if package.workspace:
+            lines.append(f"workspace = {_string(package.workspace)}")
         if package.commit:
             lines.append(f"commit = {_string(package.commit)}")
         if package.revision:
@@ -755,45 +817,17 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
     Raises
     ------
     LockfileError
-        If the text is not a lockfile of this layout.
+        If the text is not a lockfile of layout `LOCK_FORMAT`.
     """
     try:
         document: dict[str, TomlValue] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise LockfileError(f"{where}: {error}") from error
     version = document.get("lock-version")
-    if version not in _READABLE_FORMATS or isinstance(version, bool):
+    if version != LOCK_FORMAT or isinstance(version, bool):
         raise LockfileError(
-            f"{where}: lock-version must be one of "
-            + ", ".join(str(item) for item in _READABLE_FORMATS)
-            + "; run `qvr lock` to write the lockfile again"
-        )
-    assert isinstance(version, int)
-    if version < 3 and any(key in document for key in ("features", "selective")):
-        raise LockfileError(f"{where}: features and selective pins need lock-version 3")
-    if version < 4 and any(key in document for key in ("succession", "workspace")):
-        raise LockfileError(
-            f"{where}: successions and workspace releases need lock-version 4"
-        )
-    if version < LOCK_FORMAT and any(
-        key in table
-        for table in _tables(document, "package", where)
-        for key in ("language", "surface")
-    ):
-        raise LockfileError(
-            f"{where}: the language surface of a package needs lock-version "
-            f"{LOCK_FORMAT}"
-        )
-    if version == 1 and (
-        any(key in document for key in ("data", "grant", "handle"))
-        or any(
-            "data" in table or table.get("source") == "atproto"
-            for table in _tables(document, "package", where)
-        )
-    ):
-        raise LockfileError(
-            f"{where}: a lock-version 1 lockfile pins no data and no atproto "
-            "packages; run `qvr lock` to write the lockfile again"
+            f"{where}: lock-version is {version}, and this Quivers reads {LOCK_FORMAT}; "
+            "run `qvr migrate --manifests` on the package to write its lockfile again"
         )
     grants: list[LockedGrant] = []
     for table in _tables(document, "grant", where):
@@ -806,10 +840,18 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
             LockedGrant(
                 index=_field(table, "index", here),
                 name=_field(table, "name", here),
-                package=_field(table, "package", here),
+                subject=_field(table, "subject", here),
                 status=known,
             )
         )
+    listings = tuple(
+        LockedListing(
+            package=_field(table, "package", f"{where}: listing"),
+            release=_field(table, "release", f"{where}: listing"),
+            record=_field(table, "record", f"{where}: listing"),
+        )
+        for table in _tables(document, "listing", where)
+    )
     handles = tuple(
         LockedHandle(
             handle=_field(table, "handle", f"{where}: handle"),
@@ -850,6 +892,13 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         record = table.get("record", "")
         language = table.get("language", "")
         surface = table.get("surface", "")
+        workspace = table.get("workspace", "")
+        if not isinstance(workspace, str) or (workspace and not is_name(workspace)):
+            raise LockfileError(f"{here}: workspace must be a workspace's name")
+        if workspace and source != "index":
+            raise LockfileError(
+                f"{here}: only a package from a git index records its workspace"
+            )
         if not isinstance(location, str):
             raise LockfileError(f"{here}: location must be a string")
         if not isinstance(commit, str):
@@ -873,6 +922,7 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 version=version,
                 source=source,
                 location=location,
+                workspace=workspace,
                 commit=commit,
                 revision=revision,
                 record=record,
@@ -907,6 +957,7 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
             read_data_pin(datum, where) for datum in _tables(document, "data", where)
         ),
         grants=tuple(grants),
+        listings=listings,
         handles=handles,
         selective=selective,
         features=_names(document, "features", where)
@@ -982,6 +1033,7 @@ __all__ = [
     "LockedGrant",
     "LockedHandle",
     "LockedIndex",
+    "LockedListing",
     "LockedModule",
     "LockedPackage",
     "LockedSuccession",

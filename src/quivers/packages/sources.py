@@ -21,6 +21,7 @@ from quivers.dsl.modules.loader import (
     STANDARD_LIBRARY_NAME,
     STANDARD_LIBRARY_ROOT,
 )
+from quivers.packages.atnames import PackageName, split_package_uri
 from quivers.packages._runtime import runtime_version
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import LockedData, LockedModule, SourceKind
@@ -75,6 +76,9 @@ class Package(dx.Model):
     language : str
         The language surface its version record names, or else its manifest;
         empty when neither names one.
+    workspace : str
+        For an indexed version, the workspace it belongs to in the index;
+        empty for a standalone package and for every other source.
     """
 
     manifest: Manifest
@@ -89,6 +93,20 @@ class Package(dx.Model):
     record: str = ""
     checkout: str = ""
     language: str = ""
+    workspace: str = ""
+
+    def identity(self) -> PackageName:
+        """The package's name, with the workspace its source names.
+
+        Returns
+        -------
+        PackageName
+            The name; without a workspace for the root, a directory, a git
+            repository, and the standard library.
+        """
+        if self.source == "atproto":
+            return split_package_uri(self.location)[1]
+        return PackageName(member=self.name, workspace=self.workspace)
 
     @property
     def name(self) -> str:
@@ -177,9 +195,10 @@ class Package(dx.Model):
         Returns
         -------
         str
-            ``name version`` and, for a dependency, where it came from.
+            ``name version`` with the package's qualified name and, for a
+            dependency, where it came from.
         """
-        text = f"{self.name} {self.version.render()}"
+        text = f"{self.identity().render()} {self.version.render()}"
         if self.source == "path":
             return f"{text} (path {self.location})"
         if self.source == "git":

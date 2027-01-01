@@ -30,8 +30,8 @@ log joint against a direct calculation.
 ## QVR source
 
 The manifest declares dependencies on the
-[`grammar`](https://github.com/quivers-dev/grammar) and
-[`mg`](https://github.com/quivers-dev/mg) packages.
+[`grammars/grammar`](https://github.com/quivers-dev/grammars) and
+[`grammars/mg`](https://github.com/quivers-dev/grammars) packages.
 
 ```toml
 --8<-- "docs/examples/source/minimalist_parsing_tenure/qvr.toml"
@@ -320,7 +320,7 @@ of \(400 + 7x_i\).
 ## Discussion
 
 The Tenure values of De Santo's Figure 1 follow from a derivation that
-the `mg` package checks and an annotation that the same package computes
+the `grammars/mg` package checks and an annotation that the same package computes
 from that derivation. Neither the positions of the words nor the order
 in which the parser visits the nodes is stated for the sentence, since
 `mg.memory` computes both from the proof, and so the same calls apply to

@@ -29,7 +29,7 @@ deductions.
 ## QVR source
 
 The manifest declares the dependency on the
-[`ccg`](https://github.com/quivers-dev/ccg) package.
+[`grammars/ccg`](https://github.com/quivers-dev/grammars) package.
 
 ```toml
 --8<-- "docs/examples/source/montague_nli/qvr.toml"
@@ -177,7 +177,7 @@ derivations of a sentence over the full span.
 ## Try it
 
 Run `qvr lock` and `qvr fetch` in `docs/examples/source/montague_nli` to
-fetch the `ccg` dependency, then run the Python blocks from the
+fetch the `grammars/ccg` dependency, then run the Python blocks from the
 repository root.
 
 ### MAP fit on the grammar

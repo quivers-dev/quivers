@@ -131,7 +131,6 @@ def test_data_pins_round_trip_through_the_lockfile() -> None:
         ),
     )
     text = render_lockfile(lock)
-    assert "lock-version = 2" in text
     assert "[[package.data]]" in text
     reread = parse_lockfile(text)
     assert reread.data == tuple(sorted(lock.data, key=lambda item: item.name))
@@ -139,16 +138,12 @@ def test_data_pins_round_trip_through_the_lockfile() -> None:
     assert render_lockfile(reread) == text
 
 
-def test_a_lockfile_without_data_keeps_the_first_layout() -> None:
-    text = render_lockfile(Lockfile(root="app"))
-    assert "lock-version = 1" in text
-    assert parse_lockfile(text) == Lockfile(root="app")
-
-
-def test_a_first_layout_lockfile_that_pins_data_is_refused() -> None:
+@pytest.mark.parametrize("layout", ["1", "5", "7", "true", '"6"'])
+def test_a_lockfile_of_another_layout_is_refused(layout: str) -> None:
     text = render_lockfile(Lockfile(root="app", data=(_layers_pin(),)))
-    with pytest.raises(LockfileError, match="pins no data"):
-        parse_lockfile(text.replace("lock-version = 2", "lock-version = 1"))
+    assert parse_lockfile(text).root == "app"
+    with pytest.raises(LockfileError, match="lock-version"):
+        parse_lockfile(text.replace("lock-version = 6", f"lock-version = {layout}"))
 
 
 # -- files ----------------------------------------------------------------------

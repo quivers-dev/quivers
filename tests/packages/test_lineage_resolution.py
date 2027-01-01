@@ -26,7 +26,11 @@ from quivers.packages.atlineage import (  # noqa: E402
     CarriedRelease,
 )
 from quivers.packages.atindex import Publisher, PublishedVersion
-from quivers.packages.atnames import COLLECTION, SUCCESSION_COLLECTION  # noqa: E402
+from quivers.packages.atnames import (  # noqa: E402
+    COLLECTION,
+    SUCCESSION_COLLECTION,
+    PackageName,
+)
 from quivers.packages.lineage import StrongRef  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
     LockedEvidence,
@@ -167,6 +171,7 @@ def _move(
         network.repository(BOB),
         view,
         ALICE_TC,
+        BOB_TC,
         republished={
             _version_ref(network, ALICE, "timecourse", "0.1.0").uri: _version_ref(
                 network, BOB, "timecourse", "0.1.0"
@@ -231,7 +236,7 @@ def test_build_reaching_both_publications_resolves_once(
     (evidence,) = succession.evidence
     assert evidence.kind == "endorsement" and evidence.uri.startswith(f"at://{ALICE}/")
     text = (workspace.root / "qvr.lock").read_text()
-    assert "lock-version = 5" in text and "[[succession.evidence]]" in text
+    assert "lock-version = 6" in text and "[[succession.evidence]]" in text
     # A strict replay reads the lineage from the lockfile and the release
     # cache alone.
     workspace.fetch()
@@ -272,6 +277,7 @@ def test_paired_version_keeps_a_locked_predecessor_release(
         network.repository(BOB),
         view,
         ALICE_TC,
+        BOB_TC,
         republished={
             _version_ref(network, ALICE, "timecourse", "0.1.0").uri: _version_ref(
                 network, BOB, "timecourse", "0.1.0"
@@ -319,7 +325,7 @@ def test_version_collision_without_pair(network: FakeNetwork, tmp_path: Path) ->
     Source(network, tmp_path, BOB, "timecourse").publish("0.1.0", CLOCK)
     view = ProvenanceView()
     # bob carries alice's 0.1.0 without pairing his own 0.1.0 with it.
-    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC, BOB_TC)
     endorse(network.repository(ALICE), view, claim.claim.uri)
     app = _app(
         tmp_path,
@@ -339,7 +345,7 @@ def test_a_successor_requirement_reaches_carried_versions(
     Source(network, tmp_path, ALICE, "timecourse").publish("0.1.0", CLOCK)
     Source(network, tmp_path, BOB, "timecourse").publish("0.2.0", CLOCK_WIDER)
     view = ProvenanceView()
-    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC, BOB_TC)
     endorse(network.repository(ALICE), view, claim.claim.uri)
     app = _app(
         tmp_path,
@@ -398,13 +404,13 @@ def test_succession_lock_entries_round_trip() -> None:
             ),
         ),
     )
-    base = parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n')
+    base = parse_lockfile('lock-version = 6\nroot = "app"\ndependencies = []\n')
     text = render_lockfile(base.with_(successions=(entry,)))
-    assert "lock-version = 4" in text
+    assert "lock-version = 6" in text
     assert render_lockfile(parse_lockfile(text)) == text
     assert parse_lockfile(text).successions == (entry,)
-    with pytest.raises(Exception, match="lock-version 4"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 2"))
+    with pytest.raises(Exception, match="lock-version is 4"):
+        parse_lockfile(text.replace("lock-version = 6", "lock-version = 4"))
 
 
 def test_a_raw_claim_without_endorsement_never_joins(
@@ -457,6 +463,7 @@ def test_publish_compares_across_the_lineage(
         network.repository(BOB),
         view,
         ALICE_TC,
+        BOB_TC,
         republished={
             _version_ref(network, ALICE, "timecourse", "0.1.0").uri: _version_ref(
                 network, BOB, "timecourse", "0.1.0"
@@ -478,7 +485,7 @@ def test_publish_refuses_a_lineage_version_unless_republished(
     bob = Source(network, tmp_path, BOB, "timecourse")
     bob.publish("0.2.0", CLOCK_WIDER)
     view = ProvenanceView()
-    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC, BOB_TC)
     endorse(network.repository(ALICE), view, claim.claim.uri)
     with pytest.raises(
         ReleaseError, match="already a version of the package"
@@ -486,7 +493,7 @@ def test_publish_refuses_a_lineage_version_unless_republished(
         bob.publish("0.1.0", CLOCK)
     assert "--republish @did:plc:alice/timecourse@0.1.0" in str(raised.value)
     carried = Publisher(network.repository(ALICE)).version(
-        "timecourse", Version.parse("0.1.0")
+        PackageName(member="timecourse"), Version.parse("0.1.0")
     )
     with pytest.raises(ReleaseError, match="is not the content of") as raised:
         bob.publish("0.1.0", CLOCK_NARROWER, republish=carried)
@@ -539,6 +546,7 @@ def test_revoked_endorsement(
         network.repository(BOB),
         view,
         ALICE_TC,
+        BOB_TC,
         republished={
             _version_ref(network, ALICE, "timecourse", "0.1.0").uri: _version_ref(
                 network, BOB, "timecourse", "0.1.0"
@@ -610,9 +618,8 @@ def test_a_requirement_through_a_moved_publication_names_it(
     # models names alice's publication: its origin keeps that location, while
     # its lineage (bob's head) is what decides that the two are different.
     carol_tc = f"at://{CAROL}/{PACKAGE}/timecourse"
-    assert f"two packages, {carol_tc} and {ALICE_TC}" in message or (
-        f"two packages, {ALICE_TC} and {carol_tc}" in message
-    )
+    named = {f"timecourse ({carol_tc})", f"timecourse ({ALICE_TC})"}
+    assert all(item in message for item in named)
     assert BOB_TC not in message.split("resolves to two packages", 1)[1].split(";")[0]
 
 
@@ -630,7 +637,7 @@ def test_update_prints_the_succession_it_crosses(
     Workspace(app).lock()
     Source(network, tmp_path, BOB, "timecourse").publish("0.1.1", CLOCK_WIDER)
     view = ProvenanceView()
-    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC, BOB_TC)
     endorse(network.repository(ALICE), view, claim.claim.uri)
     monkeypatch.chdir(app)
     monkeypatch.setattr(sys, "argv", ["qvr", "update", "timecourse", "--dry-run"])
@@ -678,7 +685,7 @@ def test_search_lists_one_row_per_lineage(
     # carol publishes timecourse too, outside any succession.
     Source(network, tmp_path, CAROL, "timecourse").publish("0.9.0", CLOCK)
     view = ProvenanceView()
-    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC, BOB_TC)
     # Claimed but not endorsed: the grant's row is alice's publication alone.
     (row,) = _search(monkeypatch, capsys, tmp_path, "time")
     assert row == f"timecourse 0.1.0  @{ALICE}/timecourse (active)"

@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.grantRequest",
-  "description": "A publisher asks an index account to review a package for a short name.",
+  "description": "A publisher asks an index account to review a package that belongs to no workspace for a short name. The record key is the lowercase hexadecimal SHA-256 digest of the index's DID, a line feed, and the package's AT-URI. A workspace is requested with dev.quivers.workspace.grantRequest.",
   "defs": {
     "main": {
       "type": "record",

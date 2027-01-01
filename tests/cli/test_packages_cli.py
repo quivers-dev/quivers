@@ -174,7 +174,7 @@ def test_lock_reports_and_build_checks_data_pins(
     (root / "norms.csv").write_text("word,rt\nthe,312\n", encoding="utf-8")
     monkeypatch.chdir(root)
     assert _qvr(monkeypatch, "lock") == 0
-    assert "locked data app.norms (norms.csv) blake3:" in capsys.readouterr().out
+    assert "locked data norms of app (norms.csv) blake3:" in capsys.readouterr().out
     assert _qvr(monkeypatch, "build") == 0
     capsys.readouterr()
     (root / "norms.csv").write_text("word,rt\nthe,313\n", encoding="utf-8")
@@ -259,7 +259,7 @@ def test_publish_workspace_member_and_consume_it_from_git_index(
         {"worlds.boolean": WORLDS},
     )
     (repo / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/worlds"]\n'
+        '[workspace]\nname = "logics"\nmembers = ["packages/worlds"]\n'
     )
     commit_all(repo, "initial")
     url = bare_clone(repo, tmp_path / "source.git")
@@ -271,7 +271,7 @@ def test_publish_workspace_member_and_consume_it_from_git_index(
     monkeypatch.chdir(working)
     as_released_compiler(monkeypatch)
     assert main(["publish", str(index)]) == 0
-    entry = (index / "worlds" / "1.0.0.toml").read_text()
+    entry = (index / "logics" / "worlds" / "1.0.0.toml").read_text()
     assert 'subdir = "packages/worlds"' in entry
     git(index, "push", "origin", "HEAD")
 
@@ -280,7 +280,7 @@ def test_publish_workspace_member_and_consume_it_from_git_index(
         package_manifest(
             "app",
             "0.1.0",
-            'worlds = "1.0.0"\n',
+            'worlds = { version = "1.0.0", package = "logics/worlds" }\n',
             f'default = "{bare.as_uri()}"\n',
         ),
         {"app.lib": APP},

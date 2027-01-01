@@ -1,16 +1,19 @@
 """Package indexes: git repositories of package metadata.
 
 An index needs no service. It is a git repository with one file per
-published version, ``<name>/<version>.toml``::
+published version, ``<workspace>/<member>/<version>.toml``, or
+``<name>/<version>.toml`` for a standalone package::
 
     [package]
     name = "worlds"
+    workspace = "logics"
     version = "1.2.0"
     git = "https://example.org/worlds.git"
     commit = "3f0c...e1"
 
     [dependencies]
-    logic = "1.0.0"
+    frames = { version = "1.0.0", package = "logics/frames" }
+    counts = "0.3.0"
 
     [[module]]
     path = "worlds.boolean"
@@ -25,7 +28,8 @@ published version, ``<name>/<version>.toml``::
 
 The entry says where the version's source is (a repository and a commit),
 which packages of the same index it depends on (each with the minimum
-version it was built against), the content hashes of the modules it
+version it was built against, and with its qualified name when it belongs to
+a workspace), the content hashes of the modules it
 provides, and the pins of the data it declares, all of which every build
 checks. Resolution reads an index at one
 commit, which the lockfile records, so the same manifest and index commit
@@ -40,6 +44,11 @@ from urllib.parse import urlsplit
 
 import didactic.api as dx
 
+from quivers.packages.atnames import (
+    PackageName,
+    is_name,
+    parse_package_name,
+)
 from quivers.packages.git import GitCache
 from quivers.packages.lockfile import (
     LockedData,
@@ -66,19 +75,33 @@ class IndexRequirement(dx.Model):
     Attributes
     ----------
     name : str
-        The package.
+        The package's member name, by which modules import it.
     minimum : Version
         The version it was built against.
     package : str
         For a version published as an atproto record, the depended-on
         package's AT-URI in DID form
-        (`quivers.packages.atrepo.package_uri`); empty in a git index, whose
+        (`quivers.packages.atnames.package_uri`); empty in a git index, whose
         versions depend on packages of the same index.
+    workspace : str
+        The workspace the package belongs to; empty for a package of no
+        workspace.
     """
 
     name: str
     minimum: Version
     package: str = ""
+    workspace: str = ""
+
+    def identity(self) -> PackageName:
+        """The depended-on package's name, with its workspace.
+
+        Returns
+        -------
+        PackageName
+            The name.
+        """
+        return PackageName(member=self.name, workspace=self.workspace)
 
 
 class IndexWorkspace(dx.Model):
@@ -105,9 +128,12 @@ class IndexEntry(dx.Model):
     Attributes
     ----------
     name : str
-        The package.
+        The package's member name, the one its manifest declares.
     version : Version
         The version.
+    workspace : str
+        The workspace the package belongs to; empty for a package of no
+        workspace.
     quivers : str
         Runtime version specifiers, or the empty string when unrestricted.
     language : str
@@ -144,6 +170,17 @@ class IndexEntry(dx.Model):
     subdir: str = ""
     quivers: str = ""
     language: str = ""
+    workspace: str = ""
+
+    def identity(self) -> PackageName:
+        """The package's name, with its workspace.
+
+        Returns
+        -------
+        PackageName
+            The name.
+        """
+        return PackageName(member=self.name, workspace=self.workspace)
 
 
 def documentation_url(url: str) -> str:
@@ -162,12 +199,12 @@ def documentation_url(url: str) -> str:
     return url
 
 
-def entry_path(name: str, version: Version) -> str:
+def entry_path(name: PackageName, version: Version) -> str:
     """Where an entry lives in an index repository.
 
     Parameters
     ----------
-    name : str
+    name : PackageName
         The package.
     version : Version
         The version.
@@ -175,9 +212,10 @@ def entry_path(name: str, version: Version) -> str:
     Returns
     -------
     str
-        ``<name>/<version>.toml``.
+        ``<workspace>/<member>/<version>.toml``, or
+        ``<name>/<version>.toml`` for a standalone package.
     """
-    return f"{name}/{version.render()}.toml"
+    return f"{name.render()}/{version.render()}.toml"
 
 
 def _string(text: str) -> str:
@@ -200,6 +238,7 @@ def render_entry(entry: IndexEntry) -> str:
     lines = [
         "[package]",
         f"name = {_string(entry.name)}",
+        *([f"workspace = {_string(entry.workspace)}"] if entry.workspace else []),
         f"version = {_string(entry.version.render())}",
         f"git = {_string(entry.url)}",
         f"commit = {_string(entry.commit)}",
@@ -214,7 +253,14 @@ def render_entry(entry: IndexEntry) -> str:
         lines.append(f"documentation = {_string(entry.documentation)}")
     lines.extend(["", "[dependencies]"])
     for requirement in sorted(entry.dependencies, key=lambda item: item.name):
-        lines.append(f"{requirement.name} = {_string(requirement.minimum.render())}")
+        minimum = _string(requirement.minimum.render())
+        if requirement.workspace:
+            package = _string(requirement.identity().render())
+            lines.append(
+                f"{requirement.name} = {{ version = {minimum}, package = {package} }}"
+            )
+        else:
+            lines.append(f"{requirement.name} = {minimum}")
     for module in sorted(entry.modules, key=lambda item: item.path):
         lines.extend(
             [
@@ -235,6 +281,52 @@ def _text(table: dict[str, TomlValue], key: str, where: str) -> str:
     if not isinstance(value, str):
         raise PackageIndexError(f"{where}: {key} must be a string")
     return value
+
+
+def _requirement(name: str, value: TomlValue, where: str) -> IndexRequirement:
+    """Read one dependency of an index entry.
+
+    Parameters
+    ----------
+    name : str
+        Its key in ``[dependencies]``, the package's member name.
+    value : TomlValue
+        The minimum version, or a table of the version and the package's
+        qualified name.
+    where : str
+        The index and path diagnostics name.
+
+    Returns
+    -------
+    IndexRequirement
+        The dependency.
+
+    Raises
+    ------
+    PackageIndexError
+        If the value is neither form, or the package has another name than
+        its key.
+    """
+    here = f"{where}: dependencies.{name}"
+    if isinstance(value, str):
+        version, written = value, name
+    elif isinstance(value, dict) and set(value) == {"version", "package"}:
+        version, written = _text(value, "version", here), _text(value, "package", here)
+    else:
+        raise PackageIndexError(
+            f"{here} must be a version, or a table of a version and a package"
+        )
+    try:
+        package = parse_package_name(written)
+        minimum = parse_requirement(version)
+    except ValueError as error:
+        raise PackageIndexError(f"{here}: {error}") from error
+    if package.member != name:
+        raise PackageIndexError(
+            f"{here} names the package {package.render()}; a package is depended on "
+            "by its own name"
+        )
+    return IndexRequirement(name=name, minimum=minimum, workspace=package.workspace)
 
 
 def parse_entry(text: str, *, where: str) -> IndexEntry:
@@ -264,6 +356,12 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
     package = document.get("package")
     if not isinstance(package, dict):
         raise PackageIndexError(f"{where}: an index entry needs a [package] table")
+    name = _text(package, "name", where)
+    workspace = _text(package, "workspace", where) if "workspace" in package else ""
+    if not is_name(name):
+        raise PackageIndexError(f"{where}: {name!r} is not a package name")
+    if "workspace" in package and not is_name(workspace):
+        raise PackageIndexError(f"{where}: {workspace!r} is not a workspace name")
     try:
         version = Version.parse(_text(package, "version", where))
         quivers = (
@@ -275,14 +373,8 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         raise PackageIndexError(f"{where}: [dependencies] must be a table")
-    for name, value in sorted(dependencies.items()):
-        if not isinstance(value, str):
-            raise PackageIndexError(f"{where}: dependencies.{name} must be a version")
-        try:
-            minimum = parse_requirement(value)
-        except VersionError as error:
-            raise PackageIndexError(f"{where}: dependencies.{name}: {error}") from error
-        requirements.append(IndexRequirement(name=name, minimum=minimum))
+    for dependency, value in sorted(dependencies.items()):
+        requirements.append(_requirement(dependency, value, where))
     modules_value = document.get("module", [])
     if not isinstance(modules_value, list):
         raise PackageIndexError(f"{where}: module must be an array of tables")
@@ -317,7 +409,8 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
     except ManifestError as error:
         raise PackageIndexError(f"{where}: {error}") from error
     return IndexEntry(
-        name=_text(package, "name", where),
+        name=name,
+        workspace=workspace,
         version=version,
         url=_text(package, "git", where),
         commit=_text(package, "commit", where),
@@ -388,12 +481,12 @@ class PackageIndex:
         resolved = cache.resolve(url, commit)
         return cls(name, url, resolved, cache)
 
-    def versions(self, package: str) -> tuple[Version, ...]:
+    def versions(self, package: PackageName) -> tuple[Version, ...]:
         """Every published version of a package.
 
         Parameters
         ----------
-        package : str
+        package : PackageName
             The package.
 
         Returns
@@ -402,7 +495,7 @@ class PackageIndex:
             Its versions, ascending.
         """
         found: list[Version] = []
-        prefix = f"{package}/"
+        prefix = f"{package.render()}/"
         for path in self._files:
             if not path.startswith(prefix) or not path.endswith(".toml"):
                 continue
@@ -413,24 +506,33 @@ class PackageIndex:
                 continue
         return tuple(sorted(found, key=Version.key))
 
-    def packages(self) -> tuple[str, ...]:
+    def packages(self) -> tuple[PackageName, ...]:
         """Every package the index lists.
 
         Returns
         -------
-        tuple[str, ...]
-            Their names, sorted.
+        tuple[PackageName, ...]
+            Their names, sorted as they render. A file that is not at the
+            path of an entry lists nothing.
         """
-        return tuple(
-            sorted({path.split("/")[0] for path in self._files if "/" in path})
-        )
+        found: set[PackageName] = set()
+        for path in self._files:
+            directory, _, file = path.rpartition("/")
+            try:
+                Version.parse(file.removesuffix(".toml"))
+                name = parse_package_name(directory)
+            except ValueError:
+                continue
+            if file.endswith(".toml"):
+                found.add(name)
+        return tuple(sorted(found, key=PackageName.render))
 
-    def entry(self, package: str, version: Version) -> IndexEntry:
+    def entry(self, package: PackageName, version: Version) -> IndexEntry:
         """The entry of one published version.
 
         Parameters
         ----------
-        package : str
+        package : PackageName
             The package.
         version : Version
             The version.
@@ -452,10 +554,10 @@ class PackageIndex:
         if text is None:
             raise PackageIndexError(f"{where} does not exist")
         entry = parse_entry(text, where=where)
-        if entry.name != package or entry.version != version:
+        if entry.identity() != package or entry.version != version:
             raise PackageIndexError(
-                f"{where} describes {entry.name} {entry.version.render()}, not "
-                f"{package} {version.render()}"
+                f"{where} describes {entry.identity().render()} "
+                f"{entry.version.render()}, not {package.render()} {version.render()}"
             )
         return entry
 

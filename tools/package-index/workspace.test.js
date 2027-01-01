@@ -164,7 +164,7 @@ test("workspace documents read just the root and client entry points, and defer 
     assert.equal(resolve(link).pin.version, "1.0.0");
     assert.equal(resolve(link).section, "unreleased");
     assert.equal(resolve("../../../../README.md"), null);
-    release.members.find(member => member.name === "timecourse").release.cid = "mismatch";
+    release.members.find(member => member.member === "timecourse").release.cid = "mismatch";
     assert.equal(resolve(link), null);
     for (const name of ["examples/demo/src/private.qvr.md", "../README.md", "packages/timecourse/CHANGELOG.md",
         "examples/%2e%2e/src/%2e%2e.qvr.md", "qvr-workspace.toml"]) await assert.rejects(docs.open(name, go));

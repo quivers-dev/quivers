@@ -5,6 +5,15 @@ export function el(tag, text, classes) {
     return node;
 }
 
+// A package's name, with the workspace part set apart from the member's.
+export function packageLabel(name) {
+    const label = document.createDocumentFragment();
+    const member = name.lastIndexOf("/") + 1;
+    if (member) label.append(el("span", name.slice(0, member), "qv-namespace"), el("wbr"));
+    label.append(name.slice(member));
+    return label;
+}
+
 export function timestamp(value) {
     const iso = new Date(value).toISOString();
     const time = el("time", iso.slice(0, 19).replace("T", " ") + " UTC");

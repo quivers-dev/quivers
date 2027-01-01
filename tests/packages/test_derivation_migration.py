@@ -335,7 +335,7 @@ def test_manifest_edit(split: Split, tmp_path: Path) -> None:
     # Mutation caught: adding every target rather than the used ones.
     root = _dependent(tmp_path, {"app.balloon": BALLOON})
     migrator = DerivationMigrator(Workspace(root), [split.step])
-    assert migrator.edit.removed == ("response_models",)
+    assert [item.member for item in migrator.edit.removed] == ["response_models"]
     assert [item.name for item in migrator.edit.added] == ["fmri"]
     (added,) = migrator.edit.added
     assert added.fields() == {"version": "0.1.0", "package": f"@{BOB}/fmri"}

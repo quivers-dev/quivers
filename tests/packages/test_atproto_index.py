@@ -23,8 +23,13 @@ from lairs._aturi import is_valid_rkey  # noqa: E402
 from lairs.atproto import Session  # noqa: E402
 
 from quivers.cli import main  # noqa: E402
-from quivers.packages import atindex, atrepo  # noqa: E402
+from quivers.packages import _grant_discovery, atindex, atrepo  # noqa: E402
 from quivers.packages._atproto_transport import PdsRepository  # noqa: E402
+from quivers.packages._grant_discovery import discover  # noqa: E402
+from quivers.packages._grant_requests import (  # noqa: E402
+    pending_reviews,
+    request_grant,
+)
 from quivers.packages.atindex import (  # noqa: E402
     AtprotoIndex,
     Grant,
@@ -43,11 +48,12 @@ from quivers.packages.atnames import (  # noqa: E402
     GRANT_STATUSES,
     METADATA_COLLECTION,
     PACKAGE_COLLECTION,
+    REQUEST_COLLECTION,
+    WORKSPACE_REQUEST_COLLECTION,
+    PackageName,
     grant_status,
     is_actor,
     package_uri,
-    parse_package_reference,
-    split_package_uri,
 )
 from quivers.packages.atrepo import (  # noqa: E402
     JsonObject,
@@ -91,6 +97,7 @@ from tests.packages._lexicons import (  # noqa: E402
 from tests.packages._network import (  # noqa: E402
     ALICE,
     BOB,
+    CAROL,
     ENDPOINT,
     INDEX,
     INDEX_DID,
@@ -109,6 +116,7 @@ from tests.packages._support import (  # noqa: E402
     write_package,
 )
 
+WORLDS_NAME = PackageName(member="worlds")
 WORLDS_URI = f"at://{ALICE}/{PACKAGE_COLLECTION}/worlds"
 BOB_WORLDS_URI = f"at://{BOB}/{PACKAGE_COLLECTION}/worlds"
 
@@ -268,32 +276,20 @@ _DATA = (
 )
 
 _WORLDS_PACKAGE = PublishedPackage(
-    name="worlds",
+    name=WORLDS_NAME,
     uri=WORLDS_URI,
     cid=content_cid({"package": "worlds"}),
     source="https://example.org/w.git",
 )
 
 _LOGIC = IndexRequirement(
-    name="logic", minimum=Version.parse("1.0.0"), package=package_uri(BOB, "logic")
+    name="logic",
+    minimum=Version.parse("1.0.0"),
+    package=package_uri(BOB, PackageName(member="logic")),
 )
 
 
-def test_package_references_and_uris_name_a_publisher_and_a_package() -> None:
-    assert parse_package_reference("@alice.test/worlds") == ("alice.test", "worlds")
-    assert parse_package_reference(f"@{ALICE}/worlds") == (ALICE, "worlds")
-    for bad in ("alice.test/worlds", "@alice/worlds", "@alice.test/Worlds", "@/w"):
-        with pytest.raises(ValueError, match="not a package reference"):
-            parse_package_reference(bad)
-    assert package_uri(ALICE, "worlds") == WORLDS_URI
-    assert split_package_uri(WORLDS_URI) == (ALICE, "worlds")
-    for bad in (
-        f"at://alice.test/{PACKAGE_COLLECTION}/worlds",
-        f"at://{ALICE}/{COLLECTION}/worlds",
-        f"at://{ALICE}/{PACKAGE_COLLECTION}/Worlds",
-    ):
-        with pytest.raises(ValueError, match="not a package's AT-URI"):
-            split_package_uri(bad)
+def test_an_account_url_names_the_account_alone() -> None:
     assert actor_of(f"at://{ALICE}") == ALICE
     assert actor_of("at://alice.test/") == "alice.test"
     with pytest.raises(PackageIndexError, match="naming the account alone"):
@@ -354,21 +350,21 @@ def test_a_version_record_round_trips_an_entry_naming_dependencies_by_uri() -> N
     unnamed = entry.with_(dependencies=(_LOGIC.with_(package=""),))
     with pytest.raises(PackageIndexError, match="without its package's AT-URI"):
         entry_record(unnamed, package=_WORLDS_PACKAGE)
-    assert record_key("worlds", entry.version) == "worlds:1.2.0"
-    assert is_valid_rkey(record_key("my_pkg2", entry.version))
+    assert record_key(WORLDS_NAME, entry.version) == "worlds:1.2.0"
+    assert is_valid_rkey(record_key(PackageName(member="my_pkg2"), entry.version))
 
 
 def test_a_grant_gives_a_package_its_own_name() -> None:
-    granted = Grant(name="worlds", package=WORLDS_URI, status="deprecated")
+    granted = Grant(name="worlds", subject=WORLDS_URI, status="deprecated")
     value = grant_record(granted)
     assert value["$type"] == ENTRY_COLLECTION
-    assert parse_grant(value, where="t") == granted
+    assert parse_grant(value, where="t", kind="package") == granted
     with pytest.raises(PackageIndexError, match="grants planets to"):
-        parse_grant({**value, "name": "planets"}, where="t")
+        parse_grant({**value, "name": "planets"}, where="t", kind="package")
     with pytest.raises(PackageIndexError, match="status 'retired' is not one of"):
-        parse_grant({**value, "status": "retired"}, where="t")
+        parse_grant({**value, "status": "retired"}, where="t", kind="package")
     with pytest.raises(PackageIndexError, match="a app.bsky.feed.post record"):
-        parse_grant({**value, "$type": "app.bsky.feed.post"}, where="t")
+        parse_grant({**value, "$type": "app.bsky.feed.post"}, where="t", kind="package")
 
 
 def test_publishing_writes_the_package_record_then_a_record_per_version(
@@ -390,11 +386,11 @@ def test_publishing_writes_the_package_record_then_a_record_per_version(
     assert network.cid(ALICE, PACKAGE_COLLECTION, "worlds") == package_cid
     publisher = Publisher.open("alice.test")
     assert publisher.did == ALICE
-    assert publisher.versions("worlds") == (
+    assert publisher.versions(WORLDS_NAME) == (
         Version.parse("1.0.0"),
         Version.parse("1.1.0"),
     )
-    published = publisher.version("worlds", Version.parse("1.1.0"))
+    published = publisher.version(WORLDS_NAME, Version.parse("1.1.0"))
     assert published.cid == network.cid(ALICE, COLLECTION, "worlds:1.1.0")
 
 
@@ -421,10 +417,10 @@ def test_two_publishers_each_own_their_package_of_one_name(
 ) -> None:
     _publish_worlds(network, tmp_path)
     _publish_worlds(network, tmp_path, publisher=BOB)
-    assert Publisher.open(ALICE).versions("worlds") == (Version.parse("1.0.0"),)
-    assert Publisher.open(BOB).versions("worlds") == (Version.parse("1.0.0"),)
-    alice = Publisher.open(ALICE).package("worlds")
-    bob = Publisher.open(BOB).package("worlds")
+    assert Publisher.open(ALICE).versions(WORLDS_NAME) == (Version.parse("1.0.0"),)
+    assert Publisher.open(BOB).versions(WORLDS_NAME) == (Version.parse("1.0.0"),)
+    alice = Publisher.open(ALICE).package(WORLDS_NAME)
+    bob = Publisher.open(BOB).package(WORLDS_NAME)
     assert alice is not None and bob is not None
     assert (alice.uri, bob.uri) == (WORLDS_URI, BOB_WORLDS_URI)
 
@@ -458,14 +454,14 @@ def test_a_package_resolves_locks_and_builds_through_a_grant_or_its_publisher(
     assert not lock.indexes
     if dependencies == THROUGH_INDEX:
         assert lock.grants == (
-            LockedGrant(index=INDEX, name="worlds", package=WORLDS_URI),
+            LockedGrant(index=INDEX, name="worlds", subject=WORLDS_URI),
         )
         assert not lock.handles
     else:
         assert not lock.grants
         assert lock.handles == (LockedHandle(handle="alice.test", did=ALICE),)
     text = (root / "qvr.lock").read_text(encoding="utf-8")
-    assert "lock-version = 5" in text and f'record = "{worlds.record}"' in text
+    assert "lock-version = 6" in text and f'record = "{worlds.record}"' in text
     _lock, built = Workspace(root).build()
     assert "app.run" in [module.path for module in built]
     rebuilt = Workspace(root).locked_build(lock).package("worlds")
@@ -572,12 +568,15 @@ def test_a_locked_build_keeps_its_package_when_a_grant_or_a_handle_moves(
     monkeypatch.setattr(sys, "argv", ["qvr", "lock", "--package", str(through_index)])
     assert main() == 0
     out = capsys.readouterr().out
-    assert f"locked grant worlds by {INDEX}: {BOB_WORLDS_URI} (transferred)" in out
+    assert (
+        f"locked grant of worlds to a package by {INDEX}: {BOB_WORLDS_URI} (transferred)"
+        in out
+    )
     relocked = read_lockfile(through_index)
     assert relocked is not None
     assert relocked.grants == (
         LockedGrant(
-            index=INDEX, name="worlds", package=BOB_WORLDS_URI, status="transferred"
+            index=INDEX, name="worlds", subject=BOB_WORLDS_URI, status="transferred"
         ),
     )
 
@@ -692,7 +691,7 @@ def test_granting_needs_a_published_package_and_replaces_the_name(
     uri = _grant(network, "@alice.test/worlds")
     assert uri == f"at://{INDEX_DID}/{ENTRY_COLLECTION}/worlds"
     index = AtprotoIndex.open("main", INDEX)
-    assert index.grant("worlds") == Grant(name="worlds", package=WORLDS_URI)
+    assert index.grant("worlds") == Grant(name="worlds", subject=WORLDS_URI)
     _grant(network, "@alice.test/worlds", "deprecated")
     assert index.grant("worlds").status == "deprecated"
     with pytest.raises(PackageIndexError, match="grants no planets"):
@@ -720,7 +719,7 @@ def test_listing_pages_through_every_version(
                 package=_WORLDS_PACKAGE,
             ),
         )
-    assert [item.render() for item in Publisher.open(ALICE).versions("worlds")] == [
+    assert [item.render() for item in Publisher.open(ALICE).versions(WORLDS_NAME)] == [
         "1.0.0",
         "1.1.0",
         "2.0.0",
@@ -743,14 +742,14 @@ def test_a_lockfile_round_trips_atproto_packages_grants_and_handles() -> None:
                 dependencies=("std",),
             ),
         ),
-        grants=(LockedGrant(index=INDEX, name="worlds", package=WORLDS_URI),),
+        grants=(LockedGrant(index=INDEX, name="worlds", subject=WORLDS_URI),),
         handles=(LockedHandle(handle="alice.test", did=ALICE),),
     )
     text = render_lockfile(lock)
-    assert text.splitlines()[1] == "lock-version = 2"
+    assert text.splitlines()[1] == "lock-version = 6"
     assert parse_lockfile(text) == lock
-    with pytest.raises(LockfileError, match="pins no data and no atproto"):
-        parse_lockfile(text.replace("lock-version = 2", "lock-version = 1"))
+    with pytest.raises(LockfileError, match="lock-version is 2"):
+        parse_lockfile(text.replace("lock-version = 6", "lock-version = 2"))
     with pytest.raises(LockfileError, match="status 'retired'"):
         parse_lockfile(text.replace('status = "active"', 'status = "retired"'))
     with pytest.raises(LockfileError, match="records its version record's CID"):
@@ -824,7 +823,10 @@ def test_qvr_publish_and_qvr_grant_write_records(
     assert "already publishes worlds 1.0.0" in capsys.readouterr().err
     monkeypatch.setattr(sys, "argv", ["qvr", "grant", INDEX, "@alice.test/worlds"])
     assert main() == 0
-    assert f"granted worlds to {WORLDS_URI} (active)" in capsys.readouterr().out
+    assert (
+        f"granted worlds to the package {WORLDS_URI} (active)"
+        in capsys.readouterr().out
+    )
     assert (INDEX_DID, ENTRY_COLLECTION, "worlds") in network.records
     granting = ["qvr", "grant", INDEX, "@alice.test/worlds", "--status", "retired"]
     monkeypatch.setattr(sys, "argv", granting)
@@ -872,14 +874,14 @@ def test_records_validate_against_lexicons() -> None:
     assert value["dependencies"] and value["data"]
     assert_valid(COLLECTION, value)
     assert (
-        package_record("worlds", "https://example.org/w.git")["registry"]
+        package_record(WORLDS_NAME, "https://example.org/w.git")["registry"]
         == "https://quivers.dev/packages/"
     )
     assert_valid(
-        PACKAGE_COLLECTION, package_record("worlds", "https://example.org/w.git")
+        PACKAGE_COLLECTION, package_record(WORLDS_NAME, "https://example.org/w.git")
     )
     assert_valid(
-        ENTRY_COLLECTION, grant_record(Grant(name="worlds", package=WORLDS_URI))
+        ENTRY_COLLECTION, grant_record(Grant(name="worlds", subject=WORLDS_URI))
     )
     entry_definition = definitions(ENTRY_COLLECTION)["main"]
     assert isinstance(entry_definition, dict)
@@ -990,11 +992,11 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert main(["info", "worlds@1.1.0"]) == 0
     info = capsys.readouterr().out
     assert "yanked     1.1.0" in info
-    assert "grant      active" in info
+    assert "official   by its own grant (active)" in info
     assert f"publisher  @{ALICE}/worlds" in info
     assert f"docs       {docs}" in info
     assert main(["yank", "worlds@1.1.0", "--undo"]) == 0
-    assert Publisher.open(ALICE).available("worlds")[-1] == Version.parse("1.1.0")
+    assert Publisher.open(ALICE).available(WORLDS_NAME)[-1] == Version.parse("1.1.0")
 
 
 def test_login_saves_tokens_without_the_app_password(
@@ -1040,7 +1042,7 @@ def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
     workspace = Workspace(_app(tmp_path, BY_HANDLE))
     original = workspace.lock()
     publisher = Publisher(network.repository(ALICE))
-    publisher.yank("worlds", Version.parse("1.0.0"), yanked=True)
+    publisher.yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=True)
     assert workspace.build()[0] == original
     with pytest.raises(ResolutionError, match=r"1\.0\.0.*is yanked"):
         workspace.lock()
@@ -1051,7 +1053,7 @@ def test_a_fresh_lock_replaces_a_yanked_minimum_but_the_old_lock_builds(
     pin = replacement.package("worlds")
     assert pin is not None and pin.version.render() == "1.1.0"
     publisher = Publisher(network.repository(ALICE))
-    publisher.yank("worlds", Version.parse("1.0.0"), yanked=False)
+    publisher.yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=False)
     assert workspace.build()[0] == replacement
 
 
@@ -1096,7 +1098,6 @@ def test_request_grant_and_notify_maintainers(
 ) -> None:
     from unittest.mock import patch
     from lairs._aturi import is_tid
-    from quivers.packages._grant_requests import REQUEST
 
     monkeypatch.setattr(
         atindex,
@@ -1110,9 +1111,9 @@ def test_request_grant_and_notify_maintainers(
     assert "needs an available release" in capsys.readouterr().err
     _publish_worlds(network, tmp_path)
     assert main() == 0
-    [key] = [key for key in network.records if key[1] == REQUEST]
+    [key] = [key for key in network.records if key[1] == REQUEST_COLLECTION]
     request = network.value(*key)
-    assert_valid(REQUEST, request)
+    assert_valid(REQUEST_COLLECTION, request)
     assert request["index"] == INDEX_DID
     assert request["package"] == {
         "uri": WORLDS_URI,
@@ -1141,7 +1142,7 @@ def test_request_grant_and_notify_maintainers(
     ]
     monkeypatch.setattr(sys, "argv", [*args, "--dry-run"])
     assert main() == 0
-    assert f"pending @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
+    assert f"pending package @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
     assert not state.exists()
     monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
     monkeypatch.setenv("QVR_SMTP_FROM", "registry@quivers.dev")
@@ -1156,7 +1157,9 @@ def test_request_grant_and_notify_maintainers(
         [post] = [k for k in network.records if k[1] == "app.bsky.feed.post"]
         assert post[0] == BOB and is_tid(post[2])
         value = network.value(*post)
-        assert value["text"].startswith(f"@index.test Please review @{ALICE}/worlds")
+        assert value["text"].startswith(
+            f"@index.test Please review the package @{ALICE}/worlds"
+        )
         assert value["facets"][0]["features"][0] == {
             "$type": "app.bsky.richtext.facet#mention",
             "did": INDEX_DID,
@@ -1182,16 +1185,14 @@ def test_request_grant_and_notify_maintainers(
 def test_review_queue_verifies_ownership_identity_and_availability(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from quivers.packages._grant_requests import REQUEST, pending_reviews, request_grant
-
     _publish_worlds(network, tmp_path)
     owner = network.repository(ALICE)
     index = network.repository(INDEX_DID)
     monkeypatch.setattr(atindex, "connect_owned_repository", lambda: owner)
     uri = request_grant(INDEX, "worlds")
     key = uri.rsplit("/", 1)[-1]
-    record = network.value(ALICE, REQUEST, key)
-    network.put(BOB, REQUEST, key, record)
+    record = network.value(ALICE, REQUEST_COLLECTION, key)
+    network.put(BOB, REQUEST_COLLECTION, key, record)
     assert not list(pending_reviews(index, network.repository(BOB)))
     assert not list(pending_reviews(network.repository(BOB), owner))
     for changed in (
@@ -1199,25 +1200,25 @@ def test_review_queue_verifies_ownership_identity_and_availability(
         {"createdAt": "invalid"},
         {"package": False},
     ):
-        network.put(ALICE, REQUEST, key, {**record, **changed})
+        network.put(ALICE, REQUEST_COLLECTION, key, {**record, **changed})
         assert not list(pending_reviews(index, owner))
-    network.put(ALICE, REQUEST, key, record)
+    network.put(ALICE, REQUEST_COLLECTION, key, record)
     assert len(list(pending_reviews(index, owner))) == 1
-    Publisher(owner).yank("worlds", Version.parse("1.0.0"), yanked=True)
+    Publisher(owner).yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=True)
     assert not list(pending_reviews(index, owner))
 
 
 def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from quivers.packages._grant_discovery import discover
-    from quivers.packages._grant_requests import REQUEST
-
     def page(
         client: httpx.Client, url: str, *, params: dict[str, str]
     ) -> httpx.Response:
         assert url.endswith("/xrpc/com.atproto.sync.listReposByCollection")
-        assert params["collection"] == REQUEST
+        if params["collection"] == WORKSPACE_REQUEST_COLLECTION:
+            data = {"repos": [{"did": ALICE}, {"did": CAROL}]}
+            return httpx.Response(200, json=data, request=httpx.Request("GET", url))
+        assert params["collection"] == REQUEST_COLLECTION
         data = {"repos": [{"did": ALICE}], "cursor": "next"}
         if "cursor" in params:
             assert params["cursor"] == "next"
@@ -1225,7 +1226,7 @@ def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
         return httpx.Response(200, json=data, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx.Client, "get", page)
-    assert list(discover("https://relay.test")) == [ALICE, BOB]
+    assert list(discover("https://relay.test")) == [ALICE, BOB, CAROL]
 
 
 def test_relay_publishers_cannot_redirect_scans_to_private_services(
@@ -1252,9 +1253,6 @@ def test_relay_review_retries_only_the_unacknowledged_mention(
 ) -> None:
     from contextlib import nullcontext
     from unittest.mock import patch
-
-    from quivers.packages import _grant_discovery
-    from quivers.packages._grant_requests import request_grant
 
     monkeypatch.setattr(
         atindex,
@@ -1608,7 +1606,7 @@ def test_package_metadata_records_the_current_source(
     identity = repo.create_record(
         PACKAGE_COLLECTION,
         "worlds",
-        package_record("worlds", "https://git.test/worlds"),
+        package_record(WORLDS_NAME, "https://git.test/worlds"),
     )
     network.put(
         ALICE,
@@ -1688,7 +1686,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
             {name + ".lib": WORLDS},
         )
     (root / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/state_measures", "packages/parser_observers"]\n',
+        '[workspace]\nname = "parser_linking"\n'
+        'members = ["packages/state_measures", "packages/parser_observers"]\n',
         encoding="utf-8",
     )
     bare = tmp_path / "workspace.git"
@@ -1702,7 +1701,7 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     metadata_collection = "dev.quivers.workspace.metadata"
     key = (ALICE, release_collection, "parser_linking:0.1.0")
     with pytest.raises(PackageIndexError, match="before releasing the workspace"):
-        publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+        publish_workspace(repo, version, url, "v0.1.0", cache)
     assert network.records == {}
 
     for name in members:
@@ -1727,7 +1726,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     argv = [
         "qvr",
         "publish-workspace",
-        "parser_linking",
         "0.1.0",
         "--git",
         url,
@@ -1748,7 +1746,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
 
     result = publish_workspace(
         repo,
-        "parser_linking",
         version,
         url,
         "v0.1.0",
@@ -1766,8 +1763,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
         collection == ENTRY_COLLECTION for _, collection, _ in network.records
     )
     for member in result["members"]:
-        name = member["package"]["uri"].rsplit("/", 1)[-1]
-        release_key = f"{name}:{members[name]}"
+        name = member["path"].removeprefix("packages/")
+        release_key = f"parser_linking.{name}:{members[name]}"
         assert member["path"] == f"packages/{name}"
         assert member["release"]["cid"] == network.cid(ALICE, COLLECTION, release_key)
     assert all(network.records[k] == v for k, v in before.items())
@@ -1778,7 +1775,7 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     assert checked["status"] == "verified"
     assert checked["cid"] == result["cid"]
     local = dict(network.records)
-    retry = publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+    retry = publish_workspace(repo, version, url, "v0.1.0", cache)
     assert retry["status"] == "already published" and retry["cid"] == result["cid"]
     assert network.records == local
     assert (
@@ -1792,7 +1789,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     with pytest.raises(PackageIndexError, match="publish an updated member version"):
         publish_workspace(
             repo,
-            "parser_linking",
             Version.parse("0.2.0"),
             url,
             "v0.2.0",
@@ -1802,10 +1798,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     with pytest.raises(
         PackageIndexError, match="already exists with different content"
     ):
-        publish_workspace(repo, "parser_linking", version, url, "v0.2.0", cache)
-    next_release = publish_workspace(
-        repo, "parser_linking", Version.parse("0.2.0"), url, "v0.2.0", cache
-    )
+        publish_workspace(repo, version, url, "v0.2.0", cache)
+    next_release = publish_workspace(repo, Version.parse("0.2.0"), url, "v0.2.0", cache)
     assert next_release["members"] == result["members"]
     assert next_release["commit"] != result["commit"]
     assert network.records[key] == local[key]
@@ -1816,7 +1810,5 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     commit_all(root, "Change a member without publishing", tag="v0.3.0")
     push(root, bare)
     with pytest.raises(PackageIndexError, match="publish an updated member version"):
-        publish_workspace(
-            repo, "parser_linking", Version.parse("0.3.0"), url, "v0.3.0", cache
-        )
+        publish_workspace(repo, Version.parse("0.3.0"), url, "v0.3.0", cache)
     assert (ALICE, release_collection, "parser_linking:0.3.0") not in network.records

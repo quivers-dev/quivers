@@ -103,7 +103,7 @@ from quivers.qiec.checking import KernelError
 from quivers.qiec.types import INT, IndexTerm, TypeExpr, render_static
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
-from quivers.packages.projects import sibling_directories
+from quivers.packages.projects import sibling_packages
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.workspace import (
     PackageError,
@@ -1384,7 +1384,7 @@ class MigrationUnit(ValueModel):
         resolution = self.builds.get(workspace.root)
         if resolution is None:
             resolution = package_build(
-                workspace, members=sibling_directories(workspace.root)
+                workspace, members=sibling_packages(workspace.root)
             )
             self.builds[workspace.root] = resolution
         return resolution
@@ -1874,7 +1874,7 @@ class MigrationUnit(ValueModel):
             a path names nothing.
         """
         graph = self.graph(path)
-        system = ModuleSystem(graph, {})
+        system = ModuleSystem(graph)
         found: set[tuple[int, str]] = set()
         for item in self._file_resolutions(path, graph):
             if item.symbol is None or item.role != "reference":
@@ -1952,7 +1952,7 @@ class MigrationUnit(ValueModel):
         """
         location = SourceLocation(file=path, line=line, column=0)
         try:
-            found = ModuleSystem(self.graph(path), {}).spelling_at(location)
+            found = ModuleSystem(self.graph(path)).spelling_at(location)
         except COMPILER_REFUSALS as error:
             raise MigrationError(f"{path}: line {line}: {error}") from error
         if found is None:
@@ -2027,7 +2027,7 @@ class MigrationUnit(ValueModel):
     def _dereferenced(self, path: str) -> list[tuple[Resolution, str]]:
         """Each reference of a file, with the flat program's name for it."""
         graph = self.graph(path)
-        system = ModuleSystem(graph, {})
+        system = ModuleSystem(graph)
         found: list[tuple[Resolution, str]] = []
         for item in self._file_resolutions(path, graph):
             if item.symbol is None or item.role != "reference":
@@ -2052,7 +2052,7 @@ class MigrationUnit(ValueModel):
         found = list(graph.checked[graph.root].resolutions)
         names = graph.loaded[graph.root].names
         if names.regions:
-            system = ModuleSystem(graph, {})
+            system = ModuleSystem(graph)
             for region in names.regions:
                 try:
                     checked = system.checked(RegionRef(file=graph.root, vid=region.vid))

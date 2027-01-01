@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { reader, render, files, source, pageSummary } from "./reader.js";
 import { ALICE, fixture, SHA } from "./fixtures.js";
 
-const release = { ...fixture(ALICE).releases[0].value, subdir: "libs/example",
+const release = { ...fixture(ALICE).releases[0].value, member: "grammar", subdir: "libs/example",
     modules: ["grammar", "grammar.rules"] };
 const manifest = '[package]\nname="grammar"\nversion="0.9.0"\nsource="src"\n';
 const go = (module, section) => "?module=" + module + (section ? "#qvr-doc-" + section : "");

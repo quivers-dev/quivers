@@ -38,10 +38,12 @@ test("the worked examples parse, and every claim is established by its parties",
     const network = provenanceNetwork();
     const loaded = load(network);
     const { succession, derivation, factored, gathered } = network.records;
-    assert.equal(loaded.claims.length, 4);
-    for (const claim of [succession, derivation, factored, gathered]) assert.equal(stateOf(loaded, claim), "established", claim.uri);
+    assert.equal(loaded.claims.length, 9);
+    for (const claim of [succession, derivation, factored, gathered, ...network.records.grammarMoves]) assert.equal(stateOf(loaded, claim), "established", claim.uri);
     assert.deepEqual(loaded.results.get(succession.uri).claim.parties, [MOVER]);
-    assert.deepEqual(loaded.results.get(gathered.uri).claim.parties, []);
+    // An account moves a package between its workspaces on its own word.
+    for (const claim of [gathered, ...network.records.grammarMoves])
+        assert.deepEqual(loaded.results.get(claim.uri).claim.parties, []);
     assert.equal(loaded.results.get(factored.uri).edges.length, 6);
 });
 
@@ -190,7 +192,7 @@ test("a CID mismatch or a changed pin leaves the succession inconsistent", () =>
 
 test("content identity compares dependencies by lineage, not by record URI", () => {
     const { items } = load(provenanceNetwork());
-    const release = items.find(item => item.name === "response_models").versions[0];
+    const release = items.find(item => item.name === "parser_linking/response_models").versions[0];
     const moved = { ...release, git: "https://example.com/elsewhere", commit: "d".repeat(40), subdir: "x",
         dependencies: release.dependencies.map(d => ({ ...d, package: d.package.replace(MOVER, INDEX) })) };
     assert.deepEqual(contentDifferences(release, moved), ["dependencies"]);
@@ -312,7 +314,7 @@ test("edge labels, component tables and module sources come from the recorded pa
     assert.equal(countPhrase(edgeCounts(claim, 0, 3)), "1 renamed");
     assert.equal(countPhrase(edgeCounts(claim, 0, 0)), "1 adapted");
     assert.equal(countPhrase(edgeCounts(claim, 0, 0), ", "), "1 adapted");
-    const fmri = loaded.items.find(item => item.name === "fmri").versions[0];
+    const fmri = loaded.items.find(item => item.name === "recordings/fmri").versions[0];
     const table = componentTable(claim, 0, 2, fmri.modules);
     assert.deepEqual(table.groups.map(([module, rows]) => [module, rows.map(row => row.target)]),
         [["fmri.balloon", ["fmri.balloon.bold"]], ["fmri.hrf", ["fmri.hrf.double_gamma"]]]);
@@ -331,9 +333,9 @@ test("the provenance graph draws successions and derivations with their states",
     assert.deepEqual(graph.sides["same-package"].map(node => [node.did, node.version, node.edge.kind, node.edge.state]),
         [[MOVER, "0.1.0", "succession", "established"]]);
     assert.deepEqual(graph.sides["derived-into"], []);
-    const source = loaded.items.find(candidate => candidate.name === "response_models");
+    const source = loaded.items.find(candidate => candidate.name === "parser_linking/response_models");
     const into = provenanceGraph(source, source.versions[0], catalog, loaded.results).sides["derived-into"];
-    assert.deepEqual(into.map(node => node.name).sort(), ["eeg", "fmri", "meg", "reading", "response_core"]);
+    assert.deepEqual(into.map(node => node.name).sort(), ["eeg", "fmri", "meg", "reading", "response_core"].map(name => "recordings/" + name));
     assert.ok(into.every(node => node.edge.kind === "derivation" && node.edge.state === "established"));
     const old = loaded.items.find(candidate => candidate.uri === network.records.oldPackage.uri);
     const back = provenanceGraph(old, old.versions.find(v => v.version === "0.1.0"), catalog, loaded.results);

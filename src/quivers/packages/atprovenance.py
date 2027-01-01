@@ -60,6 +60,7 @@ from quivers.packages.atlineage import (
     succession_record,
     successions,
     trust_set,
+    publication_of_release,
 )
 from quivers.packages.atnames import (
     COLLECTION,
@@ -82,7 +83,6 @@ from quivers.packages.lineage import (
     lineage_order,
     lineage_releases,
     lineages,
-    rkey_of,
 )
 from quivers.packages.provenance import (
     CHANGES,
@@ -984,16 +984,6 @@ def workspace_members(view: ProvenanceView, uri: str) -> tuple[StrongRef, ...]:
     )
 
 
-def _publication_of_release(uri: str) -> str:
-    collection = collection_of(uri)
-    publication = next(
-        (key for key, value in RELEASE_COLLECTIONS.items() if value == collection), None
-    )
-    if publication is None:
-        raise PackageIndexError(f"{uri} is not a release record")
-    return record_uri(did_of(uri), publication, rkey_of(uri).partition(":")[0])
-
-
 def release_order(
     view: ProvenanceView, releases: Iterable[str], trust: Iterable[str]
 ) -> frozenset[ReleasePair]:
@@ -1017,26 +1007,45 @@ def release_order(
     trusted = tuple(sorted(set(trust)))
     publications = sorted(
         {
-            _publication_of_release(uri)
+            publication_of_release(uri)
             for uri in releases
             if collection_of(uri) == COLLECTION
         }
     )
     order: set[ReleasePair] = set()
     done: set[str] = set()
+    heads: dict[str, str] = {}
+
+    def head(publication: str) -> str:
+        """The newest publication of a package, a compared dependency's too.
+
+        Parameters
+        ----------
+        publication : str
+            The package record's AT-URI.
+
+        Returns
+        -------
+        str
+            The AT-URI of its lineage's head.
+        """
+        if publication not in heads:
+            found = lineages(successions(publication, view, trusted))
+            lineage = lineage_of(publication, found)
+            heads.update(dict.fromkeys(lineage.publications, lineage.head))
+        return heads[publication]
+
     for publication in publications:
         if publication in done:
             continue
-        found = lineages(successions(publication, view, trusted))
-        lineage = lineage_of(publication, found)
-        heads = {item.publications[-1]: item.head for item in found}
-        for item in found:
-            heads.update({member: item.head for member in item.publications})
+        lineage = lineage_of(
+            publication, lineages(successions(publication, view, trusted))
+        )
         done.update(lineage.publications)
         joined = lineage_releases(
             lineage,
             {uri: view.releases(uri) for uri in lineage.publications},
-            lambda uri: heads.get(uri, uri),
+            head,
         )
         order |= lineage_order(joined)
     return frozenset(order)

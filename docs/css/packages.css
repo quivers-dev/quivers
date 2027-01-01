@@ -61,6 +61,12 @@
 .qv-list-heading .qv-package-link { font-weight: 600; font-size: 1.02rem; }
 .qv-list-meta { justify-content: end; color: var(--qv-muted); font-size: .69rem; padding-top: .15rem; }
 #qv-packages .qv-list-main p { margin: .14rem 0 0; }
+.qv-namespace { color: var(--qv-muted); font-weight: 400; }
+.qv-catalog-groups { display: grid; gap: 1.5rem; }
+.qv-catalog-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .6rem; margin: 0 0 .4rem; padding-inline: .25rem; }
+#qv-packages .qv-catalog-group h2 { margin: 0; padding: 0; border: 0; font-size: 1.12rem; font-weight: 600; overflow-wrap: anywhere; }
+#qv-packages .qv-catalog-group code { background: none; padding: 0; color: var(--qv-muted); font-size: .72rem; }
+#qv-packages .qv-catalog-group .qv-publisher-link { margin-inline-start: auto; color: var(--qv-muted); font-size: .7rem; }
 #qv-packages .qv-by { color: var(--qv-muted); font-size: .7rem; }
 #qv-packages .qv-publisher-row { align-items: center; }
 #qv-packages .qv-publisher-row > span { color: var(--qv-muted); font-size: .72rem; }
@@ -140,6 +146,18 @@
     overflow-wrap: anywhere;
 }
 .qv-workspace .qv-package-doc { margin-top: .75rem; }
+#qv-packages .qv-member .qv-install {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    gap: .5rem;
+    margin: .1rem 0 0;
+    padding: 0;
+    background: none;
+}
+#qv-packages .qv-member .qv-install code { color: var(--qv-muted); font-size: .7rem; }
+#qv-packages .qv-member .qv-install button { padding: .05rem .35rem; border: 0; background: none; color: var(--qv-arrow); font-size: .66rem; }
+.qv-standing { color: var(--qv-muted); }
+.qv-workspace-head > div > span { font-size: .78rem; }
 .qv-member-note { color: var(--qv-muted); grid-column: 1 / -1; }
 .qv-package-workspaces { display: flex; flex-wrap: wrap; gap: .15rem .55rem; margin: .4rem 0; font-size: .72rem; }
 .qv-package-workspaces span { color: var(--qv-muted); }
@@ -784,6 +802,7 @@
 .qv-network-node:not([aria-disabled]) .qv-network-dot { background: var(--edge); }
 .qv-network-node.qv-center .qv-network-dot { box-shadow: inset 0 0 0 5px var(--qv-surface); }
 .qv-network-node strong { grid-area: name; font-weight: 650; }
+.qv-network-node .qv-namespace { display: block; overflow: hidden; text-overflow: ellipsis; font-size: .61rem; }
 .qv-network-node small { grid-area: version; color: var(--qv-muted); font-size: .61rem; }
 .qv-network-node :is(strong, small) {
     display: block;

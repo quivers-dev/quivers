@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from quivers.packages.git import GitCache
@@ -13,9 +14,13 @@ from quivers.packages.manifest import (
     read_manifest,
     read_workspace_manifest,
 )
+from quivers.packages.resolve import SiblingPackage
 from quivers.packages.workspace import Workspace
 
 WORKSPACE_NAME = WORKSPACE_MANIFEST_NAME
+
+RELEASE_CONFIGURATION = Path(".github") / "qvr-ci.toml"
+"""A repository's release configuration, relative to its root."""
 
 
 def workspace_members(root: Path) -> tuple[Workspace, ...]:
@@ -56,7 +61,42 @@ def workspace_members(root: Path) -> tuple[Workspace, ...]:
     return tuple(projects[name] for name in sorted(projects))
 
 
-def sibling_directories(directory: Path) -> dict[str, Path]:
+def _publishers(root: Path) -> tuple[str, ...]:
+    """The accounts a workspace's release configuration says it is published by.
+
+    Parameters
+    ----------
+    root : Path
+        The workspace's directory.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The DID and the handle ``.github/qvr-ci.toml`` names in
+        ``[release]``; empty when there is no such file.
+
+    Raises
+    ------
+    ManifestError
+        If the file is not TOML.
+    """
+    path = root / RELEASE_CONFIGURATION
+    if not path.is_file():
+        return ()
+    try:
+        release = tomllib.loads(path.read_text(encoding="utf-8")).get("release")
+    except tomllib.TOMLDecodeError as error:
+        raise ManifestError(f"{path}: {error}") from error
+    if not isinstance(release, dict):
+        return ()
+    return tuple(
+        value
+        for key in ("publisher", "handle")
+        if isinstance(value := release.get(key), str) and value
+    )
+
+
+def sibling_packages(directory: Path) -> dict[str, SiblingPackage]:
     """The other members of a package's workspace.
 
     Parameters
@@ -66,15 +106,16 @@ def sibling_directories(directory: Path) -> dict[str, Path]:
 
     Returns
     -------
-    dict[str, Path]
-        Each other member's directory by its package name, in the nearest
-        workspace manifest at or above the package; empty when there is none
-        or it does not list the package.
+    dict[str, SiblingPackage]
+        Each other member by its package name, in the nearest workspace
+        manifest at or above the package; empty when there is none or it
+        does not list the package.
 
     Raises
     ------
     ManifestError
-        If the workspace manifest or a member's manifest is malformed.
+        If the workspace manifest, a member's manifest, or the workspace's
+        release configuration is malformed.
     """
     root = find_workspace_root(directory)
     if root is None:
@@ -86,11 +127,20 @@ def sibling_directories(directory: Path) -> dict[str, Path]:
     }
     if resolved not in members.values():
         return {}
-    return {name: found for name, found in members.items() if found != resolved}
+    workspace = read_workspace_manifest(root).name
+    publishers = _publishers(root)
+    return {
+        name: SiblingPackage(
+            directory=str(found), workspace=workspace, publishers=publishers
+        )
+        for name, found in members.items()
+        if found != resolved
+    }
 
 
 __all__ = [
     "WORKSPACE_NAME",
     "find_workspace_root",
+    "sibling_packages",
     "workspace_members",
 ]

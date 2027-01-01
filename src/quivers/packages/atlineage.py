@@ -113,6 +113,31 @@ def new_tid() -> str:
     return "".join(_TID_ALPHABET[(value >> shift) & 31] for shift in range(60, -1, -5))
 
 
+def publication_of_release(uri: str) -> str:
+    """The package or workspace a release record is a release of.
+
+    Parameters
+    ----------
+    uri : str
+        The release record's AT-URI.
+
+    Returns
+    -------
+    str
+        The publication's AT-URI, which the release's key begins with.
+
+    Raises
+    ------
+    PackageIndexError
+        If the record is of no release collection.
+    """
+    collection = collection_of(uri)
+    for publication, releases in RELEASE_COLLECTIONS.items():
+        if releases == collection:
+            return record_uri(did_of(uri), publication, rkey_of(uri).partition(":")[0])
+    raise PackageIndexError(f"{uri} is not a release record")
+
+
 def _now(created: datetime | None) -> str:
     moment = created if created is not None else datetime.now(UTC)
     return moment.isoformat().replace("+00:00", "Z")
@@ -922,7 +947,7 @@ def trust_set(manifest: Manifest, view: ProvenanceView) -> tuple[str, ...]:
 
     These are the atproto indexes the manifest's ``[indexes]`` declares, plus the
     index named ``default`` (the Quivers registry unless the manifest
-    redeclares it) when a dependency resolves through it.
+    redeclares it) when a dependency or a workspace resolves through it.
 
     Parameters
     ----------
@@ -941,6 +966,8 @@ def trust_set(manifest: Manifest, view: ProvenanceView) -> tuple[str, ...]:
         isinstance(dependency.source, IndexSource)
         and dependency.source.index == DEFAULT_INDEX_NAME
         for dependency in manifest.dependencies
+    ) or any(
+        workspace.index == DEFAULT_INDEX_NAME for workspace in manifest.workspaces
     ):
         urls.add(manifest.index_url(DEFAULT_INDEX_NAME))
     found: set[str] = set()
@@ -971,7 +998,7 @@ def succession_problems(
     -------
     tuple[Problem, ...]
         Every failed check: the publications must be of one collection and
-        name under two accounts, the successor the author's, every pinned
+        name, the successor the author's, every pinned
         record live, every carried release the predecessor's and every
         republished release the successor's. Content identity of
         within-version pairs needs the version records and is checked when
@@ -1001,14 +1028,14 @@ def succession_problems(
         )
     references = [claim.predecessor, claim.successor]
     for item in claim.carried:
-        checks = [(item.release, did_of(claim.predecessor.uri), "predecessor")]
+        checks = [(item.release, claim.predecessor.uri, "predecessor")]
         if item.republished is not None:
-            checks.append((item.republished, claim.author, "successor"))
+            checks.append((item.republished, claim.successor.uri, "successor"))
         for reference, owner, side in checks:
             references.append(reference)
             if (
-                did_of(reference.uri) != owner
-                or collection_of(reference.uri) != releases
+                collection_of(reference.uri) != releases
+                or publication_of_release(reference.uri) != owner
             ):
                 problems.append(
                     Problem(
@@ -1184,11 +1211,30 @@ class MatchedPair:
     def _claims_about(
         self, publication: str, view: ProvenanceView, trusted: tuple[str, ...]
     ) -> list[SuccessionClaim]:
+        """Every succession claim that names a publication and can be found from it.
+
+        These are its own account's claims, and the claims its account endorses
+        or a trusted index attests to.
+
+        Parameters
+        ----------
+        publication : str
+            A package or workspace record's AT-URI.
+        view : ProvenanceView
+            The records.
+        trusted : tuple[str, ...]
+            The DIDs of the trusted indexes.
+
+        Returns
+        -------
+        list[SuccessionClaim]
+            The claims, in any state; one found twice is listed twice.
+        """
         did = did_of(publication)
         found = [
             claim
             for claim in view.succession_claims(did)
-            if claim.successor.uri == publication
+            if publication in (claim.predecessor.uri, claim.successor.uri)
         ]
         subjects = {
             item.subject.uri
@@ -1439,6 +1485,7 @@ def claim_succession(
     repository: RecordRepository,
     view: ProvenanceView,
     predecessor: str,
+    successor: str,
     *,
     carried: Iterable[StrongRef] | None = None,
     republished: Mapping[str, StrongRef] | None = None,
@@ -1455,6 +1502,9 @@ def claim_succession(
         The records.
     predecessor : str
         The predecessor's package or workspace record's AT-URI.
+    successor : str
+        The record's AT-URI in this account, of the same name; a package's may
+        be in another workspace.
     carried : Iterable[StrongRef] | None
         The predecessor's releases to carry; every live release of a
         package when omitted.
@@ -1479,12 +1529,9 @@ def claim_succession(
         (`succession_problems`).
     """
     pinned = view.record(predecessor)
-    successor_uri = record_uri(
-        repository.did, collection_of(predecessor), rkey_of(predecessor)
-    )
-    own = view.record(successor_uri)
+    own = view.record(successor)
     if pinned is None or own is None:
-        missing = predecessor if pinned is None else successor_uri
+        missing = predecessor if pinned is None else successor
         raise ProvenanceAuthoringError(f"{missing} does not exist")
     if carried is None:
         carried = [
@@ -1508,7 +1555,7 @@ def claim_succession(
             uri=record_uri(repository.did, SUCCESSION_COLLECTION, "draft"), cid=""
         ),
         predecessor=StrongRef(uri=predecessor, cid=pinned.cid),
-        successor=StrongRef(uri=successor_uri, cid=own.cid),
+        successor=StrongRef(uri=successor, cid=own.cid),
         carried=items,
         note=note,
     )

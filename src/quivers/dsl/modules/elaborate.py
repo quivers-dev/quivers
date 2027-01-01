@@ -1986,8 +1986,6 @@ class ModuleSystem:
     ----------
     graph : ModuleGraph
         The loaded graph; its files' own names are already resolved.
-    offsets : Mapping[ModuleIdentity, int]
-        The line offset of each file in the flat program.
     judge_laws : bool
         Whether reading a signature refuses a law that writes a computation
         as a value. A tool that rewrites laws reads them unjudged.
@@ -1996,14 +1994,13 @@ class ModuleSystem:
     def __init__(
         self,
         graph: ModuleGraph,
-        offsets: Mapping[ModuleIdentity, int],
         *,
         judge_laws: bool = True,
     ) -> None:
         self.graph = graph
         self.judge_laws = judge_laws
         self.root = graph.root
-        self.offsets = dict(offsets)
+        self.offsets = graph.flat_offsets()
         self._scopes: dict[RegionRef, ModuleScope] = {}
         self._checked: dict[RegionRef, CheckedModule] = {}
         self._starts: dict[RegionRef, dict[int, Resolution]] = {}
@@ -2421,12 +2418,12 @@ class ModuleSystem:
             for a file, the declaration that opens it for a region inside
             one.
         """
-        text = self._loaded(region.file).source.text
+        source = self._loaded(region.file).source
         offset = self.offsets.get(region.file, 0)
         if not region.vid:
-            return offset + 1, offset + max(1, text.count("\n") + 1)
+            return offset + 1, offset + source.line_count()
         consts = self.tree(region).consts(region.vid)
-        encoded = text.encode("utf-8")
+        encoded = source.text.encode("utf-8")
         first = encoded[: int(consts["start-byte"])].count(b"\n") + 1
         last = encoded[: int(consts["end-byte"])].rstrip(b"\n").count(b"\n") + 1
         return offset + first, offset + last

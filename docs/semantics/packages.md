@@ -12,8 +12,9 @@ publications join into lineages and how releases derive from one another.
 A *package* is a manifest and a set of modules whose paths begin with the package's name. A
 *requirement* specifies a package and either a pinned source (a directory, a git commit, or the
 standard library) or a minimum version in a *listing*: a git index, or an atproto package, which is
-identified by its publisher's DID and its name whether an index's grant or a package reference
-names it. A build is a map from package names to package versions.
+identified by its publisher's DID and its name (qualified for a member of a workspace, bare
+otherwise), whether an index's grant or a package reference names it. A package's modules are imported by
+its member name alone, so a build is a map from member names to package versions.
 
 Write $v \sqsubseteq w$ when the versions $v$ and $w$ share a compatibility line (the components up
 to the leftmost nonzero one) and $v \le w$. An indexed requirement $(p, v)$ is satisfied by a
@@ -27,8 +28,8 @@ largest $v$ with $p@v \in N$ [@cox2018minimal]; for a pinned package, its source
 build is refused when, for some $p$,
 
 * two requirements name different pinned sources,
-* two indexed requirements name different listings (two indexes, or two publishers' packages of
-  one name),
+* two indexed requirements name different listings (two indexes, or packages of
+  one member name from two publishers or two workspaces),
 * two indexed requirements lie on different compatibility lines,
 * a pinned version fails to satisfy an indexed requirement on it, or
 * a visited version is not in its listing.
@@ -38,7 +39,7 @@ a requirement for the earliest available compatible release above it, if one
 exists. The solver visits that release's requirements as well. Selective
 updates add a requirement within the target's compatibility line, retaining
 unrelated locked selections when compatible. The lockfile records the
-resulting selections, grants, and handles for replay. A yank changes
+resulting selections, grants, workspace listings, and handles for replay. A yank changes
 availability for new resolutions while leaving the version record and its CID
 available to locked builds. A refusal is explained by the derivation PubGrub reports
 [@pubgrub2018solver]. An incompatible pair of requirements has no common version.

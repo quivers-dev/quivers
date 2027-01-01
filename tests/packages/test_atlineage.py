@@ -39,6 +39,7 @@ from quivers.packages.atlineage import (
 from quivers.packages.atnames import (
     ENDORSEMENT_COLLECTION,
     SUCCESSION_COLLECTION,
+    PackageName,
     package_uri,
 )
 from quivers.packages.index import IndexEntry
@@ -66,8 +67,9 @@ from tests.packages._network import (
 pytest.importorskip("lairs.atproto")
 
 TRUST = (INDEX_DID,)
-OLD = package_uri(BOB, "timecourse")
-NEW = package_uri(ALICE, "timecourse")
+TIMECOURSE = PackageName(member="timecourse")
+OLD = package_uri(BOB, TIMECOURSE)
+NEW = package_uri(ALICE, TIMECOURSE)
 
 
 @pytest.fixture
@@ -104,6 +106,7 @@ def _moved(network: FakeNetwork) -> tuple[SuccessionClaim, list[PublishedVersion
         network.repository(ALICE),
         ProvenanceView(),
         OLD,
+        NEW,
         republished={old[1].uri: _strong(new[0])},
         note="moved to the project account",
     )
@@ -300,7 +303,9 @@ def test_endorse_refuses_a_non_party(network: FakeNetwork) -> None:
 def test_two_successors_are_ambiguous(network: FakeNetwork) -> None:
     first, _ = _moved(network)
     _publish(network, CAROL, _entry("0.4.0"))
-    second = claim_succession(network.repository(CAROL), ProvenanceView(), OLD)
+    second = claim_succession(
+        network.repository(CAROL), ProvenanceView(), OLD, package_uri(CAROL, TIMECOURSE)
+    )
     for claim in (first, second):
         endorse(network.repository(BOB), ProvenanceView(), claim.claim.uri)
     found = successions(OLD, ProvenanceView(), TRUST)
@@ -312,9 +317,9 @@ def test_two_successors_are_ambiguous(network: FakeNetwork) -> None:
 def test_claim_succession_refuses_what_cannot_hold(network: FakeNetwork) -> None:
     _publish(network, BOB, _entry("0.1.0"))
     with pytest.raises(ProvenanceAuthoringError, match="does not exist"):
-        claim_succession(network.repository(ALICE), ProvenanceView(), OLD)
-    with pytest.raises(ProvenanceAuthoringError, match="succession-same-account"):
-        claim_succession(network.repository(BOB), ProvenanceView(), OLD)
+        claim_succession(network.repository(ALICE), ProvenanceView(), OLD, NEW)
+    with pytest.raises(ProvenanceAuthoringError, match="succession-same-publication"):
+        claim_succession(network.repository(BOB), ProvenanceView(), OLD, OLD)
     _publish(network, ALICE, _entry("0.2.0"))
     stranger = StrongRef(
         uri=f"at://{CAROL}/dev.quivers.package.version/x:1.0.0", cid="c"
@@ -323,9 +328,47 @@ def test_claim_succession_refuses_what_cannot_hold(network: FakeNetwork) -> None
         ProvenanceAuthoringError, match="not a release of the predecessor"
     ):
         claim_succession(
-            network.repository(ALICE), ProvenanceView(), OLD, carried=[stranger]
+            network.repository(ALICE), ProvenanceView(), OLD, NEW, carried=[stranger]
         )
     assert network.keys(ALICE, SUCCESSION_COLLECTION) == ()
+
+
+def test_a_package_moves_between_workspaces_of_one_account(
+    network: FakeNetwork,
+) -> None:
+    """The mover publishes both, so its claim alone establishes the move."""
+    before, after = (
+        PackageName(member="timecourse", workspace=workspace)
+        for workspace in ("signals", "recordings")
+    )
+    (old,) = _publish(network, ALICE, _entry("0.1.0").with_(workspace="signals"))
+    _publish(network, ALICE, _entry("0.2.0").with_(workspace="recordings"))
+    _publish(network, ALICE, _entry("0.1.0"))
+    claim = claim_succession(
+        network.repository(ALICE),
+        ProvenanceView(),
+        package_uri(ALICE, before),
+        package_uri(ALICE, after),
+    )
+    assert [item.release.uri for item in claim.carried] == [old.uri]
+    ends = (package_uri(ALICE, before), package_uri(ALICE, after))
+    for start in ends:
+        (found,) = successions(start, ProvenanceView(), TRUST)
+        assert (found.predecessor, found.successor) == ends
+    assert successions(NEW, ProvenanceView(), TRUST) == ()
+    unrelated = Publisher(network.repository(ALICE)).version(
+        TIMECOURSE, Version.parse("0.1.0")
+    )
+    with pytest.raises(
+        ProvenanceAuthoringError, match="not a release of the predecessor"
+    ):
+        claim_succession(
+            network.repository(ALICE),
+            ProvenanceView(),
+            package_uri(ALICE, before),
+            package_uri(ALICE, after),
+            carried=[_strong(unrelated)],
+        )
 
 
 def test_a_stale_pin_makes_the_claim_inconsistent(network: FakeNetwork) -> None:
@@ -396,7 +439,7 @@ def test_a_dry_run_checks_without_writing(network: FakeNetwork) -> None:
     _publish(network, BOB, _entry("0.1.0"))
     _publish(network, ALICE, _entry("0.2.0"))
     draft = claim_succession(
-        network.repository(ALICE), ProvenanceView(), OLD, dry_run=True
+        network.repository(ALICE), ProvenanceView(), OLD, NEW, dry_run=True
     )
     assert draft.claim.cid == "" and draft.predecessor.uri == OLD
     assert network.keys(ALICE, SUCCESSION_COLLECTION) == ()
@@ -408,6 +451,7 @@ def test_a_dry_run_checks_without_writing(network: FakeNetwork) -> None:
             network.repository(ALICE),
             ProvenanceView(),
             OLD,
+            NEW,
             carried=[stranger],
             dry_run=True,
         )

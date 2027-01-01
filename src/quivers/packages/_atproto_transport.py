@@ -274,36 +274,125 @@ class PdsRepository:
             except WriteError as error:
                 raise PackageIndexError(f"{where}: {error}") from error
         else:
-            # Lairs' putRecord wrapper does not expose swapRecord.
-            try:
-                response = self.client.post(
-                    f"{self.endpoint}/xrpc/com.atproto.repo.putRecord",
-                    json={
-                        "repo": self._did,
-                        "collection": collection,
-                        "rkey": rkey,
-                        "record": record,
-                        "swapRecord": swap_record,
-                    },
-                )
-                response.raise_for_status()
-                result = response.json()
-            except httpx.HTTPStatusError as error:
-                try:
-                    failure = error.response.json()
-                except ValueError:
-                    failure = None
-                if isinstance(failure, dict) and failure.get("error") == "InvalidSwap":
-                    raise PackageIndexError(
-                        f"{where}: the record changed; retry the edit"
-                    ) from error
-                raise PackageIndexError(f"{where}: {error}") from error
-            except (httpx.RequestError, ValueError) as error:
-                raise PackageIndexError(f"{where}: {error}") from error
+            result = self._swap(
+                "com.atproto.repo.putRecord",
+                {
+                    "repo": self._did,
+                    "collection": collection,
+                    "rkey": rkey,
+                    "record": record,
+                    "swapRecord": swap_record,
+                },
+                where,
+            )
             cid = result.get("cid") if isinstance(result, dict) else None
         if not isinstance(cid, str) or not cid:
             raise PackageIndexError(f"{where}: the PDS did not report the record's CID")
         return StoredRecord(rkey=rkey, cid=cid, value=dict(value))
+
+    def _swap(
+        self, method: str, body: dict[str, WireJsonValue], where: str
+    ) -> WireJsonValue:
+        """Send a write that requires the record's current CID.
+
+        Lairs' write client does not expose ``swapRecord``, so the request is
+        posted directly.
+
+        Parameters
+        ----------
+        method : str
+            The XRPC method.
+        body : dict[str, WireJsonValue]
+            Its input, with ``swapRecord``.
+        where : str
+            The record's AT-URI, for messages.
+
+        Returns
+        -------
+        WireJsonValue
+            The PDS's answer.
+
+        Raises
+        ------
+        PackageIndexError
+            If the record has another CID, or the PDS refuses the write.
+        """
+        try:
+            response = self.client.post(f"{self.endpoint}/xrpc/{method}", json=body)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as error:
+            try:
+                failure = error.response.json()
+            except ValueError:
+                failure = None
+            if isinstance(failure, dict) and failure.get("error") == "InvalidSwap":
+                raise PackageIndexError(
+                    f"{where}: the record changed; retry the edit"
+                ) from error
+            raise PackageIndexError(f"{where}: {error}") from error
+        except (httpx.RequestError, ValueError) as error:
+            raise PackageIndexError(f"{where}: {error}") from error
+
+    def delete_record(
+        self, collection: str, rkey: str, *, swap_record: str | None = None
+    ) -> None:
+        """Delete the record at a key.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+        swap_record : str | None
+            The CID the record must have; the record is deleted whatever its
+            CID when ``None``, and deleting an absent record then succeeds.
+
+        Raises
+        ------
+        PackageIndexError
+            If the record has another CID, or the PDS refuses the write.
+        """
+        where = f"at://{self._did}/{collection}/{rkey}"
+        if swap_record is None:
+            writer = WriteClient(self.endpoint, self._did, client=self.client)
+            try:
+                writer.delete_record(collection, rkey)
+            except WriteError as error:
+                raise PackageIndexError(f"{where}: {error}") from error
+            return
+        self._swap(
+            "com.atproto.repo.deleteRecord",
+            {
+                "repo": self._did,
+                "collection": collection,
+                "rkey": rkey,
+                "swapRecord": swap_record,
+            },
+            where,
+        )
+
+    def collections(self) -> tuple[str, ...]:
+        """Every collection the repository holds a record of.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The collection NSIDs, sorted.
+
+        Raises
+        ------
+        PackageIndexError
+            If the PDS cannot be reached or refuses the description.
+        """
+        reader = PdsClient(self.endpoint, client=self.client)
+        try:
+            return tuple(sorted(reader.describe_repo(self._did).collections))
+        except (httpx.HTTPError, ValueError) as error:
+            raise PackageIndexError(
+                f"describing at://{self._did} on {self.endpoint}: {error}"
+            ) from error
 
 
 def open_repository(url: str) -> PdsRepository:

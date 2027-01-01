@@ -10,6 +10,7 @@ describes the records and [`qvr provenance`](../reference/qvr/packages.md#proven
 | Change | Relation | Version histories | Who writes what |
 | --- | --- | --- | --- |
 | a package moves to another account | succession | join into one lineage | the new account claims, the old account endorses |
+| a package moves to another workspace of its account | succession | join into one lineage | the publisher claims |
 | a package is split into several | derivation | stay separate | the publisher of the targets claims, the publisher of the source endorses |
 | packages are merged into one | derivation | stay separate | as for a split, with every source publisher endorsing |
 | packages are gathered into a workspace | workspace derivation | continue unchanged | the workspace publisher claims |
@@ -17,8 +18,8 @@ describes the records and [`qvr provenance`](../reference/qvr/packages.md#proven
 
 ```mermaid
 flowchart TD
-  q1{"Does the package keep its name under another account?"}
-  q1 -- "yes" --> move["Succession: qvr provenance move, then qvr provenance endorse"]
+  q1{"Does the package keep its member name under another account or workspace?"}
+  q1 -- "yes" --> move["Succession: qvr provenance move, then qvr provenance endorse from the old account if it is another"]
   q1 -- "no" --> q2{"Do its exports go to other packages?"}
   q2 -- "yes" --> derive["Derivation: qvr provenance derive, complete the draft, qvr provenance publish"]
   q2 -- "no" --> q3{"Does only its repository change?"}
@@ -80,6 +81,16 @@ Existing lockfiles do not change: they keep their pins to the predecessor's reco
 `qvr update worlds` in a dependent to move its lock onto the lineage's newer versions. Publish
 later versions from the new account only; a release the predecessor publishes after the move is
 not a version of the package, and builds never select it.
+
+**Within one account.** A package that joins a workspace, leaves one, or moves from one workspace
+to another of the same account is published from where it goes. The succession names the package
+before and after the move, each by its qualified or bare name. No other account is a party, so the
+claim is established once it is published. Here the standalone package `worlds` of `alice.example`
+joins the account's workspace `logics`:
+
+```bash
+qvr provenance move logics/worlds --from @alice.example/worlds --republish 1.2.0
+```
 
 **If the old account is lost.** The predecessor cannot endorse, so an index that dependents'
 manifests trust attests in its place, signed in as the index account:
@@ -208,15 +219,18 @@ target CIDs during publication. The steps below use the manual commands
 with published targets.
 
 When packages published separately become members of one workspace, publish a workspace release
-that pins them, then claim that the workspace gathers them. Their histories continue: each package
-keeps its publication, its versions, and its lineage.
+that pins them, then claim that the workspace gathers them. Their histories continue, and each member
+is a release of its source's lineage.
 
 ```bash
-qvr publish-workspace parsing 0.1.0 --git https://github.com/bob-example/parsing --rev v0.1.0
+qvr publish-workspace 0.1.0 --git https://github.com/bob-example/parsing --rev v0.1.0
 qvr provenance workspace --kind gathered \
     --from @bob.example/charts@0.3.0 --from @bob.example/rules@0.3.0 \
     --to @bob.example/parsing@0.1.0
 ```
+
+The members are published as `parsing/charts` and `parsing/rules`. A package that was published as the
+standalone `charts` moves into the workspace by a succession, which the claim rests on.
 
 A workspace release may pin a member release published earlier from another repository when its
 content equals the member directory at the workspace revision. A workspace factored out of another

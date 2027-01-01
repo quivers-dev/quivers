@@ -54,7 +54,7 @@ In a ``morphism`` position (a morphism expression) segments after a value
 are postfix forms; in a ``value`` position (a pure expression) they are
 method calls or projections; in a ``request`` position (``perform``) the
 last segment is the operation; in a ``module`` position (a module
-expression) the whole name may name a module; a ``pattern`` position is a
+expression) the entire name may name a module; a ``pattern`` position is a
 label of a deduction's terms outside its patterns; anywhere else a dotted
 name is a qualified reference.
 """

@@ -1,4 +1,4 @@
-import { avatarIcon, editButton, el, timestamp } from "./dom.js";
+import { avatarIcon, editButton, el, packageLabel, timestamp } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA,
     INDEX, SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION } from "./catalog.js";
@@ -6,8 +6,9 @@ import { evaluateClaims, parseClaims, parseEvidence, provenanceGraph, recordView
 import { edgeDetails, labelEdges, packageHistory, provenancePane, sourceModules,
     workspaceGraph, workspaceProvenance } from "./provenance-view.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
-import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
-import { latestRelease, packageConnections, packageOrder, profileFields } from "./discovery.js";
+import { empty, pageSlice, pagination, packageGroupRows, packageRows, publisherRows, editProfile } from "./browse.js";
+import { installName, officialStanding, standingLabel } from "./official.js";
+import { latestRelease, packageConnections, packageGroups, packageOrder, profileFields } from "./discovery.js";
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
 import { packageMetadataEditor } from "./package-metadata.js";
@@ -85,6 +86,7 @@ function command(text) {
     const value = el("code", text);
     const copy = el("button", "Copy");
     copy.type = "button";
+    copy.setAttribute("aria-label", "Copy " + text);
     copy.addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(value.textContent);
@@ -135,7 +137,7 @@ function releaseDetails(item, release, publisherLink, history) {
         const publisher = reference(dependency.package);
         const row = el("li");
         const requirement = el("div");
-        requirement.append(link(dependency.name, route(dependency.package, dependency.minimum)),
+        requirement.append(link(publisher.name, route(dependency.package, dependency.minimum)),
             el("span", "≥ " + dependency.minimum));
         row.append(requirement);
         if (publisher.did !== item.did) row.append(publisherLink(publisher.did));
@@ -221,7 +223,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const signal = controller.signal;
     const parse = syntaxClient(signal);
     const client = registry(fetch, signal);
-    const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
+    const results = new Map(), grants = new Map(), workspaceGrants = new Map(), failed = new Set(), finished = new Map();
     const editedMetadata = new Map();
     const graphMemory = { catalog: {}, packages: {}, provenance: {}, workspaces: {}, moduleKey: "", modules: {} };
     const workspaceResults = new Map(), workspacesByPublisher = new Map(), workspaceFailures = new Set();
@@ -287,6 +289,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             for (const did of [claim.author, ...claim.parties]) readRepository(did);
         }
     }
+    let official;
+    function standing() {
+        official ??= officialStanding(grants, workspaceGrants, workspaceResults, [...provenance().results.values()]);
+        return official;
+    }
+    const workspaceStanding = uri => standing().workspaces.get(uri)?.status;
     function lineageItem(lineage, base) {
         const head = base.get(lineage.head.uri) ?? lineage.head;
         const grant = lineage.publications.map(publication => base.get(publication.uri)).find(item => item?.status);
@@ -296,13 +304,17 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     function pageItem(uri) {
         const lineage = provenance().lineages.byURI.get(uri);
         if (!lineage || lineage.publications.length < 2 || lineage.head.uri !== uri) return results.get(uri);
-        return lineageItem(lineage, new Map([...results].map(([key, item]) => [key, { ...grants.get(key), ...item }])));
+        return lineageItem(lineage, new Map([...results].map(([key, item]) =>
+            [key, { ...item, status: standing().packages.get(key)?.status }])));
     }
     function catalog() {
         if (catalogDirty) {
-            const base = new Map([...new Set([...grants.keys(), ...results.keys()])].map(uri => [uri, {
-                ...grants.get(uri), ...results.get(uri),
-            }]));
+            const { packages } = standing();
+            const base = new Map([...results].map(([uri, item]) => [uri, { ...item, status: packages.get(uri)?.status }]));
+            // A granted name waits for its publisher's repository. Once that
+            // has been read, a package it does not hold is not listed.
+            for (const [uri, grant] of grants)
+                if (!base.has(uri) && !provenanceRecords.has(grant.did)) base.set(uri, grant);
             const { lineages: joined, lineageOf } = provenance();
             catalogItems = [...base.values()].flatMap(item => {
                 const lineage = joined.byURI.get(item.uri);
@@ -423,7 +435,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     }
 
     function rowOptions(nodes) {
-        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)) };
+        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)),
+            openWorkspace, workspace: uri => workspaceResults.get(uri) };
     }
 
     // A publisher as prose names it: its handle without the at sign, or its DID.
@@ -447,7 +460,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (!active) return;
         const replacement = Array.from(output.querySelectorAll("a, button, select, summary, [tabindex]")).find(candidate =>
             candidate.tagName === active.tagName && candidate.getAttribute("href") === active.getAttribute("href") &&
-            candidate.textContent === active.textContent && !candidate.disabled);
+            candidate.textContent === active.textContent && !candidate.disabled &&
+            candidate.getAttribute("aria-label") === active.getAttribute("aria-label"));
         replacement?.focus({ preventScroll: true });
     }
 
@@ -507,6 +521,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     function workspacePage(item) {
         const version = query.get("version");
         const release = version ? item.versions.find(candidate => candidate.version === version) : item.versions[0];
+        // An earlier release installs at its own versions.
+        const at = version => release === item.versions[0] ? "" : "@" + version;
         if (!release) {
             const unavailable = el("div");
             unavailable.append(empty("This workspace version is unavailable."), openWorkspace(item));
@@ -549,6 +565,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 }, signal, node => edgeDetails(node, state.results, provenanceContext(state)));
             }),
             anchor: link, publisherLink, finished: finished.has("selected-packages"),
+            read: finished.has("selected-packages") && !failed.has(item.did),
+            official: Boolean(workspaceStanding(item.uri)),
+            standing: workspaceStanding(item.uri) || finished.get("official") ? standingLabel(workspaceStanding(item.uri)) : "Grant unverified",
+            install: command("qvr add --workspace " +
+                installName(item, workspaceStanding(item.uri), accountName(item.did)) + at(release.version)),
+            memberInstall: member => command("qvr add " +
+                installName(member, standing().packages.get(member.uri)?.status, accountName(member.did)) + at(member.version)),
             packageRecord: uri => results.get(uri),
             memberLink: (member, owner, version) =>
                 link(member.name, route(member.uri, member.version, "", "", "", { uri: owner.uri, version: version.version })),
@@ -620,7 +643,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             ].some(value => value.toLowerCase().includes(needle))).sort(workspaceOrder);
             const page = pageSlice(matching, pageNumber);
             const scanning = !finished.has("workspace-backlinks") || !finished.has("workspace-relay");
-            container.append(matching.length ? workspaceRows(page.items, { open: openWorkspace, publisherLink }) :
+            container.append(matching.length ? workspaceRows(page.items, { open: openWorkspace, publisherLink, standing: workspaceStanding }) :
                 empty(scanning ? "Reading workspace publications…" :
                     needle ? "No workspaces match this search." : "No workspaces found in the available records."));
             withPagination(container, page);
@@ -653,12 +676,15 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 ].some(value => value.toLowerCase().includes(needle))))).sort(packageOrder(nodes, sort.value));
             if (catalogView === "graph") drawGraph = graphListing(container, list, nodes);
             else if (list.length) {
-                const page = pageSlice(list, pageNumber);
-                container.append(packageRows(page.items, rowOptions(nodes)));
+                // Ranked by dependents, packages keep one sequence across workspaces.
+                const ranked = sort.value === "used";
+                const page = pageSlice(ranked ? list : packageGroups(list).flatMap(group => group.items), pageNumber);
+                container.append(ranked ? packageRows(page.items, rowOptions(nodes)) :
+                    packageGroupRows(packageGroups(page.items), rowOptions(nodes)));
                 withPagination(container, page);
                 container.append(el("p", "Used by counts direct dependents in the discovered index.", "qv-count-note"));
             } else {
-                const message = !finished.has("official") && !grants.size ? "Reading the official index…" :
+                const message = !finished.has("official") && !grants.size && !workspaceGrants.size ? "Reading the official index…" :
                     needle || scope.value !== "all" ? "No packages match these filters." :
                     "No packages found in the available records.";
                 container.append(empty(message));
@@ -799,13 +825,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             title.append(edit);
         }
         page.append(editor, el("h2", "Packages"));
-        const paged = pageSlice(releases, pageNumber);
-        page.append(releases.length ? packageRows(paged.items, rowOptions(nodes)) :
+        const paged = pageSlice(packageGroups(releases).flatMap(group => group.items), pageNumber);
+        page.append(releases.length ? packageGroupRows(packageGroups(paged.items), rowOptions(nodes)) :
             empty(finished.has("selected") ? "No published packages found for this account." : "Reading published packages…"));
         withPagination(page, paged);
         const ownedWorkspaces = workspacesFor(did);
         if (ownedWorkspaces.length)
-            page.append(el("h2", "Workspaces"), workspaceRows(ownedWorkspaces, { open: openWorkspace, publisherLink }));
+            page.append(el("h2", "Workspaces"), workspaceRows(ownedWorkspaces, { open: openWorkspace, publisherLink, standing: workspaceStanding }));
         replaceBrowse(page);
         if (pendingEditor === did && openEditor) {
             pendingEditor = undefined;
@@ -883,7 +909,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const page = el("div", null, "qv-package");
         page.dataset.release = release.uri;
         const article = el("article", null, "qv-package-doc");
-        const heading = el("h1", item.name);
+        const heading = el("h1");
+        heading.append(packageLabel(item.name));
         heading.tabIndex = -1;
         const label = el("p", "", "qv-identity");
         const versions = el("select");
@@ -1013,9 +1040,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             // A handle that resolved before the page was attached names its
             // publisher links here.
             for (const node of page.querySelectorAll("[data-publisher]")) node.textContent = publisherName(node.dataset.publisher);
-            const grant = grants.get(item.uri) ?? (item.status ? { status: item.status } : undefined);
-            const standing = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
-            label.replaceChildren(standing + " · ", publisherLink(item.did));
+            const status = standing().packages.get(item.uri)?.status ?? item.status;
+            label.replaceChildren((status || finished.get("official") ? standingLabel(status) : "Grant unverified") + " · ",
+                publisherLink(item.did));
             const state = provenance();
             // Rebuild the facts when records or their account names change.
             const source = publicURL(results.get(item.uri)?.metadata?.source);
@@ -1035,8 +1062,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             // A predecessor's page installs the package where it moved.
             const moved = joined && lineage.head.uri !== item.uri ? pageItem(lineage.head.uri) : undefined;
             const target = moved ?? item;
-            const targetGrant = moved ? moved.status : grant?.status;
-            const ref = targetGrant ? target.name : "@" + accountName(target.did) + "/" + target.name;
+            const ref = installName(target, moved ? moved.status : status, accountName(target.did));
             const version = moved ? (moved.versions.find(v => !v.yanked) ?? moved.versions[0]).version : release.version;
             if (installed !== ref + "@" + version) {
                 installed = ref + "@" + version;
@@ -1045,8 +1071,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 } else {
                     const value = "qvr add " + installed;
                     const code = install.querySelector("code");
-                    if (code) code.textContent = value;
-                    else install.replaceChildren(command(value));
+                    if (code) {
+                        code.textContent = value;
+                        install.querySelector("button").setAttribute("aria-label", "Copy " + value);
+                    } else install.replaceChildren(command(value));
                 }
             }
             const memberships = workspacesFor(publication.did).flatMap(work => {
@@ -1184,9 +1212,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             dialog.addEventListener("close", schedule, { once: true });
             return;
         }
-        const notes = [];
-        if (finished.get("official") === false) notes.push("Official index incomplete. Short names may be missing.");
-        else if (finished.has("official")) notes.push(grants.size + (grants.size === 1 ? " grant." : " grants."));
+        const notes = [], granted = grants.size + workspaceGrants.size;
+        if (finished.get("official") === false) notes.push("Official index incomplete. Some official names may be missing.");
+        else if (finished.has("official")) notes.push(granted + (granted === 1 ? " grant." : " grants."));
         else notes.push("Reading the official index…");
         if (!finished.has("backlinks") || !finished.has("relay")) notes.push("Looking for community packages…");
         else if (!finished.get("backlinks") || !finished.get("relay")) notes.push("Community results may be incomplete.");
@@ -1225,6 +1253,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
     function update(event) {
         if (controller.signal.aborted) return;
+        if (["provenance", "attestations", "workspace", "grants", "workspace-grants", "package"].includes(event.kind)) official = undefined;
         if (event.kind === "package") {
             const metadata = editedMetadata.get(event.item.uri);
             results.set(event.item.uri, metadata ? { ...event.item, metadata } : event.item);
@@ -1242,7 +1271,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             catalogDirty = provenanceDirty = true;
         }
         if (event.kind === "workspace") {
-            provenanceDirty = true;
+            catalogDirty = provenanceDirty = true;
             const { item } = event;
             workspaceResults.set(item.uri, item);
             if (!workspacesByPublisher.has(item.did)) workspacesByPublisher.set(item.did, new Map());
@@ -1253,6 +1282,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             firstGrantPage = true;
             catalogDirty = true;
             for (const grant of event.grants) grants.set(grant.uri, grant);
+        }
+        if (event.kind === "workspace-grants") {
+            firstGrantPage = true;
+            catalogDirty = true;
+            for (const grant of event.grants) workspaceGrants.set(grant.uri, grant);
         }
         if (event.kind === "unavailable") failed.add(event.did);
         if (event.kind === "finish") finished.set(event.source, event.ok);

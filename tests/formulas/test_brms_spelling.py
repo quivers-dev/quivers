@@ -886,7 +886,7 @@ def test_loo_and_waic_of_several_models_compare_them() -> None:
 
 
 def test_plot_variable_regex_searches_names() -> None:
-    """``regex=True`` searches a pattern in the names; the default matches whole names."""
+    """``regex=True`` searches a pattern in the names; the default matches entire names."""
     model = fit("y ~ x + (1 | g)", data=_frame(), **SVI)
     searched = mcmc_datatree(model, "^b_", regex=True)["posterior"].data_vars
     assert sorted(searched) == ["b_Intercept", "b_x"]

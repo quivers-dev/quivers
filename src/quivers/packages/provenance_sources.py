@@ -20,7 +20,7 @@ from typing import Literal
 
 from quivers.packages.atindex import PublishedVersion
 from quivers.packages.atlineage import ProvenanceView, SuccessionClaim
-from quivers.packages.atnames import COLLECTION, package_uri
+from quivers.packages.atnames import COLLECTION, package_uri, split_version_key
 from quivers.packages.atrepo import JsonObject, JsonValue
 from quivers.packages.claims import Problem
 from quivers.packages.continuity import Continuity, history_continues
@@ -34,7 +34,7 @@ from quivers.packages.lineage import (
     rkey_of,
 )
 from quivers.packages.provenance import Derivation, FileSource
-from quivers.packages.release import fetched_directory, package_version_interface
+from quivers.packages.release import package_version_interface, released_directory
 
 
 class ProvenanceSourceError(ValueError):
@@ -63,7 +63,10 @@ def published_release(view: ProvenanceView, uri: str) -> PublishedVersion:
     """
     if collection_of(uri) != COLLECTION:
         raise ProvenanceSourceError(f"{uri} is not a {COLLECTION} record")
-    name = rkey_of(uri).partition(":")[0]
+    try:
+        name, _version = split_version_key(rkey_of(uri))
+    except ValueError as error:
+        raise ProvenanceSourceError(f"{uri}: {error}") from error
     for release in view.releases(package_uri(did_of(uri), name)):
         if release.uri == uri:
             return release
@@ -74,6 +77,8 @@ def release_interface(
     release: PublishedVersion, cache: GitCache
 ) -> tuple[InterfaceSymbol, ...]:
     """Build a release at its recorded commit and compute its exports.
+
+    Its dependencies are the packages its record names.
 
     Parameters
     ----------
@@ -96,13 +101,12 @@ def release_interface(
         If the commit cannot be fetched.
     """
     entry = release.entry
-    directory = fetched_directory(
-        entry.url, entry.commit, entry.subdir, cache, language=entry.language
-    )
-    interface = package_version_interface(directory, cache).interface
+    directory = released_directory(entry, cache)
+    interface = package_version_interface(directory, cache, entry=entry).interface
     if (interface.package, interface.version) != (entry.name, entry.version):
         raise ProvenanceSourceError(
-            f"{release.uri} records {entry.name} {entry.version.render()}, but "
+            f"{release.uri} records {entry.identity().render()} "
+            f"{entry.version.render()}, but "
             f"{entry.url} at {entry.commit} builds {interface.package} "
             f"{interface.version.render()}"
         )

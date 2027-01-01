@@ -1542,7 +1542,7 @@ class PyMCRenderer(RendererBase):
         ctx : _PyMCCtx
             The render context.
         factor : IRArg
-            The factor, a whole named matrix.
+            The factor, an entire named matrix.
         rendered : str
             The factor's rendered vertex, the product's left operand.
 
@@ -1554,14 +1554,14 @@ class PyMCRenderer(RendererBase):
         Raises
         ------
         UnsupportedConstruct
-            If the factor is not a whole named matrix.
+            If the factor is not an entire named matrix.
         """
         if not isinstance(factor, IRArgRef) or factor.indices:
             raise UnsupportedConstruct(
                 self.target,
                 [
                     "family:Wishart:scale_tril: PyMC's Wishart takes its scale "
-                    "multiplied out from a whole named Cholesky factor, and "
+                    "multiplied out from an entire named Cholesky factor, and "
                     f"this slot carries a {type(factor).__name__}"
                 ],
             )

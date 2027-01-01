@@ -56,7 +56,7 @@ def load_cached_versions(
             version = PublishedVersion.model_validate_json(json.dumps(value))
             entry = version.entry
             if version.uri != uri or not uri.endswith(
-                f"/{COLLECTION}/{record_key(entry.name, entry.version)}"
+                f"/{COLLECTION}/{record_key(entry.identity(), entry.version)}"
             ):
                 raise ValueError("a cached release does not match its AT-URI")
             versions[uri] = version

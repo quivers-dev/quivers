@@ -16,8 +16,8 @@ of an exported program, each with:
 * *facts* dependents can observe, each a digest in which references to other
   declarations are their content hashes, so renaming a family does not
   change the type of a computation over it: the ``type`` (a computation's
-  parameter and result types, a family's shape, a program's arguments), the
-  ``effects`` row, a site's ``support`` (its family, plate, and axes), and a
+  parameter and result types, a handler's effect, clauses, and types, a
+  family's shape, a program's arguments), the ``effects`` row, a site's ``support`` (its family, plate, and axes), and a
   data parameter's ``index`` type;
 * the ``body``, the declaration's whole content hash, which a change to a
   body alone moves.
@@ -33,6 +33,9 @@ identity (its content hash, or recursively its resolved syntax). Import
 aliases, module paths, and the declaration's name therefore never enter,
 so moving such a declaration to another module or package keeps its
 identity, while a change to anything it says or refers to changes it.
+A name its statement declares after another, as a family's statement
+declares its constructors, is identified by the first name's identity and
+its ordinal in the statement.
 
 `qvr bump` compares two interfaces symbol by symbol; the dependency lenses
 (`quivers.packages.lenses`) map one onto the other.
@@ -41,7 +44,7 @@ identity, while a change to anything it says or refers to changes it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 import didactic.api as dx
 
@@ -201,7 +204,8 @@ class InterfaceSymbol(dx.Model):
     type : str
         The digest of its type or shape.
     effects : str
-        The digest of its effect row (computations).
+        The digest of its effect row (a computation's), or of the effects
+        its clauses introduce (a handler's).
     support : str
         What fixes a site's support: its family, plate, and axes.
     index : str
@@ -435,8 +439,121 @@ class _File:
         raise InterfaceError(f"no region {vid} in {module_display(self.identity)}")
 
 
+class _Declaring:
+    """Where a name is declared.
+
+    Parameters
+    ----------
+    file : _File
+        The file.
+    scope : tuple[Declared, ...]
+        Every declaration of the module's body.
+    statements : tuple[str, ...]
+        The statements that declare the name.
+    own : frozenset[tuple[int, int]]
+        The byte spans of the tokens that declare it.
+    """
+
+    def __init__(
+        self,
+        file: _File,
+        scope: tuple[Declared, ...],
+        statements: tuple[str, ...],
+        own: frozenset[tuple[int, int]],
+    ) -> None:
+        self.file = file
+        self.scope = scope
+        self.statements = statements
+        self.own = own
+
+
 _WRAPPERS = frozenset({"exported_decl"})
 """Statement wrappers that say who may see a declaration, not what it is."""
+
+
+class _OpenIdentity:
+    """An identity that refers to declarations whose encoding encloses it.
+
+    Such an identity holds wherever the walk would repeat its encoding: each
+    enclosing declaration it refers to is as many levels up, no other
+    declaration it encoded encloses it, and none it encoded openly has been
+    given an identity of its own since.
+
+    Parameters
+    ----------
+    digest : str
+        The identity.
+    distances : dict[tuple[str, str], int]
+        How many levels up each enclosing declaration it refers to is.
+    entered : frozenset[tuple[str, str]]
+        The declarations its encoding read, itself included.
+    opened : frozenset[tuple[str, str]]
+        Those of them whose own identities were open there.
+    """
+
+    def __init__(
+        self,
+        digest: str,
+        distances: dict[tuple[str, str], int],
+        entered: frozenset[tuple[str, str]],
+        opened: frozenset[tuple[str, str]],
+    ) -> None:
+        self.digest = digest
+        self.distances = distances
+        self.entered = entered
+        self.opened = opened
+
+    def holds(
+        self, active: list[tuple[str, str]], done: Mapping[tuple[str, str], str]
+    ) -> bool:
+        """Whether encoding the declaration again would give this identity.
+
+        Parameters
+        ----------
+        active : list[tuple[str, str]]
+            The declarations being encoded, outermost first.
+        done : Mapping[tuple[str, str], str]
+            The identities that hold everywhere.
+
+        Returns
+        -------
+        bool
+            Whether the declaration has this identity below ``active``.
+        """
+        depth = len(active)
+        return (
+            all(
+                distance <= depth and active[depth - distance] == key
+                for key, distance in self.distances.items()
+            )
+            and self.entered.isdisjoint(active)
+            and self.opened.isdisjoint(done)
+        )
+
+
+class _Walk:
+    """What the encoding of one declaration has read so far.
+
+    Parameters
+    ----------
+    key : tuple[str, str]
+        The module and name of the declaration being encoded.
+
+    Attributes
+    ----------
+    reached : dict[tuple[str, str], int]
+        The position, among the declarations being encoded, of each one
+        referred to.
+    entered : set[tuple[str, str]]
+        The declarations read.
+    opened : set[tuple[str, str]]
+        Those of them whose own identities are open.
+    """
+
+    def __init__(self, key: tuple[str, str]) -> None:
+        self.reached: dict[tuple[str, str], int] = {}
+        self.entered: set[tuple[str, str]] = {key}
+        self.opened: set[tuple[str, str]] = {key}
 
 
 class SyntaxIdentities:
@@ -474,15 +591,16 @@ class SyntaxIdentities:
         self._files: dict[str, _File] = {}
         self._cores: dict[str, tuple[QiecModule, ModuleHashes] | None] = {}
         self._done: dict[tuple[str, str], str] = {}
+        self._open: dict[tuple[str, str], list[_OpenIdentity]] = {}
         self._active: list[tuple[str, str]] = []
-        self._reached: list[int] = []
+        self._walks: list[_Walk] = []
 
     # -- sources --------------------------------------------------------------
 
     def _graph_of(self) -> tuple[ModuleGraph, ModuleSystem]:
         if self._graph is None or self._system is None:
             self._graph = self._load(self.built.path)
-            self._system = ModuleSystem(self._graph, {})
+            self._system = ModuleSystem(self._graph)
         return self._graph, self._system
 
     def _file(self, identity: ModuleIdentity) -> _File:
@@ -560,23 +678,59 @@ class SyntaxIdentities:
         key = (module_display(module), name)
         cached = self._done.get(key)
         if cached is not None:
+            if self._walks:
+                self._walks[-1].entered.add(key)
             return cached
+        owned = self._owned(module, name)
+        if owned is not None:
+            return tagged_digest("interface-declaration-syntax", owned)
+        for known in self._open.get(key, ()):
+            if known.holds(self._active, self._done):
+                self._read_open(known)
+                return known.digest
         depth = len(self._active)
+        walk = _Walk(key)
         self._active.append(key)
-        self._reached.append(depth)
+        self._walks.append(walk)
         try:
             form = self._declaration_form(module, name)
         finally:
             self._active.pop()
-            reached = self._reached.pop()
+            self._walks.pop()
         digest = tagged_digest("interface-declaration-syntax", form)
-        if reached >= depth:
+        distances = {
+            enclosing: depth - position
+            for enclosing, position in walk.reached.items()
+            if position < depth
+        }
+        if not distances:
             # It refers to no declaration still being encoded, so its
             # identity does not depend on where the walk entered.
             self._done[key] = digest
-        elif self._reached:
-            self._reached[-1] = min(self._reached[-1], reached)
+            if self._walks:
+                self._walks[-1].entered.add(key)
+            return digest
+        known = _OpenIdentity(
+            digest, distances, frozenset(walk.entered), frozenset(walk.opened)
+        )
+        self._open.setdefault(key, []).append(known)
+        self._read_open(known)
         return digest
+
+    def _read_open(self, known: _OpenIdentity) -> None:
+        """Record that the innermost encoding read an open identity.
+
+        Parameters
+        ----------
+        known : _OpenIdentity
+            The identity, which holds below the declarations being encoded.
+        """
+        walk, depth = self._walks[-1], len(self._active)
+        walk.reached.update(
+            (key, depth - distance) for key, distance in known.distances.items()
+        )
+        walk.entered |= known.entered
+        walk.opened |= known.opened
 
     def member(self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]) -> str:
         """The identity of a declaration the exposing core does not keep.
@@ -642,7 +796,7 @@ class SyntaxIdentities:
         key = (module_display(module), name)
         if key in self._active:
             index = self._active.index(key)
-            self._reached[-1] = min(self._reached[-1], index)
+            self._walks[-1].reached[key] = index
             return ["recursive", len(self._active) - 1 - index]
         core = self._core(module, name, kinds)
         if core is not None:
@@ -709,10 +863,112 @@ class SyntaxIdentities:
 
     # -- syntax ---------------------------------------------------------------
 
-    def _statements(
-        self, module: ModuleIdentity, name: str
-    ) -> tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]]:
-        """A declaration's file, declaring statements, and own name tokens."""
+    def _owned(self, module: ModuleIdentity, name: str) -> CoreJson | None:
+        """A name another declaration's statement declares, as its place there.
+
+        A family's statement declares its constructors after it. Such a name
+        is what the statement's first name is and its ordinal among the
+        statement's names, as the core identifies a constructor by its
+        family and ordinal, so the statement is encoded once for all of
+        them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the name.
+        name : str
+            The name there.
+
+        Returns
+        -------
+        CoreJson | None
+            The form, or None for the first name of a statement, a name
+            several statements declare, or an item of a module with no body
+            of statements.
+
+        Raises
+        ------
+        InterfaceError
+            If no statement declares the name, or the first name's
+            declaration cannot be found.
+        """
+        declaring = self._declaring(module, name)
+        declared = self._statements(declaring, name)
+        if declared is None or len(declared.statements) != 1:
+            return None
+        start, end = declared.file.span(declared.statements[0])
+        together = sorted(
+            (item for item in declared.scope if start <= item.start < end),
+            key=lambda item: item.start,
+        )
+        first = together[0]
+        if first.name == name:
+            return None
+        names = tuple(dict.fromkeys(item.name for item in together))
+        return [
+            "declared-with",
+            self._reference(declaring, first.name, (first.kind,)),
+            names.index(name),
+        ]
+
+    def _declaring(self, module: ModuleIdentity, name: str) -> ModuleIdentity:
+        """The module whose own text declares an item of a module.
+
+        A signature includes the items of others without repeating their
+        declarations. Such an item is resolved in the same scope the
+        checker used, to the module that declares it.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the item.
+        name : str
+            The item's name.
+
+        Returns
+        -------
+        ModuleIdentity
+            The declaring module; ``module`` itself for an item it does not
+            include.
+        """
+        if not isinstance(module, NestedModule):
+            return module
+        found = self._region(module)
+        if found is None:
+            return module
+        file, region = found
+        if region.kind != "signature" or any(
+            item.name == name and item.region == region.vid
+            for item in file.names.nested_declarations
+        ):
+            return module
+        _graph, system = self._graph_of()
+        member = system.signature(module).item(name)
+        if member is None or member.origin is None or member.origin == module:
+            return module
+        return self._declaring(member.origin, name)
+
+    def _statements(self, module: ModuleIdentity, name: str) -> _Declaring | None:
+        """The statements that declare a name.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The module whose own text declares it.
+        name : str
+            The declaration's name there.
+
+        Returns
+        -------
+        _Declaring | None
+            Where the name is declared, or None when the module has no body
+            of statements.
+
+        Raises
+        ------
+        InterfaceError
+            If the module's body has no statement declaring the name.
+        """
         if isinstance(module, SourceModule):
             file = self._file(module)
             declarations: tuple[Declared, ...] = file.names.declarations
@@ -722,30 +978,18 @@ class SyntaxIdentities:
                 if "comment" not in file.tree.kind(vid)
             )
         elif isinstance(module, NestedModule):
-            file, region = self._region(module)
+            opened = self._region(module)
+            if opened is None:
+                return None
+            file, region = opened
             declarations = tuple(
                 item
                 for item in file.names.nested_declarations
                 if item.region == region.vid
             )
-            if region.kind == "signature" and not any(
-                item.name == name for item in declarations
-            ):
-                # An include brings an item into scope without repeating its
-                # declaration. Resolve it in the same scope the checker used.
-                _, system = self._graph_of()
-                member = system.signature(module).item(name)
-                if (
-                    member is not None
-                    and member.origin is not None
-                    and member.origin != module
-                ):
-                    return self._statements(member.origin, name)
             containers = region.statements
         else:
-            raise InterfaceError(
-                f"{module_display(module)}.{name} is declared by no source statement"
-            )
+            return None
         found = [item for item in declarations if item.name == name]
         statements: list[str] = []
         for item in found:
@@ -758,35 +1002,75 @@ class SyntaxIdentities:
                 f"no statement of {module_display(module)} declares {name}"
             )
         own = frozenset((item.start, item.end) for item in found)
-        return file, tuple(statements), own
+        return _Declaring(file, declarations, tuple(statements), own)
 
-    def _region(self, module: NestedModule) -> tuple[_File, Region]:
+    def _region(self, module: NestedModule) -> tuple[_File, Region] | None:
+        """The body of statements a nested module's declaration opens.
+
+        Parameters
+        ----------
+        module : NestedModule
+            The nested module.
+
+        Returns
+        -------
+        tuple[_File, Region] | None
+            Its file and region, or None when no source text opens one: a
+            theory states its items in its declaration, and a module of an
+            application is written in the functor.
+        """
         parent = module.parent
         if isinstance(parent, SourceModule):
             file, parent_vid = self._file(parent), ""
         elif isinstance(parent, NestedModule):
-            file, enclosing = self._region(parent)
-            parent_vid = enclosing.vid
+            enclosing = self._region(parent)
+            if enclosing is None:
+                return None
+            file, parent_vid = enclosing[0], enclosing[1].vid
         else:
-            raise InterfaceError(
-                f"{module_display(module)} is declared in no source module"
-            )
+            return None
         for region in file.names.regions:
             if region.parent == parent_vid and region.name == module.name:
                 return file, region
-        raise InterfaceError(f"no region declares {module_display(module)}")
+        return None
 
     def _declaration_form(self, module: ModuleIdentity, name: str) -> CoreJson:
-        file, statements, own = self._statements(module, name)
+        """A declaration as its resolved syntax.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            A module with the declaration.
+        name : str
+            Its name there.
+
+        Returns
+        -------
+        CoreJson
+            The forms of its declaring statements. An item of a module with
+            no body of statements is what that module is made of and the
+            item's name there.
+
+        Raises
+        ------
+        InterfaceError
+            If neither the item's statements nor its module's declaration
+            can be found.
+        """
+        declaring = self._declaring(module, name)
+        declared = self._statements(declaring, name)
+        if declared is None:
+            return ["item", self._module_form(declaring), name]
+        file = declared.file
         binders: dict[str, int] = {}
         forms: list[CoreJson] = []
-        for vid in statements:
+        for vid in declared.statements:
             while file.tree.kind(vid) in _WRAPPERS:
                 inner = file.tree.field(vid, "declaration")
                 if inner is None:
                     break
                 vid = inner
-            forms.append(self._node(file, vid, own, binders))
+            forms.append(self._node(file, vid, declared.own, binders))
         return forms
 
     def _node(
@@ -908,10 +1192,13 @@ class _ModuleSymbols:
             )
             return
         _hashed_kind, digest = found
-        if primary == "computation" or primary == "handler":
+        if primary == "computation":
             yield self._computation(path, kind, flat, digest, entry).with_(
                 origin=origin
             )
+            return
+        if primary == "handler":
+            yield self._handler(path, kind, flat, digest, entry).with_(origin=origin)
             return
         if primary == "program":
             for symbol in self._program(path, kind, flat, digest, entry):
@@ -1007,6 +1294,80 @@ class _ModuleSymbols:
                 identity=digest,
                 type=signature,
                 effects=effects,
+                body=digest,
+                display=entry.signature,
+            )
+        raise ValueError(
+            f"module {self.built.path} exports the {kind} {entry.name}, which its "
+            "checked core does not declare"
+        )
+
+    def _handler(
+        self, path: str, kind: str, flat: str, digest: str, entry: InterfaceEntry
+    ) -> InterfaceSymbol:
+        """The symbol of an exported handler.
+
+        Parameters
+        ----------
+        path : str
+            How dependents spell it.
+        kind : str
+            Its declaration kinds, as name resolution reports them.
+        flat : str
+            Its name in the core.
+        digest : str
+            Its content hash.
+        entry : InterfaceEntry
+            The export.
+
+        Returns
+        -------
+        InterfaceSymbol
+            The symbol. Its type is what a use of the handler is checked
+            against: the effect it handles, how often each clause resumes,
+            its parameters, the types it takes and answers, and whether it
+            covers or forwards every operation. Its effects are the ones its
+            clauses introduce.
+
+        Raises
+        ------
+        ValueError
+            If the core declares no such handler.
+        """
+        for handler in self.qiec.handlers:
+            if handler.name != flat:
+                continue
+            clauses = tuple(
+                sorted(
+                    self.content.value_hash(
+                        "interface-handler-clause", (clause.operation, clause.grade)
+                    )
+                    for clause in handler.clauses
+                )
+            )
+            signature = self.content.value_hash(
+                "interface-handler",
+                (
+                    handler.telescope,
+                    handler.effect,
+                    tuple(local.type for local in handler.parameters),
+                    handler.input_type,
+                    handler.output_type,
+                    handler.total,
+                    handler.forwards_unknown,
+                ),
+            )
+            return InterfaceSymbol(
+                path=path,
+                kind=kind,
+                module=self.built.path,
+                identity=digest,
+                type=tagged_digest(
+                    "interface-handler-signature", [signature, list(clauses)]
+                ),
+                effects=self.content.value_hash(
+                    "interface-effects", handler.introduced
+                ),
                 body=digest,
                 display=entry.signature,
             )

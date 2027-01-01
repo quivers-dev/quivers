@@ -319,7 +319,7 @@ def bare_names(view: SchemaView, context: FileContext) -> list[Edit]:
     if not any(_bare_names(view, law) for _signature, law in laws):
         return []
     graph = context.unit.graph(context.path)
-    system = ModuleSystem(graph, {}, judge_laws=False)
+    system = ModuleSystem(graph, judge_laws=False)
     tree = graph.loaded[graph.root].tree
     regions = {
         int(tree.consts(region.vid)["start-byte"]): RegionRef(

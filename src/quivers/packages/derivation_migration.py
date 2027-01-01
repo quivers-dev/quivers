@@ -42,7 +42,16 @@ import didactic.api as dx
 from quivers.packages.atlineage import ProvenanceView, trust_set
 from quivers.packages.atprovenance import derivation_establishment, read_derivation
 from quivers.packages.atindex import AtprotoIndex, Publisher, record_key
-from quivers.packages.atnames import COLLECTION, SCHEME, package_uri
+from quivers.packages.atnames import (
+    COLLECTION,
+    SCHEME,
+    PackageName,
+    package_uri,
+    split_package_uri,
+    split_version_key,
+)
+from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
+from quivers.packages.lineage import rkey_of
 from quivers.packages.derivation_lens import (
     ComposedDerivation,
     DerivationDrop,
@@ -79,7 +88,7 @@ from quivers.packages.migration import (
     module_uses,
 )
 from quivers.packages.provenance import ClaimRelease, Derivation, Symbol
-from quivers.packages.release import fetched_directory, package_version_interface
+from quivers.packages.release import package_version_interface, released_directory
 from quivers.packages.resolve import Resolution, Resolver
 from quivers.packages.sources import Package, PackageSources
 from quivers.packages.versions import Version
@@ -267,9 +276,25 @@ def _publisher_of(release: DerivationRelease) -> str:
     return release.uri.removeprefix(SCHEME).split("/", 1)[0]
 
 
+def _package_of(release: DerivationRelease) -> PackageName:
+    """The package a related release is a version of.
+
+    Parameters
+    ----------
+    release : DerivationRelease
+        The release.
+
+    Returns
+    -------
+    PackageName
+        The name its record key spells.
+    """
+    return split_version_key(rkey_of(release.uri))[0]
+
+
 def _version_uri(package: Package) -> str:
-    did = package.location.removeprefix(SCHEME).split("/", 1)[0]
-    return f"{SCHEME}{did}/{COLLECTION}/{record_key(package.name, package.version)}"
+    did, name = split_package_uri(package.location)
+    return f"{SCHEME}{did}/{COLLECTION}/{record_key(name, package.version)}"
 
 
 def release_entry(release: DerivationRelease) -> IndexEntry:
@@ -294,7 +319,7 @@ def release_entry(release: DerivationRelease) -> IndexEntry:
         If the record cannot be read.
     """
     published = Publisher.open(_publisher_of(release)).version(
-        release.name, release.version
+        _package_of(release), release.version
     )
     if (published.uri, published.cid) != (release.uri, release.cid):
         raise DerivationMigrationError(
@@ -330,14 +355,10 @@ def release_interface(
         the release the derivation names.
     """
     entry = release_entry(release)
-    directory = fetched_directory(
-        entry.url,
-        entry.commit,
-        entry.subdir,
-        workspace.cache,
-        language=entry.language,
-    )
-    interface = package_version_interface(directory, workspace.cache).interface
+    directory = released_directory(entry, workspace.cache)
+    interface = package_version_interface(
+        directory, workspace.cache, entry=entry
+    ).interface
     if (interface.package, interface.version) != (release.name, release.version):
         raise DerivationMigrationError(
             "migration-inconsistent",
@@ -454,19 +475,55 @@ def granting_index(manifest: Manifest, release: DerivationRelease) -> str:
     -------
     str
         The first such index's name in ``[indexes]``, or empty when none
-        grants it (actively) to that publication.
+        grants it (actively) to that publication or to its workspace.
     """
-    publication = package_uri(_publisher_of(release), release.name)
     for spec in manifest.indexes:
         if not spec.url.startswith(SCHEME):
             continue
         try:
-            grant = AtprotoIndex.open(spec.name, spec.url).grant(release.name)
+            granted = _grants(AtprotoIndex.open(spec.name, spec.url), release)
         except PackageIndexError:
             continue
-        if grant.package == publication and grant.status == "active":
+        if granted:
             return spec.name
     return ""
+
+
+def _grants(index: AtprotoIndex, release: DerivationRelease) -> bool:
+    """Whether an index makes a release's package official.
+
+    Parameters
+    ----------
+    index : AtprotoIndex
+        The index.
+    release : DerivationRelease
+        The release.
+
+    Returns
+    -------
+    bool
+        Whether its active grant names the package, or names the workspace
+        whose releases list it.
+
+    Raises
+    ------
+    PackageIndexError
+        If the index grants no such name, or a record cannot be read.
+    """
+    did, name = _publisher_of(release), _package_of(release)
+    if not name.workspace:
+        grant = index.grant(name.member)
+        return grant.status == "active" and grant.subject == package_uri(did, name)
+    grant = index.workspace_grant(name.workspace)
+    return (
+        grant.status == "active"
+        and grant.subject == workspace_uri(did, name.workspace)
+        and bool(
+            WorkspacePublisher(Publisher.open(did).repository).listings(
+                name.workspace, name.member
+            )
+        )
+    )
 
 
 def _source_modules(composed: ComposedDerivation) -> tuple[str, ...]:
@@ -544,7 +601,7 @@ class DerivationMigrator:
         The established derivations, in order.
     prefer : Iterable[str]
         Target packages the dependent chooses (``--to``) when a used symbol
-        has several images.
+        has several images, each by its qualified name or its member name.
 
     Raises
     ------
@@ -574,15 +631,18 @@ class DerivationMigrator:
         self.old_build = workspace.locked_build(locked)
         manifest = self.old_build.root.manifest
         targets = {release.name: release for release in self.composed.targets}
-        chosen = tuple(sorted(set(prefer)))
-        unknown = [name for name in chosen if name not in targets]
+        wholes = {
+            _package_of(release).render(): name for name, release in targets.items()
+        }
+        asked = tuple(sorted(set(prefer)))
+        unknown = [name for name in asked if name not in targets and name not in wholes]
         if unknown:
             raise DerivationMigrationError(
                 "migration-target-unknown",
                 f"--to names {', '.join(unknown)}, which "
                 + ("is" if len(unknown) == 1 else "are")
                 + " not among the targets ("
-                + ", ".join(sorted(targets))
+                + ", ".join(sorted(wholes))
                 + ")",
             )
         self.sources = locked_sources(workspace, self.composed, self.old_build, locked)
@@ -617,7 +677,8 @@ class DerivationMigrator:
             source_symbols,
             target_symbols,
             endpoint_label,
-            prefer=set(chosen) | (depended & set(targets)),
+            prefer={wholes.get(name, name) for name in asked}
+            | (depended & set(targets)),
         )
         if self.restriction.ambiguous:
             raise DerivationMigrationError(
@@ -646,6 +707,7 @@ class DerivationMigrator:
                     name=release.name,
                     version=release.version,
                     publisher=_publisher_of(release),
+                    workspace=_package_of(release).workspace,
                     index=granting_index(manifest, release),
                 )
                 for release in used_targets.values()
@@ -774,7 +836,9 @@ class DerivationMigrator:
         edit, text = self.edit, self.edited_text
         if left & set(edit.removed):
             # A module an import rewrite could not reach stays on its sources.
-            edit = edit.with_(removed=tuple(sorted(set(edit.removed) - left)))
+            edit = edit.with_(
+                removed=tuple(name for name in edit.removed if name not in left)
+            )
             text = edit.apply(self.manifest_text, where=str(self.manifest_path))
         return DerivationMigration(
             claims=self.composed.claims,

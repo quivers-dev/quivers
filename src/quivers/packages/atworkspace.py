@@ -6,33 +6,68 @@ named, like a package, by its publisher's DID and its name::
 
     at://did:plc:abc123/dev.quivers.workspace.workspace/grammars
 
-Each release is one ``dev.quivers.workspace.release`` record keyed
+Its members are packages of the same repository whose names begin with the
+workspace's (`quivers.packages.atnames.PackageName`). Each release is one ``dev.quivers.workspace.release`` record keyed
 ``<name>:<version>``, which pins every member by strong references to the
 member's package record and to the exact version record of the member
 release. A manifest's ``[workspaces]`` table depends on a workspace: its
 releases are versions, selected by minimal version selection, and the
 selected release expands into one requirement per member
-(`quivers.packages.resolve`). `qvr publish-workspace` writes the records
+(`quivers.packages.resolve`). When an index grants the workspace its name,
+the packages its releases list are official under ``<workspace>/<member>``
+(`official_listing`). `qvr publish-workspace` writes the records
 (`quivers.packages._workspace_release`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 
 import didactic.api as dx
 
 from quivers.packages.atnames import (
     COLLECTION,
-    PACKAGE_COLLECTION,
+    DISCOVERY_ANCHOR,
     SCHEME,
     WORKSPACE_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     is_did,
+    is_name,
+    package_uri,
+    split_version_key,
 )
-from quivers.packages.atrepo import JsonValue, RecordRepository, StoredRecord
+from quivers.packages.atrepo import (
+    JsonObject,
+    JsonValue,
+    RecordRepository,
+    StoredRecord,
+    record_time,
+)
 from quivers.packages.index import PackageIndexError
 from quivers.packages.versions import Version, VersionError
+
+
+class PublishedWorkspace(dx.Model):
+    """A workspace record in its publisher's repository.
+
+    Parameters
+    ----------
+    name : str
+        The workspace's name.
+    uri : str
+        The record's AT-URI in DID form, the workspace's identity.
+    cid : str
+        The record's CID.
+    source : str
+        The Git repository that contains the workspace.
+    """
+
+    name: str
+    uri: str
+    cid: str
+    source: str
 
 
 class WorkspaceMember(dx.Model):
@@ -41,7 +76,7 @@ class WorkspaceMember(dx.Model):
     Attributes
     ----------
     name : str
-        The member package's name.
+        The package's member name, its name without the workspace.
     version : Version
         The pinned release's version, the minimum a workspace dependency
         expands the member to.
@@ -108,7 +143,7 @@ class PublishedWorkspaceRelease(dx.Model):
         Parameters
         ----------
         name : str
-            The member package's name.
+            The package's member name.
 
         Returns
         -------
@@ -163,14 +198,79 @@ def split_workspace_uri(uri: str) -> tuple[str, str]:
         not uri.startswith(SCHEME)
         or not is_did(did)
         or collection != WORKSPACE_COLLECTION
-        or not name
-        or "/" in name
+        or not is_name(name)
     ):
         raise ValueError(
             f"{uri} is not a workspace's AT-URI: a workspace is "
             f"at://<did>/{WORKSPACE_COLLECTION}/<name>, named by its publisher's DID"
         )
     return did, name
+
+
+def workspace_record(
+    name: str, source: str, *, created: datetime | None = None
+) -> JsonObject:
+    """A workspace as a record value.
+
+    Parameters
+    ----------
+    name : str
+        The workspace's name.
+    source : str
+        The Git repository that contains it.
+    created : datetime | None
+        The ``createdAt`` time; now when ``None``.
+
+    Returns
+    -------
+    JsonObject
+        The record `parse_workspace_record` reads back.
+    """
+    return {
+        "$type": WORKSPACE_COLLECTION,
+        "name": name,
+        "source": source,
+        "registry": DISCOVERY_ANCHOR,
+        "createdAt": record_time(created),
+    }
+
+
+def parse_workspace_record(record: StoredRecord, *, did: str) -> PublishedWorkspace:
+    """Read a workspace record.
+
+    Parameters
+    ----------
+    record : StoredRecord
+        The record, as its repository returns it.
+    did : str
+        The DID of the repository holding it.
+
+    Returns
+    -------
+    PublishedWorkspace
+        The workspace.
+
+    Raises
+    ------
+    PackageIndexError
+        If the value is not a workspace record, or its key is not its name.
+    """
+    uri = workspace_uri(did, record.rkey)
+    value = record.value
+    if not isinstance(value, dict):
+        raise PackageIndexError(f"{uri}: a record value must be a JSON object")
+    kind = value.get("$type")
+    if kind is not None and kind != WORKSPACE_COLLECTION:
+        raise PackageIndexError(f"{uri}: a {kind} record, not a {WORKSPACE_COLLECTION}")
+    name = _text(value, "name", uri)
+    if name != record.rkey or not is_name(name):
+        raise PackageIndexError(
+            f"{uri} names the workspace {name!r}; a workspace record is keyed by its "
+            "name"
+        )
+    return PublishedWorkspace(
+        name=name, uri=uri, cid=record.cid, source=_text(value, "source", uri)
+    )
 
 
 def _text(table: Mapping[str, JsonValue], key: str, where: str) -> str:
@@ -189,39 +289,62 @@ def _reference(table: Mapping[str, JsonValue], key: str, where: str) -> tuple[st
     )
 
 
-def _member(item: JsonValue, where: str) -> WorkspaceMember:
+def _member(item: JsonValue, where: str, did: str, workspace: str) -> WorkspaceMember:
+    """Read one member pin of a workspace release.
+
+    Parameters
+    ----------
+    item : JsonValue
+        The pin.
+    where : str
+        The release record, for messages.
+    did : str
+        The DID of the repository holding the release.
+    workspace : str
+        The released workspace's name.
+
+    Returns
+    -------
+    WorkspaceMember
+        The member.
+
+    Raises
+    ------
+    PackageIndexError
+        If the pin is malformed, its release is not a version of its package,
+        or the package belongs to another account or another workspace.
+    """
     if not isinstance(item, dict):
         raise PackageIndexError(f"{where}: a member must be an object")
     package, package_cid = _reference(item, "package", where)
     release, release_cid = _reference(item, "release", where)
-    prefix = f"{SCHEME}"
-    did, _, rest = release.removeprefix(prefix).partition("/")
-    collection, _, key = rest.partition("/")
-    name, colon, text = key.partition(":")
-    if (
-        not release.startswith(prefix)
-        or not is_did(did)
-        or collection != COLLECTION
-        or not colon
-    ):
+    prefix = f"{SCHEME}{did}/{COLLECTION}/"
+    if not release.startswith(prefix):
         raise PackageIndexError(
-            f"{where}: member release {release} is not a package version record"
-        )
-    if package != f"{SCHEME}{did}/{PACKAGE_COLLECTION}/{name}":
-        raise PackageIndexError(
-            f"{where}: member release {release} is not a version of {package}"
+            f"{where}: member release {release} is not a package version record of "
+            "this repository"
         )
     try:
+        name, text = split_version_key(release.removeprefix(prefix))
         version = Version.parse(text)
-    except VersionError as error:
+    except ValueError as error:
         raise PackageIndexError(
             f"{where}: member release {release}: {error}"
         ) from error
+    if package != package_uri(did, name):
+        raise PackageIndexError(
+            f"{where}: member release {release} is not a version of {package}"
+        )
+    if name.workspace != workspace:
+        raise PackageIndexError(
+            f"{where}: {package} does not belong to the workspace {workspace}; its "
+            f"members are keyed {workspace}.<member>"
+        )
     path = item.get("path", ".")
     if not isinstance(path, str):
         raise PackageIndexError(f"{where}: member path must be a string")
     return WorkspaceMember(
-        name=name,
+        name=name.member,
         version=version,
         package=package,
         package_cid=package_cid,
@@ -253,7 +376,8 @@ def parse_workspace_release(
     PackageIndexError
         If the value is not a workspace release, its key disagrees with its
         name and version, it belongs to another account's workspace, or a
-        member is malformed or listed twice.
+        member is malformed, belongs to another workspace, or is listed
+        twice.
     """
     uri = f"{SCHEME}{did}/{WORKSPACE_RELEASE_COLLECTION}/{record.rkey}"
     value = record.value
@@ -280,7 +404,7 @@ def parse_workspace_release(
     members = value.get("members", ())
     if not isinstance(members, list | tuple) or not members:
         raise PackageIndexError(f"{uri}: members must be a nonempty array")
-    parsed = [_member(item, uri) for item in members]
+    parsed = [_member(item, uri, did, name) for item in members]
     names = [member.name for member in parsed]
     duplicated = sorted({item for item in names if names.count(item) > 1})
     if duplicated:
@@ -332,6 +456,63 @@ class WorkspacePublisher:
                 for record in self.repository.list_records(WORKSPACE_RELEASE_COLLECTION)
             }
         return self._releases
+
+    def workspace(self, name: str) -> PublishedWorkspace | None:
+        """The workspace record of a name.
+
+        Parameters
+        ----------
+        name : str
+            The workspace's name.
+
+        Returns
+        -------
+        PublishedWorkspace | None
+            The workspace, or ``None`` when the publisher has none of that
+            name.
+
+        Raises
+        ------
+        PackageIndexError
+            If the record is malformed.
+        """
+        record = self.repository.get_record(WORKSPACE_COLLECTION, name)
+        return None if record is None else parse_workspace_record(record, did=self.did)
+
+    def establish(self, name: str, source: str) -> PublishedWorkspace:
+        """The workspace record of a name, created when there is none.
+
+        Parameters
+        ----------
+        name : str
+            The workspace's name.
+        source : str
+            The Git repository that contains it, for a new record.
+
+        Returns
+        -------
+        PublishedWorkspace
+            The workspace.
+
+        Raises
+        ------
+        PackageIndexError
+            If the repository refuses the record, or the one it holds is
+            malformed.
+        """
+        found = self.workspace(name)
+        if found is not None:
+            return found
+        try:
+            created = self.repository.create_record(
+                WORKSPACE_COLLECTION, name, workspace_record(name, source)
+            )
+        except PackageIndexError:
+            found = self.workspace(name)
+            if found is None:
+                raise
+            return found
+        return parse_workspace_record(created, did=self.did)
 
     def versions(self, name: str) -> tuple[Version, ...]:
         """Every published release of a workspace.
@@ -385,12 +566,87 @@ class WorkspacePublisher:
             )
         return parse_workspace_release(record, did=self.did)
 
+    def listings(self, name: str, member: str) -> tuple[PublishedWorkspaceRelease, ...]:
+        """The releases of a workspace that list a member.
+
+        Parameters
+        ----------
+        name : str
+            The workspace's name.
+        member : str
+            The package's member name.
+
+        Returns
+        -------
+        tuple[PublishedWorkspaceRelease, ...]
+            The releases, newest first.
+
+        Raises
+        ------
+        PackageIndexError
+            If a release record of the workspace is malformed.
+        """
+        releases = (
+            self.release(name, version) for version in reversed(self.versions(name))
+        )
+        return tuple(item for item in releases if item.member(member) is not None)
+
+
+def official_listing(
+    publisher: WorkspacePublisher, workspace: str, member: str
+) -> PublishedWorkspaceRelease:
+    """The newest release of a workspace that lists a member.
+
+    A member of a workspace an index grants is official when some release of
+    the workspace lists it.
+
+    Parameters
+    ----------
+    publisher : WorkspacePublisher
+        The workspace's publisher.
+    workspace : str
+        The workspace's name.
+    member : str
+        The package's member name.
+
+    Returns
+    -------
+    PublishedWorkspaceRelease
+        The release.
+
+    Raises
+    ------
+    PackageIndexError
+        If the workspace has no release, or none lists the member, naming the
+        members of its newest release.
+    """
+    found = publisher.listings(workspace, member)
+    if found:
+        return found[0]
+    versions = publisher.versions(workspace)
+    uri = workspace_uri(publisher.did, workspace)
+    if not versions:
+        raise PackageIndexError(f"the workspace {workspace} ({uri}) has no release")
+    newest = publisher.release(workspace, versions[-1])
+    listed = ", ".join(
+        PackageName(member=item.name, workspace=workspace).render()
+        for item in newest.members
+    )
+    raise PackageIndexError(
+        f"no release of the workspace {workspace} ({uri}) lists {member}; its newest "
+        f"release, {newest.version.render()}, lists {listed}"
+    )
+
 
 __all__ = [
+    "PublishedWorkspace",
     "PublishedWorkspaceRelease",
     "WorkspaceMember",
     "WorkspacePublisher",
+    "official_listing",
+    "parse_workspace_record",
     "parse_workspace_release",
     "split_workspace_uri",
+    "workspace_record",
     "workspace_uri",
 ]

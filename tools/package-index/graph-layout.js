@@ -3,16 +3,16 @@ const clamp = (x, lower, upper) => Math.max(lower, Math.min(x, upper));
 const distance = ([x, y], [u, v]) => Math.hypot(u - x, v - y);
 
 export function graphDimensions(width) {
-    if (width < 460) return { width, height: 400, label: 92, limit: 6 };
-    if (width < 660) return { width, height: 440, label: 112, limit: 8 };
-    return { width, height: 465, label: 125, limit: 10 };
+    if (width < 460) return { width, height: 428, label: 92, limit: 6 };
+    if (width < 660) return { width, height: 468, label: 112, limit: 8 };
+    return { width, height: 493, label: 125, limit: 10 };
 }
 
 export function radialLayout(center, leaves, { width, height, label }, previous) {
     const middle = [width / 2, height / 2];
     const positions = new Map([[center, middle]]);
     const occupied = [middle];
-    const radii = [Math.min(width / 2 - label / 2 - 7, width * .38), height / 2 - 56];
+    const radii = [Math.min(width / 2 - label / 2 - 7, width * .38), height / 2 - 70];
     const ring = (index, count, scale = 1) => {
         const angle = -Math.PI / 2 + turn * index / count;
         return [middle[0] + Math.cos(angle) * radii[0] * scale,
@@ -32,7 +32,7 @@ export function radialLayout(center, leaves, { width, height, label }, previous)
         const normalized = previous?.positions.get(oldKey);
         const from = normalized && [normalized[0] * width, normalized[1] * height];
         const preferred = from && [clamp(from[0], label / 2 + 7, width - label / 2 - 7),
-            clamp(from[1], 52, height - 52)];
+            clamp(from[1], 66, height - 66)];
         if (preferred && room(preferred) >= 1) place(key, preferred);
         else remaining.push({ key, preferred: preferred || ring(i, leaves.length) });
     }
