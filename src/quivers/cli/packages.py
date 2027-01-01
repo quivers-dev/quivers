@@ -878,14 +878,14 @@ def bump_main(args: argparse.Namespace) -> int:
 
 
 def _republished(reference: str | None) -> PublishedVersion | None:
-    """The release ``--republish @<publisher>/<name>@<version>`` names."""
+    """The release ``--republish @<publisher>/<package>@<version>`` names."""
     if reference is None:
         return None
     named, version = _reference(reference)
     if version is None:
         raise ReleaseError(
             f"--republish {reference}: name the release as "
-            "@<handle-or-did>/<name>@<version>"
+            "@<handle-or-did>/<package>@<version>"
         )
     publisher, name = parse_package_reference(named)
     return Publisher.open(publisher).version(name, version)
@@ -949,7 +949,7 @@ def publish_main(args: argparse.Namespace) -> int:
     action = "would publish" if args.dry_run else "published"
     commit = entry.commit if args.dry_run else entry.commit[:12]
     print(
-        f"{action} {entry.name} {entry.version.render()} ({entry.url} at {commit}) to {destination}"
+        f"{action} {entry.identity().render()} {entry.version.render()} ({entry.url} at {commit}) to {destination}"
     )
     if args.dry_run:
         if entry.quivers:
@@ -958,7 +958,10 @@ def publish_main(args: argparse.Namespace) -> int:
         if entry.documentation:
             print(f"documentation  {entry.documentation}")
         for requirement in entry.dependencies:
-            print(f"requires       {requirement.name} {requirement.minimum.render()}")
+            print(
+                f"requires       {requirement.identity().render()} "
+                f"{requirement.minimum.render()}"
+            )
     return 0
 
 
@@ -984,7 +987,6 @@ def _publish_workspace_main(args: argparse.Namespace) -> int:
         repository = connect_owned_repository(args.publisher)
     result = publish_workspace(
         repository,
-        args.name,
         Version.parse(args.version),
         url,
         revision,
@@ -1036,7 +1038,11 @@ def _metadata_main(args: argparse.Namespace) -> int:
 def _request_grant_main(args: argparse.Namespace) -> int:
     from quivers.packages._grant_requests import request_grant
 
-    uri = request_grant(args.index or DEFAULT_INDEX_URL, args.name)
+    uri = request_grant(
+        args.index or DEFAULT_INDEX_URL,
+        args.workspace or args.name,
+        workspace=args.workspace is not None,
+    )
     print(f"requested review at {uri}")
     return 0
 
@@ -1072,20 +1078,40 @@ def grant_main(args: argparse.Namespace) -> int:
     Returns
     -------
     int
-        0 when the grant was written, 1 on a refusal, 2 on an unknown status.
+        0 when the grant was written, 1 on a refusal, 2 on an unknown status or
+        when the arguments name no one package or workspace.
     """
     try:
         status = grant_status(str(args.status))
     except ValueError as error:
         print(f"qvr grant: --status: {error}", file=sys.stderr)
         return 2
+    targets = [str(target) for target in args.targets]
+    index = (
+        targets.pop(0)
+        if targets and is_atproto_index(targets[0])
+        else DEFAULT_INDEX_URL
+    )
+    subjects = [*targets, *([args.workspace] if args.workspace is not None else [])]
+    if len(subjects) != 1:
+        print(
+            "qvr grant: name one package, [INDEX] @<handle-or-did>/<name>, or one "
+            "workspace, [INDEX] --workspace @<handle-or-did>/<name>",
+            file=sys.stderr,
+        )
+        return 2
     try:
         granted, uri = grant(
-            args.index or DEFAULT_INDEX_URL, str(args.package), status=status
+            index,
+            subjects[0],
+            workspace=args.workspace is not None,
+            status=status,
         )
     except _FAILURES as error:
         return _fail(error)
-    print(f"granted {granted.name} to {granted.subject} ({granted.status}) at {uri}")
+    print(
+        f"granted {granted.name} to the {granted.kind()} {granted.subject} ({granted.status}) at {uri}"
+    )
     return 0
 
 

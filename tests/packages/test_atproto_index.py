@@ -43,6 +43,8 @@ from quivers.packages.atnames import (  # noqa: E402
     GRANT_STATUSES,
     METADATA_COLLECTION,
     PACKAGE_COLLECTION,
+    REQUEST_COLLECTION,
+    WORKSPACE_REQUEST_COLLECTION,
     PackageName,
     grant_status,
     is_actor,
@@ -90,6 +92,7 @@ from tests.packages._lexicons import (  # noqa: E402
 from tests.packages._network import (  # noqa: E402
     ALICE,
     BOB,
+    CAROL,
     ENDPOINT,
     INDEX,
     INDEX_DID,
@@ -812,7 +815,7 @@ def test_qvr_publish_and_qvr_grant_write_records(
     assert "already publishes worlds 1.0.0" in capsys.readouterr().err
     monkeypatch.setattr(sys, "argv", ["qvr", "grant", INDEX, "@alice.test/worlds"])
     assert main() == 0
-    assert f"granted worlds to {WORLDS_URI} (active)" in capsys.readouterr().out
+    assert f"granted worlds to the package {WORLDS_URI} (active)" in capsys.readouterr().out
     assert (INDEX_DID, ENTRY_COLLECTION, "worlds") in network.records
     granting = ["qvr", "grant", INDEX, "@alice.test/worlds", "--status", "retired"]
     monkeypatch.setattr(sys, "argv", granting)
@@ -1084,7 +1087,6 @@ def test_request_grant_and_notify_maintainers(
 ) -> None:
     from unittest.mock import patch
     from lairs._aturi import is_tid
-    from quivers.packages._grant_requests import REQUEST
 
     monkeypatch.setattr(
         atindex,
@@ -1098,9 +1100,9 @@ def test_request_grant_and_notify_maintainers(
     assert "needs an available release" in capsys.readouterr().err
     _publish_worlds(network, tmp_path)
     assert main() == 0
-    [key] = [key for key in network.records if key[1] == REQUEST]
+    [key] = [key for key in network.records if key[1] == REQUEST_COLLECTION]
     request = network.value(*key)
-    assert_valid(REQUEST, request)
+    assert_valid(REQUEST_COLLECTION, request)
     assert request["index"] == INDEX_DID
     assert request["package"] == {
         "uri": WORLDS_URI,
@@ -1129,7 +1131,7 @@ def test_request_grant_and_notify_maintainers(
     ]
     monkeypatch.setattr(sys, "argv", [*args, "--dry-run"])
     assert main() == 0
-    assert f"pending @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
+    assert f"pending package @{ALICE}/worlds 1.0.0" in capsys.readouterr().out
     assert not state.exists()
     monkeypatch.setenv("QVR_SMTP_HOST", "mail.test")
     monkeypatch.setenv("QVR_SMTP_FROM", "registry@quivers.dev")
@@ -1144,7 +1146,9 @@ def test_request_grant_and_notify_maintainers(
         [post] = [k for k in network.records if k[1] == "app.bsky.feed.post"]
         assert post[0] == BOB and is_tid(post[2])
         value = network.value(*post)
-        assert value["text"].startswith(f"@index.test Please review @{ALICE}/worlds")
+        assert value["text"].startswith(
+            f"@index.test Please review the package @{ALICE}/worlds"
+        )
         assert value["facets"][0]["features"][0] == {
             "$type": "app.bsky.richtext.facet#mention",
             "did": INDEX_DID,
@@ -1170,7 +1174,7 @@ def test_request_grant_and_notify_maintainers(
 def test_review_queue_verifies_ownership_identity_and_availability(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from quivers.packages._grant_requests import REQUEST, pending_reviews, request_grant
+    from quivers.packages._grant_requests import pending_reviews, request_grant
 
     _publish_worlds(network, tmp_path)
     owner = network.repository(ALICE)
@@ -1178,8 +1182,8 @@ def test_review_queue_verifies_ownership_identity_and_availability(
     monkeypatch.setattr(atindex, "connect_owned_repository", lambda: owner)
     uri = request_grant(INDEX, "worlds")
     key = uri.rsplit("/", 1)[-1]
-    record = network.value(ALICE, REQUEST, key)
-    network.put(BOB, REQUEST, key, record)
+    record = network.value(ALICE, REQUEST_COLLECTION, key)
+    network.put(BOB, REQUEST_COLLECTION, key, record)
     assert not list(pending_reviews(index, network.repository(BOB)))
     assert not list(pending_reviews(network.repository(BOB), owner))
     for changed in (
@@ -1187,9 +1191,9 @@ def test_review_queue_verifies_ownership_identity_and_availability(
         {"createdAt": "invalid"},
         {"package": False},
     ):
-        network.put(ALICE, REQUEST, key, {**record, **changed})
+        network.put(ALICE, REQUEST_COLLECTION, key, {**record, **changed})
         assert not list(pending_reviews(index, owner))
-    network.put(ALICE, REQUEST, key, record)
+    network.put(ALICE, REQUEST_COLLECTION, key, record)
     assert len(list(pending_reviews(index, owner))) == 1
     Publisher(owner).yank(WORLDS_NAME, Version.parse("1.0.0"), yanked=True)
     assert not list(pending_reviews(index, owner))
@@ -1199,13 +1203,15 @@ def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from quivers.packages._grant_discovery import discover
-    from quivers.packages._grant_requests import REQUEST
 
     def page(
         client: httpx.Client, url: str, *, params: dict[str, str]
     ) -> httpx.Response:
         assert url.endswith("/xrpc/com.atproto.sync.listReposByCollection")
-        assert params["collection"] == REQUEST
+        if params["collection"] == WORKSPACE_REQUEST_COLLECTION:
+            data = {"repos": [{"did": ALICE}, {"did": CAROL}]}
+            return httpx.Response(200, json=data, request=httpx.Request("GET", url))
+        assert params["collection"] == REQUEST_COLLECTION
         data = {"repos": [{"did": ALICE}], "cursor": "next"}
         if "cursor" in params:
             assert params["cursor"] == "next"
@@ -1213,7 +1219,7 @@ def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
         return httpx.Response(200, json=data, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx.Client, "get", page)
-    assert list(discover("https://relay.test")) == [ALICE, BOB]
+    assert list(discover("https://relay.test")) == [ALICE, BOB, CAROL]
 
 
 def test_relay_publishers_cannot_redirect_scans_to_private_services(
@@ -1676,7 +1682,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
             {name + ".lib": WORLDS},
         )
     (root / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/state_measures", "packages/parser_observers"]\n',
+        '[workspace]\nname = "parser_linking"\n'
+        'members = ["packages/state_measures", "packages/parser_observers"]\n',
         encoding="utf-8",
     )
     bare = tmp_path / "workspace.git"
@@ -1690,7 +1697,7 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     metadata_collection = "dev.quivers.workspace.metadata"
     key = (ALICE, release_collection, "parser_linking:0.1.0")
     with pytest.raises(PackageIndexError, match="before releasing the workspace"):
-        publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+        publish_workspace(repo, version, url, "v0.1.0", cache)
     assert network.records == {}
 
     for name in members:
@@ -1715,7 +1722,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     argv = [
         "qvr",
         "publish-workspace",
-        "parser_linking",
         "0.1.0",
         "--git",
         url,
@@ -1736,7 +1742,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
 
     result = publish_workspace(
         repo,
-        "parser_linking",
         version,
         url,
         "v0.1.0",
@@ -1754,8 +1759,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
         collection == ENTRY_COLLECTION for _, collection, _ in network.records
     )
     for member in result["members"]:
-        name = member["package"]["uri"].rsplit("/", 1)[-1]
-        release_key = f"{name}:{members[name]}"
+        name = member["path"].removeprefix("packages/")
+        release_key = f"parser_linking.{name}:{members[name]}"
         assert member["path"] == f"packages/{name}"
         assert member["release"]["cid"] == network.cid(ALICE, COLLECTION, release_key)
     assert all(network.records[k] == v for k, v in before.items())
@@ -1766,7 +1771,7 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     assert checked["status"] == "verified"
     assert checked["cid"] == result["cid"]
     local = dict(network.records)
-    retry = publish_workspace(repo, "parser_linking", version, url, "v0.1.0", cache)
+    retry = publish_workspace(repo, version, url, "v0.1.0", cache)
     assert retry["status"] == "already published" and retry["cid"] == result["cid"]
     assert network.records == local
     assert (
@@ -1780,7 +1785,6 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     with pytest.raises(PackageIndexError, match="publish an updated member version"):
         publish_workspace(
             repo,
-            "parser_linking",
             Version.parse("0.2.0"),
             url,
             "v0.2.0",
@@ -1790,10 +1794,8 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     with pytest.raises(
         PackageIndexError, match="already exists with different content"
     ):
-        publish_workspace(repo, "parser_linking", version, url, "v0.2.0", cache)
-    next_release = publish_workspace(
-        repo, "parser_linking", Version.parse("0.2.0"), url, "v0.2.0", cache
-    )
+        publish_workspace(repo, version, url, "v0.2.0", cache)
+    next_release = publish_workspace(repo, Version.parse("0.2.0"), url, "v0.2.0", cache)
     assert next_release["members"] == result["members"]
     assert next_release["commit"] != result["commit"]
     assert network.records[key] == local[key]
@@ -1804,7 +1806,5 @@ def test_publish_workspace_reads_public_member_pins_and_retries(
     commit_all(root, "Change a member without publishing", tag="v0.3.0")
     push(root, bare)
     with pytest.raises(PackageIndexError, match="publish an updated member version"):
-        publish_workspace(
-            repo, "parser_linking", Version.parse("0.3.0"), url, "v0.3.0", cache
-        )
+        publish_workspace(repo, Version.parse("0.3.0"), url, "v0.3.0", cache)
     assert (ALICE, release_collection, "parser_linking:0.3.0") not in network.records

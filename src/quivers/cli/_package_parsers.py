@@ -232,7 +232,7 @@ def add_package_parsers(
     )
     publishing.add_argument(
         "--republish",
-        metavar="@PUBLISHER/NAME@VERSION",
+        metavar="@PUBLISHER/[WORKSPACE/]NAME@VERSION",
         help="Publish this version as the successor's side of a within-version "
         "pair with the named release of another publisher, after checking that "
         "their content is identical.",
@@ -288,8 +288,12 @@ def add_package_parsers(
         "publish-workspace",
         help="Publish or verify a workspace release and its pinned member versions.",
     )
-    workspace_publish.add_argument("name", metavar="NAME")
-    workspace_publish.add_argument("version", metavar="VERSION")
+    workspace_publish.add_argument(
+        "version",
+        metavar="VERSION",
+        help="The release's version. The workspace's name is the one "
+        "qvr-workspace.toml gives in [workspace] name.",
+    )
     workspace_publish.add_argument(
         "--publisher",
         metavar="AT_URL",
@@ -340,9 +344,23 @@ def add_package_parsers(
         help="Verify the pinned workspace release is public.",
     )
     request = sub.add_parser(
-        "request-grant", help="Request a short name for a published package."
+        "request-grant",
+        help="Ask an index to grant a published package of no workspace, or a "
+        "released workspace, its name.",
     )
-    request.add_argument("name", metavar="NAME")
+    requested = request.add_mutually_exclusive_group(required=True)
+    requested.add_argument(
+        "name",
+        metavar="NAME",
+        nargs="?",
+        help="The signed-in account's package of no workspace.",
+    )
+    requested.add_argument(
+        "--workspace",
+        metavar="NAME",
+        help="The signed-in account's workspace: granting it its name makes every "
+        "package its releases list official.",
+    )
     request.add_argument(
         "--index", metavar="AT_URL", help="Index account (default: Quivers)."
     )
@@ -388,16 +406,25 @@ def add_package_parsers(
     )
     granting = sub.add_parser(
         "grant",
-        help="Grant a published package its name in the signed-in account's atproto "
-        "index, replacing any grant of that name.",
+        help="Grant a published package of no workspace, or a released workspace, "
+        "its name in the signed-in account's atproto index, replacing any grant of "
+        "that name.",
+        usage="%(prog)s [-h] [INDEX] (PACKAGE | --workspace REFERENCE) [--status STATUS]",
     )
     granting.add_argument(
-        "index", nargs="?", help="The index account (default: Quivers)."
+        "targets",
+        nargs="*",
+        metavar="[INDEX] PACKAGE",
+        help="The index account, at://<handle-or-did> (default: Quivers), then the "
+        "package of no workspace, @<handle-or-did>/<name>, whose publisher must "
+        "have published a version of it.",
     )
     granting.add_argument(
-        "package",
-        help="The package, @<handle-or-did>/<name>; its publisher must have "
-        "published a version of it.",
+        "--workspace",
+        metavar="REFERENCE",
+        help="Grant a workspace, @<handle-or-did>/<name>, its name instead. Its "
+        "publisher must have released it; every package its releases list is then "
+        "official as <workspace>/<member>.",
     )
     granting.add_argument(
         "--status",
