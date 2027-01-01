@@ -26,7 +26,11 @@ from quivers.packages.atlineage import (  # noqa: E402
     CarriedRelease,
 )
 from quivers.packages.atindex import Publisher, PublishedVersion
-from quivers.packages.atnames import COLLECTION, SUCCESSION_COLLECTION  # noqa: E402
+from quivers.packages.atnames import (  # noqa: E402
+    COLLECTION,
+    SUCCESSION_COLLECTION,
+    PackageName,
+)
 from quivers.packages.lineage import StrongRef  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
     LockedEvidence,
@@ -486,7 +490,7 @@ def test_publish_refuses_a_lineage_version_unless_republished(
         bob.publish("0.1.0", CLOCK)
     assert "--republish @did:plc:alice/timecourse@0.1.0" in str(raised.value)
     carried = Publisher(network.repository(ALICE)).version(
-        "timecourse", Version.parse("0.1.0")
+        PackageName(member="timecourse"), Version.parse("0.1.0")
     )
     with pytest.raises(ReleaseError, match="is not the content of") as raised:
         bob.publish("0.1.0", CLOCK_NARROWER, republish=carried)

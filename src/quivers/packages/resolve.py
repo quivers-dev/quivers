@@ -335,7 +335,7 @@ class Edge(dx.Model):
 class SiblingPackage(dx.Model):
     """A member of the root's own workspace, read from its directory.
 
-    Attributes
+    Parameters
     ----------
     directory : str
         The package's directory.

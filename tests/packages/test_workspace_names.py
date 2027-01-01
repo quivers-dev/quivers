@@ -17,6 +17,11 @@ from quivers.packages.atindex import (  # noqa: E402
     grant_record,
     record_key,
 )
+from quivers.packages.atlineage import (  # noqa: E402
+    ProvenanceView,
+    claim_succession,
+    endorse,
+)
 from quivers.packages.atnames import (  # noqa: E402
     COLLECTION,
     ENTRY_COLLECTION,
@@ -34,6 +39,7 @@ from quivers.packages.index import (  # noqa: E402
     PackageIndexError,
     render_entry,
 )
+from quivers.packages.lineage import StrongRef  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
     LockedGrant,
     LockedListing,
@@ -243,7 +249,12 @@ def _locations(build: Resolution) -> dict[str, str]:
 
 def _locked(build: Resolution) -> Lockfile:
     """The facts about the network a lockfile of a build records."""
-    return Lockfile(root="app", grants=build.grants, listings=build.listings)
+    return Lockfile(
+        root="app",
+        grants=build.grants,
+        listings=build.listings,
+        successions=build.locked_successions(),
+    )
 
 
 # -- official members ------------------------------------------------------------
@@ -296,6 +307,45 @@ def test_a_strict_replay_needs_the_grant_and_the_listing(
         Resolver(sources, locked=Lockfile(root="app"), strict_pins=True).resolve()
     with pytest.raises(ResolutionError, match="no workspace release listing at://"):
         Resolver(sources, locked=pins.with_(listings=()), strict_pins=True).resolve()
+
+
+def test_a_granted_workspace_is_followed_to_the_account_it_moved_to(
+    network: FakeNetwork, tmp_path: Path
+) -> None:
+    _kit(network, tmp_path)
+    moved = Kit(network, tmp_path, BOB)
+    moved.publish("alpha")
+    moved.release("0.2.0", alpha=ONE)
+    sources = PackageSources(_app(tmp_path, OFFICIAL), cache_at(tmp_path))
+    before = Resolver(sources).resolve()
+    release = f"at://{ALICE}/{WORKSPACE_RELEASE_COLLECTION}/kit:0.1.0"
+    cid = network.cid(ALICE, WORKSPACE_RELEASE_COLLECTION, "kit:0.1.0")
+    view = ProvenanceView()
+    claim = claim_succession(
+        network.repository(BOB),
+        view,
+        KIT_URI,
+        carried=[StrongRef(uri=release, cid=cid)],
+    )
+    # A claim nobody has confirmed moves nothing.
+    assert _locations(Resolver(sources).resolve()) == _locations(before)
+    endorse(network.repository(ALICE), view, claim.claim.uri)
+    after = Resolver(sources).resolve()
+    assert _locations(after) == {"alpha": package_uri(BOB, ALPHA)}
+    assert after.grants == before.grants
+    assert [item.claim.uri for item in after.successions] == [claim.claim.uri]
+    assert registry_info(INDEX, "kit/alpha", cache_at(tmp_path)).publisher == BOB
+
+    # A locked build stays where it was locked, before the move and after it.
+    locked = Resolver(sources, locked=_locked(before)).resolve()
+    assert _locations(locked) == _locations(before)
+    network.records = {
+        key: value
+        for key, value in network.records.items()
+        if key[1] != claim.claim.uri.split("/")[3]
+    }
+    replayed = Resolver(sources, locked=_locked(after)).resolve()
+    assert _locations(replayed) == _locations(after)
 
 
 @pytest.mark.parametrize(
@@ -378,7 +428,8 @@ def test_a_workspace_dependency_joins_an_explicit_member(
     root = _app(tmp_path, member.replace("0.1.0", "0.1.1"), label)
     build = Workspace(root).resolve()
     assert set(_locations(build)) == {"alpha", "beta"}
-    assert build.package("alpha").version == TWO
+    alpha = build.package("alpha")
+    assert alpha is not None and alpha.version == TWO
     assert [item.name for item in build.grants] == (
         ["kit"] if '"kit"' in label or member == OFFICIAL else []
     )
@@ -435,8 +486,9 @@ def test_a_git_index_keeps_members_of_one_name_apart(
     written = package_manifest("app", "0.1.0", OFFICIAL, f'main = "{url}"\n')
     root = write_package(tmp_path / "app", written, {})
     build = Workspace(root).resolve()
-    assert build.package("alpha").workspace == "kit"
-    assert build.package("alpha").identity() == ALPHA
+    alpha = build.package("alpha")
+    assert alpha is not None and alpha.workspace == "kit"
+    assert alpha.identity() == ALPHA
     (root / "qvr.toml").write_text(written.replace("kit/alpha", "tools/alpha"))
     with pytest.raises(ResolutionError, match="lists no version of tools/alpha"):
         Workspace(root).resolve()

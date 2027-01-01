@@ -46,7 +46,7 @@ from quivers.packages.versions import Version
 class OfficialPackage(dx.Model):
     """A package an index makes official, and how.
 
-    Attributes
+    Parameters
     ----------
     name : PackageName
         The name it is official under.
@@ -236,7 +236,7 @@ def _lineage_available(
 class _Found(dx.Model):
     """A package a reference names, and what makes it official.
 
-    Attributes
+    Parameters
     ----------
     name : PackageName
         The package at its publisher or in the git index.
@@ -409,7 +409,7 @@ def registry_entry(
 class RegistryPackage(dx.Model):
     """The releases and selected entry of a package listing.
 
-    Attributes
+    Parameters
     ----------
     name : PackageName
         The package.

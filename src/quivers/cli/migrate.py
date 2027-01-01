@@ -93,15 +93,21 @@ from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.manifest_migration import (
     ManifestMigrationError,
+    SourceMigration,
     apply_source_migration,
     plan_source_migration,
 )
 from quivers.packages.resolve import Resolution, ResolutionError
 from quivers.packages.sources import Package
 from quivers.packages.surface import SurfaceError, at_running_surface, written_surface
-from quivers.packages.workspace import package_module_of, standing_build
+from quivers.packages.workspace import (
+    PackageError,
+    package_module_of,
+    standing_build,
+)
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl.literate.tangle import read_module_text
+from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.source_files import recorded_source_reads, source_overrides
 from quivers.cli._derivation_migration import migrate_derivation_main
 from quivers.cli.packages import migrate_dependency_main
@@ -942,8 +948,8 @@ def migrate_manifests_main(args: argparse.Namespace) -> int:
     -------
     int
         0 when every directory is migrated, or would be under ``--dry-run``;
-        2 when the command is malformed or a directory is refused. Every
-        directory is planned before any file is written.
+        2 when the command is malformed or a directory is refused, and then
+        every file of every directory is as it was.
     """
     if any((args.from_ref, args.to_ref, args.check, args.output, args.roots)):
         print(
@@ -968,30 +974,36 @@ def migrate_manifests_main(args: argparse.Namespace) -> int:
             )
             for path in args.paths
         ]
-        for plan in plans:
-            for note in plan.notes:
-                print(f"note: {note}")
-            if not args.dry_run:
-                apply_source_migration(plan, from_workspaces=others)
-            verb = "would rewrite" if args.dry_run else "rewrote"
-            for change in plan.changes:
-                print(f"{verb} {change.path}")
-            for directory in plan.locks:
-                lock = Path(directory) / "qvr.lock"
-                print(f"{'would lock' if args.dry_run else 'locked'} {lock}")
-            if not plan.changes and not plan.locks:
-                print("nothing to rewrite")
+        plan = SourceMigration(
+            changes=tuple(change for found in plans for change in found.changes),
+            locks=tuple(lock for found in plans for lock in found.locks),
+            notes=tuple(note for found in plans for note in found.notes),
+        )
+        for note in plan.notes:
+            print(f"note: {note}")
+        if not args.dry_run:
+            apply_source_migration(plan, from_workspaces=others)
     except (
         GitError,
         LockfileError,
         ManifestError,
         ManifestMigrationError,
+        ModuleError,
+        PackageError,
         PackageIndexError,
         ResolutionError,
         SurfaceError,
     ) as error:
         print(f"qvr migrate: {error}", file=sys.stderr)
         return 2
+    verb = "would rewrite" if args.dry_run else "rewrote"
+    for change in plan.changes:
+        print(f"{verb} {change.path}")
+    for directory in plan.locks:
+        lock = Path(directory) / "qvr.lock"
+        print(f"{'would lock' if args.dry_run else 'locked'} {lock}")
+    if not plan.changes and not plan.locks:
+        print("nothing to rewrite")
     return 0
 
 

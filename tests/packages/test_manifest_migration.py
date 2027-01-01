@@ -48,7 +48,7 @@ def _package(directory: Path, name: str, dependencies: str = "") -> Path:
     return write_package(
         directory,
         f'[package]\nname = "{name}"\nversion = "0.1.0"\nquivers = ">=0.90,<2"\n'
-        f'modules = ["{name}"]\nsource = "src"\n{table}',
+        f'modules = ["{name}"]\n{table}',
         {name: LIB},
     )
 

@@ -272,7 +272,7 @@ class LockedListing(dx.Model):
     A member of a workspace an index grants is official when a release of the
     workspace lists it.
 
-    Attributes
+    Parameters
     ----------
     package : str
         The package's AT-URI in DID form.

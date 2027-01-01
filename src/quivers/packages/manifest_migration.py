@@ -122,7 +122,7 @@ class ManifestMigrationError(ValueError):
 class SourceChange(dx.Model):
     """A file the migration rewrites.
 
-    Attributes
+    Parameters
     ----------
     path : str
         The file.
@@ -140,7 +140,7 @@ class SourceChange(dx.Model):
 class SourceMigration(dx.Model):
     """What a migration does to one directory.
 
-    Attributes
+    Parameters
     ----------
     changes : tuple[SourceChange, ...]
         The files rewritten, by path.
@@ -158,7 +158,7 @@ class SourceMigration(dx.Model):
 class _Checkout(dx.Model):
     """A workspace's sources, as the migration reads them.
 
-    Attributes
+    Parameters
     ----------
     workspace : str
         The workspace's name.
@@ -203,12 +203,34 @@ def _read_toml(path: Path) -> dict[str, TomlValue]:
 
 
 def _table(value: TomlValue | None) -> dict[str, TomlValue]:
-    """A TOML value as a table, empty when it is none."""
+    """A TOML value as a table.
+
+    Parameters
+    ----------
+    value : TomlValue | None
+        The value.
+
+    Returns
+    -------
+    dict[str, TomlValue]
+        The table; empty when the value is none.
+    """
     return value if isinstance(value, dict) else {}
 
 
 def _string(value: TomlValue | None) -> str:
-    """A TOML value as a string, empty when it is none."""
+    """A TOML value as a string.
+
+    Parameters
+    ----------
+    value : TomlValue | None
+        The value.
+
+    Returns
+    -------
+    str
+        The string; empty when the value is none.
+    """
     return value if isinstance(value, str) else ""
 
 
@@ -324,9 +346,45 @@ class _Names:
         return found
 
     def _did(self, actor: str) -> str:
+        """An account's DID.
+
+        Parameters
+        ----------
+        actor : str
+            The account's DID or handle.
+
+        Returns
+        -------
+        str
+            The DID.
+
+        Raises
+        ------
+        PackageIndexError
+            If the account does not resolve.
+        """
         return actor if is_did(actor) else self.repository(actor).did
 
     def _publishes(self, checkout: _Checkout, actor: str) -> bool:
+        """Whether an account publishes a checkout's workspace.
+
+        Parameters
+        ----------
+        checkout : _Checkout
+            The checkout.
+        actor : str
+            The account's DID or handle.
+
+        Returns
+        -------
+        bool
+            Whether it does; true when the checkout names no publisher.
+
+        Raises
+        ------
+        PackageIndexError
+            If the account does not resolve.
+        """
         known = checkout.publishers
         if not known or actor in known:
             return True
@@ -337,6 +395,21 @@ class _Names:
 
         The records are read by their keys alone, so a release whose members'
         keys carry no workspace is read like one whose keys do.
+
+        Parameters
+        ----------
+        actor : str
+            The account's DID or handle.
+
+        Returns
+        -------
+        dict[str, set[str]]
+            The workspaces, by member name.
+
+        Raises
+        ------
+        PackageIndexError
+            If the account does not resolve.
         """
         did = self._did(actor)
         if did not in self._listed:
@@ -491,7 +564,18 @@ class _Names:
         )
 
     def is_workspace(self, name: str) -> bool:
-        """Whether a checkout at hand is a workspace of a name."""
+        """Whether a checkout at hand is a workspace of a name.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        bool
+            Whether one is.
+        """
         return any(checkout.workspace == name for checkout in self.checkouts)
 
 
@@ -572,10 +656,24 @@ class _Rewriter:
         return alone
 
     def _problem(self, text: str) -> None:
+        """Record a reason to refuse the migration, once.
+
+        Parameters
+        ----------
+        text : str
+            The message.
+        """
         if text not in self.problems:
             self.problems.append(text)
 
     def _note(self, text: str) -> None:
+        """Record something for a reader to check, once.
+
+        Parameters
+        ----------
+        text : str
+            The message.
+        """
         if text not in self.notes:
             self.notes.append(text)
 
@@ -755,6 +853,18 @@ class _Rewriter:
         """
 
         def whole(match: re.Match[str]) -> str:
+            """One match, with its package named whole.
+
+            Parameters
+            ----------
+            match : re.Match[str]
+                The match.
+
+            Returns
+            -------
+            str
+                The text that replaces it.
+            """
             member, colon, version = match["key"].partition(":")
             name = self.qualify(match["did"], "", member, where, prose=True)
             return (
@@ -799,7 +909,20 @@ class _Rewriter:
         return "".join(parts)
 
     def _toml_block(self, body: str, where: str) -> str:
-        """A fenced TOML block's text, edited when it is a manifest's."""
+        """A fenced TOML block's text, edited when it is a manifest's.
+
+        Parameters
+        ----------
+        body : str
+            The block's text.
+        where : str
+            The document's path, for messages.
+
+        Returns
+        -------
+        str
+            The text.
+        """
         try:
             read = tomllib.loads(body)
         except tomllib.TOMLDecodeError:
@@ -809,9 +932,34 @@ class _Rewriter:
         return self.manifest(body, where, fragment="package" not in read)
 
     def _references(self, text: str, where: str) -> str:
-        """Text whose publisher-qualified references are whole."""
+        """Text whose publisher-qualified references are whole.
+
+        Parameters
+        ----------
+        text : str
+            The text.
+        where : str
+            The document's path, for messages.
+
+        Returns
+        -------
+        str
+            The text.
+        """
 
         def whole(match: re.Match[str]) -> str:
+            """One match, with its package named whole.
+
+            Parameters
+            ----------
+            match : re.Match[str]
+                The match.
+
+            Returns
+            -------
+            str
+                The text that replaces it.
+            """
             before = text[: match.start()]
             actor, member = match["actor"], match["name"]
             if (
@@ -826,9 +974,34 @@ class _Rewriter:
         return _REFERENCE.sub(whole, text)
 
     def _commands(self, text: str, where: str) -> str:
-        """Code whose ``qvr`` commands name packages whole."""
+        """Code whose ``qvr`` commands name packages whole.
+
+        Parameters
+        ----------
+        text : str
+            The code.
+        where : str
+            The document's path, for messages.
+
+        Returns
+        -------
+        str
+            The code.
+        """
 
         def whole(match: re.Match[str]) -> str:
+            """One match, with its package named whole.
+
+            Parameters
+            ----------
+            match : re.Match[str]
+                The match.
+
+            Returns
+            -------
+            str
+                The text that replaces it.
+            """
             rest = match["rest"]
             if re.search(r"--(path|git|workspace)\b", rest):
                 return match[0]
