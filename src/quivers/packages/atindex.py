@@ -1240,6 +1240,30 @@ class AtprotoIndex:
             raise PackageIndexError(f"{where} grants {grant.name}, not {record.rkey}")
         return grant
 
+    def held(self, name: str) -> Grant | None:
+        """The index's grant of a name, to whatever it grants it to.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        Grant | None
+            The grant, or ``None`` when the name is free.
+
+        Raises
+        ------
+        PackageIndexError
+            If the grant record is malformed or has another name.
+        """
+        for kind in _GRANT_COLLECTIONS:
+            found = self._found(name, kind)
+            if found is not None:
+                return found
+        return None
+
     def grant(self, name: str) -> Grant:
         """The index's grant of a name to a package of no workspace.
 

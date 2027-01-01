@@ -50,6 +50,7 @@ from quivers.packages.atnames import (
     split_package_uri,
     split_version_key,
 )
+from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
 from quivers.packages.lineage import rkey_of
 from quivers.packages.derivation_lens import (
     ComposedDerivation,
@@ -87,7 +88,7 @@ from quivers.packages.migration import (
     module_uses,
 )
 from quivers.packages.provenance import ClaimRelease, Derivation, Symbol
-from quivers.packages.release import fetched_directory, package_version_interface
+from quivers.packages.release import package_version_interface, released_directory
 from quivers.packages.resolve import Resolution, Resolver
 from quivers.packages.sources import Package, PackageSources
 from quivers.packages.versions import Version
@@ -354,14 +355,10 @@ def release_interface(
         the release the derivation names.
     """
     entry = release_entry(release)
-    directory = fetched_directory(
-        entry.url,
-        entry.commit,
-        entry.subdir,
-        workspace.cache,
-        language=entry.language,
-    )
-    interface = package_version_interface(directory, workspace.cache).interface
+    directory = released_directory(entry, workspace.cache)
+    interface = package_version_interface(
+        directory, workspace.cache, entry=entry
+    ).interface
     if (interface.package, interface.version) != (release.name, release.version):
         raise DerivationMigrationError(
             "migration-inconsistent",
@@ -478,19 +475,55 @@ def granting_index(manifest: Manifest, release: DerivationRelease) -> str:
     -------
     str
         The first such index's name in ``[indexes]``, or empty when none
-        grants it (actively) to that publication.
+        grants it (actively) to that publication or to its workspace.
     """
-    publication = package_uri(_publisher_of(release), _package_of(release))
     for spec in manifest.indexes:
         if not spec.url.startswith(SCHEME):
             continue
         try:
-            grant = AtprotoIndex.open(spec.name, spec.url).grant(release.name)
+            granted = _grants(AtprotoIndex.open(spec.name, spec.url), release)
         except PackageIndexError:
             continue
-        if grant.subject == publication and grant.status == "active":
+        if granted:
             return spec.name
     return ""
+
+
+def _grants(index: AtprotoIndex, release: DerivationRelease) -> bool:
+    """Whether an index makes a release's package official.
+
+    Parameters
+    ----------
+    index : AtprotoIndex
+        The index.
+    release : DerivationRelease
+        The release.
+
+    Returns
+    -------
+    bool
+        Whether its active grant names the package, or names the workspace
+        whose releases list it.
+
+    Raises
+    ------
+    PackageIndexError
+        If the index grants no such name, or a record cannot be read.
+    """
+    did, name = _publisher_of(release), _package_of(release)
+    if not name.workspace:
+        grant = index.grant(name.member)
+        return grant.status == "active" and grant.subject == package_uri(did, name)
+    grant = index.workspace_grant(name.workspace)
+    return (
+        grant.status == "active"
+        and grant.subject == workspace_uri(did, name.workspace)
+        and bool(
+            WorkspacePublisher(Publisher.open(did).repository).listings(
+                name.workspace, name.member
+            )
+        )
+    )
 
 
 def _source_modules(composed: ComposedDerivation) -> tuple[str, ...]:
@@ -670,6 +703,7 @@ class DerivationMigrator:
                     name=release.name,
                     version=release.version,
                     publisher=_publisher_of(release),
+                    workspace=_package_of(release).workspace,
                     index=granting_index(manifest, release),
                 )
                 for release in used_targets.values()

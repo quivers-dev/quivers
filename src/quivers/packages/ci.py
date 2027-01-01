@@ -9,9 +9,8 @@ a repository from its configuration, ``.github/qvr-ci.toml``::
     repository = "quivers-dev/grammars"   # GitHub slug, or a git URL
     branch = "main"
     publisher = "did:plc:..."             # the account that publishes
-    index = "did:plc:..."                 # the index asked to grant names
+    index = "did:plc:..."                 # the index asked to grant the name
     version = "0.1.0"                     # the workspace release version
-    workspace = "grammars"                # the workspace name
     exact_members = false
     display_name = "Grammars"
     description = "..."
@@ -33,6 +32,12 @@ a repository from its configuration, ``.github/qvr-ci.toml``::
     [source]
     packages = [".", "examples/proof_ports"]  # further packages checked from source
     environment = { HF_HUB_OFFLINE = "1" }
+
+A workspace's name is the one ``qvr-workspace.toml`` gives in ``[workspace]
+name``; its members are published as ``<workspace>/<member>``, so a dependency
+on a sibling names it ``@<publisher>/<workspace>/<member>``. ``index`` may be
+left out: then no name is asked for, and the packages are reached by their
+publisher.
 
 A workspace whose root directory is also a package lists ``.`` among the
 further packages: the root package is then checked from source like any
@@ -61,8 +66,9 @@ The modes, one function each:
   release commit's push to the release branch.
 - `plan`, `publish`, `verify`: plan a release from a stable GitHub release
   event, write the planned version records (reusing those already written at
-  the same source), request names, publish the workspace release, and replay
-  the published records in a fresh consumer.
+  the same source), publish the workspace release, request the workspace's (or
+  the single package's) name, and replay the published records in a fresh
+  consumer.
 
 Every refusal raises `CiError`, whose message says what to change.
 """
@@ -94,7 +100,7 @@ from quivers._lazy import lazy_module
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
 from quivers.dsl.parser import ParseError
 from quivers.packages import atindex
-from quivers.packages._grant_requests import request_grant
+from quivers.packages._grant_requests import request_grant, withdraw_granted
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.bump import BumpError
 from quivers.packages.ci_provenance import (
@@ -109,17 +115,19 @@ from quivers.packages.ci_provenance import (
     read_declarations,
 )
 from quivers.packages.atnames import (
-    ENTRY_COLLECTION,
-    WORKSPACE_RELEASE_COLLECTION,
+    NAME_RULE,
+    SCHEME,
     PackageName,
+    is_did,
+    is_name,
     package_uri,
-    split_version_key,
+    parse_package_reference,
 )
 from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
 from quivers.packages.git import GitCache, GitError, run_git
-from quivers.packages.index import IndexEntry
+from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
+from quivers.packages.index import IndexEntry, PackageIndexError
 from quivers.packages.manifest import (
-    DEFAULT_INDEX_URL,
     EXAMPLES_DIRECTORY,
     GitSource,
     Manifest,
@@ -132,6 +140,7 @@ from quivers.packages.manifest import (
 from quivers.packages.release import (
     ReleaseError,
     publish_record,
+    published_name,
     release_content_differences,
 )
 from quivers.packages import _pin_reads
@@ -169,7 +178,6 @@ PREPARED_RECORD = "prepared.json"
 TESTS_PER_SHARE = 12
 """The declared tests a share of a source check is sized for."""
 
-_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _SHARE = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _SHA = re.compile(r"[a-f0-9]{40}")
@@ -268,15 +276,13 @@ class ReleaseSettings(dx.Model):
     publisher : str
         The publishing account's DID.
     index : str
-        The index account asked to grant member names, by DID; the Quivers
-        registry when empty.
+        The index account asked to grant the workspace, or the single
+        package, its name, by DID; empty to ask none.
     handle : str
         The publisher's handle, for display.
     version : str
         The workspace release version; a single package's comes from its
         manifest.
-    workspace : str
-        The workspace's name; empty for a single package.
     exact_members : bool
         Whether every member release must be at the release commit.
     display_name : str
@@ -291,7 +297,6 @@ class ReleaseSettings(dx.Model):
     index: str = ""
     handle: str = ""
     version: str = ""
-    workspace: str = ""
     exact_members: bool = False
     display_name: str = ""
     description: str = ""
@@ -374,8 +379,9 @@ class CiConfig(dx.Model):
         The jobs a release requires.
     provenance : tuple[str, ...]
         Release declaration files, relative to the repository root.
-    workspace : bool
-        Whether the repository root is a workspace.
+    workspace : str
+        The name of the workspace at the repository root, which its
+        ``qvr-workspace.toml`` gives; empty for a single package.
     """
 
     release: ReleaseSettings
@@ -384,7 +390,7 @@ class CiConfig(dx.Model):
     source: SourceSettings = SourceSettings()
     checks: CheckSettings = CheckSettings()
     provenance: tuple[str, ...] = ()
-    workspace: bool = False
+    workspace: str = ""
 
 
 class MemberDependency(dx.Model):
@@ -393,12 +399,12 @@ class MemberDependency(dx.Model):
     Attributes
     ----------
     name : str
-        The depended-on package.
+        The depended-on package's own name, which its modules begin with.
     version : str
         The minimum version.
     package : str
-        The publisher-qualified reference ``@<actor>/<name>``, or empty for
-        a dependency reached through an index.
+        The package reference, ``[@<publisher>/][<workspace>/]<name>``, or
+        empty for a package of no workspace reached through an index.
     index : str
         The manifest index it is reached through, or empty.
     """
@@ -407,6 +413,19 @@ class MemberDependency(dx.Model):
     version: str
     package: str = ""
     index: str = ""
+
+    def reference(self) -> tuple[str, PackageName]:
+        """The publisher and the whole name of the depended-on package.
+
+        Returns
+        -------
+        tuple[str, PackageName]
+            The publisher's handle or DID, empty for a package an index
+            grants, and the package.
+        """
+        if not self.package:
+            return "", PackageName(member=self.name)
+        return parse_package_reference(self.package)
 
 
 class Member(dx.Model):
@@ -424,6 +443,9 @@ class Member(dx.Model):
         Its public modules, sorted.
     dependencies : tuple[MemberDependency, ...]
         Its dependencies, by name.
+    workspace : str
+        The name of the workspace it is published in; empty for a package of
+        no workspace.
     """
 
     name: str
@@ -431,6 +453,17 @@ class Member(dx.Model):
     path: str
     modules: tuple[str, ...]
     dependencies: tuple[MemberDependency, ...] = ()
+    workspace: str = ""
+
+    def identity(self) -> PackageName:
+        """The name the package is published under.
+
+        Returns
+        -------
+        PackageName
+            Its name, with its workspace's.
+        """
+        return PackageName(member=self.name, workspace=self.workspace)
 
     def subdir(self) -> str:
         """The ``subdir`` its version records carry.
@@ -570,8 +603,13 @@ def read_config(root: Path) -> CiConfig:
     }
     if unknown:
         raise CiError(f"{where} has unknown tables: {', '.join(sorted(unknown))}")
-    workspace = (root / WORKSPACE_MANIFEST).is_file()
+    workspace = _workspace_name(root)
     row = _table(document.get("release"), f"{where} [release]")
+    unknown = set(row) - set(ReleaseSettings.__field_specs__)
+    if unknown:
+        raise CiError(
+            f"{where} [release] has unknown keys: {', '.join(sorted(unknown))}"
+        )
     exact = row.get("exact_members", False)
     if not isinstance(exact, bool):
         raise CiError(f"{where} [release].exact_members must be true or false")
@@ -582,7 +620,6 @@ def read_config(root: Path) -> CiConfig:
         index=_text(row, "index", "[release]", default=""),
         handle=_text(row, "handle", "[release]", default=""),
         version=_text(row, "version", "[release]", default=""),
-        workspace=_text(row, "workspace", "[release]", default=""),
         exact_members=exact,
         display_name=_text(row, "display_name", "[release]", default=""),
         description=_text(row, "description", "[release]", default=""),
@@ -596,20 +633,14 @@ def read_config(root: Path) -> CiConfig:
                 f"{where} [release].{field} must be a public DID, not {value!r}"
             )
     if workspace:
-        if not _NAME.fullmatch(release.workspace):
-            raise CiError(
-                f"{where} [release].workspace must name the workspace "
-                "([a-z_][a-z0-9_]*), since the repository root has a "
-                f"{WORKSPACE_MANIFEST}"
-            )
         if not _VERSION.fullmatch(release.version):
             raise CiError(
                 f"{where} [release].version must be the workspace release version "
                 f"MAJOR.MINOR.PATCH, not {release.version!r}"
             )
-    elif release.workspace or release.version:
+    elif release.version:
         raise CiError(
-            f"{where} [release] names a workspace or version, but the repository "
+            f"{where} [release] names a version, but the repository "
             f"root has no {WORKSPACE_MANIFEST}; a single package's version is its "
             "manifest's"
         )
@@ -639,8 +670,10 @@ def read_config(root: Path) -> CiConfig:
             ),
             workspace=whole,
         )
-        if not _NAME.fullmatch(name):
-            raise CiError(f"{where}: invalid bootstrap package name {name!r}")
+        if not is_name(name):
+            raise CiError(
+                f"{where}: invalid bootstrap package name {name!r}: {NAME_RULE}"
+            )
         if not _SHA.fullmatch(pin.commit):
             raise CiError(f"{where} [bootstrap.{name}].commit must be a full commit id")
         pin.url()
@@ -724,6 +757,39 @@ def read_config(root: Path) -> CiConfig:
         provenance=provenance,
         workspace=workspace,
     )
+
+
+def _workspace_name(root: Path) -> str:
+    """The name of the workspace at a repository's root.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+
+    Returns
+    -------
+    str
+        The name, or empty when the root has no workspace manifest.
+
+    Raises
+    ------
+    CiError
+        If the workspace manifest is malformed or gives the workspace no
+        name.
+    """
+    if not (root / WORKSPACE_MANIFEST).is_file():
+        return ""
+    try:
+        name = read_workspace_manifest(root).name
+    except ManifestError as error:
+        raise CiError(str(error)) from error
+    if not name:
+        raise CiError(
+            f"{root / WORKSPACE_MANIFEST} names no workspace: write name in its "
+            "[workspace] table, which its members' published names begin with"
+        )
+    return name
 
 
 def _relative(path: str, where: str) -> str:
@@ -922,8 +988,8 @@ def _member(
     package = _package_table(manifest, where)
     name = _text(package, "name", where)
     version = _text(package, "version", where)
-    if not _NAME.fullmatch(name):
-        raise CiError(f"{where} names an invalid package {name!r}")
+    if not is_name(name):
+        raise CiError(f"{where} names an invalid package {name!r}: {NAME_RULE}")
     if not _VERSION.fullmatch(version):
         raise CiError(
             f"{name} needs a stable version MAJOR.MINOR.PATCH, not {version!r}"
@@ -941,6 +1007,7 @@ def _member(
         path=relative or ".",
         modules=tuple(sorted(_texts(package, "modules", where) or ())),
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
+        workspace=config.workspace,
     )
     return member, pages
 
@@ -961,8 +1028,13 @@ def _dependency(owner: str, name: str, declaration: TomlValue) -> MemberDependen
             "reference or an index"
         )
     package = _text(table, "package", f"{owner}/{name}", default="")
-    if package and package.rsplit("/", 1)[-1] != name:
-        raise CiError(f"{owner}/{name} names another package: {package}")
+    if package:
+        try:
+            _publisher, named = parse_package_reference(package)
+        except ValueError as error:
+            raise CiError(f"{owner}/{name}: {error}") from error
+        if named.member != name:
+            raise CiError(f"{owner}/{name} names another package: {package}")
     return MemberDependency(
         name=name,
         version=_text(table, "version", f"{owner}/{name}"),
@@ -1044,13 +1116,15 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     return tuple(members.values())
 
 
-def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, ...]:
+def ordered_members(
+    members: Sequence[Member], publisher: str, handle: str = ""
+) -> tuple[Member, ...]:
     """Order members so each follows the siblings it depends on.
 
-    Every sibling dependency must be publisher-qualified to the workspace
-    publisher (``@<publisher DID>/<name>``) with a minimum the sibling's
-    version satisfies; a dependency on a package outside the repository may
-    use any published form.
+    Every sibling dependency must name the sibling whole, after the workspace
+    publisher (``@<publisher>/<workspace>/<name>``), with a minimum the
+    sibling's version satisfies; a dependency on a package outside the
+    repository may use any published form.
 
     Parameters
     ----------
@@ -1058,6 +1132,9 @@ def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, 
         The checked members.
     publisher : str
         The workspace publisher's DID.
+    handle : str
+        The publisher's handle, by which a sibling may be named too; empty
+        when the configuration gives none.
 
     Returns
     -------
@@ -1067,8 +1144,9 @@ def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, 
     Raises
     ------
     CiError
-        If a sibling is declared by short name or by another publisher, a
-        sibling minimum is unsatisfied, or the dependencies have a cycle.
+        If a sibling is declared without its publisher, its workspace, or
+        both, or as another publisher's or workspace's package, a sibling
+        minimum is unsatisfied, or the dependencies have a cycle.
     """
     by_name = {member.name: member for member in members}
     for member in members:
@@ -1076,12 +1154,17 @@ def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, 
             sibling = by_name.get(dependency.name)
             if sibling is None:
                 continue
-            if dependency.package != f"@{publisher}/{dependency.name}":
+            actor, named = dependency.reference()
+            if (
+                named != sibling.identity()
+                or not actor
+                or actor not in (publisher, handle)
+            ):
                 raise CiError(
                     f"{member.name}/{dependency.name} is a sibling and must be "
                     f"declared as {{ version = ..., package = "
-                    f'"@{publisher}/{dependency.name}" }}, so its published record '
-                    "names the workspace publisher"
+                    f'"@{handle or publisher}/{sibling.identity().render()}" }}, so '
+                    "its published record names the workspace publisher"
                 )
             minimum = _version(dependency.version, f"{member.name}/{dependency.name}")
             actual = Version.parse(sibling.version)
@@ -1105,6 +1188,31 @@ def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, 
             )
         ordered.extend(pending.pop(name) for name in ready)
     return tuple(ordered)
+
+
+def _ordered(root: Path, config: CiConfig) -> tuple[Member, ...]:
+    """A repository's checked members in dependency order.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+
+    Returns
+    -------
+    tuple[Member, ...]
+        The members.
+
+    Raises
+    ------
+    CiError
+        If a member or the order is refused.
+    """
+    return ordered_members(
+        member_manifests(root, config), config.release.publisher, config.release.handle
+    )
 
 
 def _version(text: str, where: str) -> Version:
@@ -1143,7 +1251,7 @@ def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
         belongs to a package no source check runs.
     """
     root = root.resolve()
-    members = ordered_members(member_manifests(root, config), config.release.publisher)
+    members = _ordered(root, config)
     read_declarations(root, config.provenance, config.release, members)
     names = [member.name for member in members]
     directories = {(root / member.path).resolve() for member in members}
@@ -1310,7 +1418,7 @@ def layout(
         if earlier is not None:
             earlier_version, earlier_members = earlier
             diff = diff_workspace_members(
-                config.release.workspace,
+                config.workspace,
                 earlier_version,
                 earlier_members,
                 {member.name: Version.parse(member.version) for member in members},
@@ -1349,45 +1457,30 @@ def previous_workspace_release(
     Raises
     ------
     CiError
-        If a release record of the workspace is malformed.
+        If the earlier release's record is malformed.
     """
-    best: tuple[Version, JsonValue] | None = None
-    for record in repository.list_records(WORKSPACE_RELEASE_COLLECTION):
-        value = record.value
-        if not isinstance(value, dict) or value.get("name") != name:
-            continue
-        where = f"at://{repository.did}/{WORKSPACE_RELEASE_COLLECTION}/{record.rkey}"
-        text = value.get("version")
-        if not isinstance(text, str):
-            raise CiError(f"{where} has no version")
-        released = Version.parse(text)
-        if released.key() < version.key() and (
-            best is None or released.key() > best[0].key()
-        ):
-            best = (released, value.get("members"))
-    if best is None:
+    publisher = WorkspacePublisher(repository)
+    earlier = [
+        released
+        for released in publisher.versions(name)
+        if released.key() < version.key()
+    ]
+    if not earlier:
         return None
-    released, pins = best
-    if not isinstance(pins, (list, tuple)):
-        raise CiError(f"{name} {released.render()} has no member list")
-    members: dict[str, Version] = {}
-    for pin in pins:
-        release = pin.get("release") if isinstance(pin, dict) else None
-        uri = release.get("uri") if isinstance(release, dict) else None
-        if not isinstance(uri, str):
-            raise CiError(f"{name} {released.render()} has a malformed member pin")
-        member, member_version = split_version_key(uri.rsplit("/", 1)[-1])
-        members[member.member] = Version.parse(member_version)
-    return released, members
+    try:
+        release = publisher.release(name, earlier[-1])
+    except PackageIndexError as error:
+        raise CiError(str(error)) from error
+    return release.version, {member.name: member.version for member in release.members}
 
 
 def _published_previous(
     config: CiConfig,
 ) -> Callable[[], tuple[Version, dict[str, Version]] | None]:
     def read() -> tuple[Version, dict[str, Version]] | None:
-        repository = atindex.connect_repository(f"at://{config.release.publisher}")
+        repository = atindex.connect_repository(f"{SCHEME}{config.release.publisher}")
         return previous_workspace_release(
-            repository, config.release.workspace, Version.parse(config.release.version)
+            repository, config.workspace, Version.parse(config.release.version)
         )
 
     return read
@@ -1446,7 +1539,7 @@ class PinnedWorkspace(dx.Model):
     Attributes
     ----------
     name : str
-        The workspace's name, the pinned ``[release].workspace``.
+        The workspace's name, which the pinned ``qvr-workspace.toml`` gives.
     publisher : str
         The pinned ``[release].publisher`` DID.
     handle : str
@@ -1532,13 +1625,14 @@ def _pinned_workspace(
     if not (checkout / WORKSPACE_MANIFEST).is_file():
         raise CiError(f"{where} pins a workspace, but has no root {WORKSPACE_MANIFEST}")
     try:
-        settings = read_config(checkout).release
+        config = read_config(checkout)
     except CiError as error:
         raise CiError(f"{where}: {error}") from error
-    if settings.workspace != pin.name:
+    settings = config.release
+    if config.workspace != pin.name:
         raise CiError(
             f"the bootstrap pin for {pin.name} names another workspace: {where} "
-            f"releases {settings.workspace}"
+            f"releases {config.workspace}"
         )
     try:
         listed = read_workspace_manifest(checkout)
@@ -1555,7 +1649,7 @@ def _pinned_workspace(
         members[name] = directory
     return (
         PinnedWorkspace(
-            name=settings.workspace,
+            name=config.workspace,
             publisher=settings.publisher,
             handle=settings.handle,
             version=settings.version,
@@ -1604,12 +1698,13 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
     repository and commit. A package pin's package is the directory ``path``
     of that checkout, whose manifest must name the pin; a workspace pin's
     packages are the members of the workspace at the checkout's root, whose
-    ``qvr-ci.toml`` must release the workspace the pin names. No two pins,
+    ``qvr-workspace.toml`` must name the workspace the pin names. No two pins,
     and no pin and the repository, may provide one package.
 
     Every dependency of every member, further package, and pinned package
     reached from them is then rewritten to name a sibling or a pinned
-    package, whose version must satisfy the declared minimum. A sibling is
+    package of the whole name it declares, whose version must satisfy the
+    declared minimum. A sibling is
     source under development and becomes a path dependency, read as written.
     A pinned package is fetched source and becomes a git dependency on a
     commit in the staged checkout, so a build reads it at the running
@@ -1843,6 +1938,42 @@ def _commit_package(name: str, directory: Path, checkout: Path) -> GitSource:
     return GitSource(url=checkout.as_uri(), rev=commit)
 
 
+def _check_staged_name(
+    current: str, dependency: str, declaration: TomlValue, directory: Path
+) -> None:
+    """Refuse a dependency that names another package than the one staged for it.
+
+    Parameters
+    ----------
+    current : str
+        The depending package.
+    dependency : str
+        The name the dependency is declared under.
+    declaration : TomlValue
+        Its declaration.
+    directory : Path
+        The staged package's directory.
+
+    Raises
+    ------
+    CiError
+        If the declaration names a package of another workspace, or of none,
+        or the staged package's workspace has no name.
+    """
+    if isinstance(declaration, dict) and {"path", "git"} & set(declaration):
+        return
+    _publisher, named = _dependency(current, dependency, declaration).reference()
+    try:
+        staged = published_name(directory)
+    except (ManifestError, ReleaseError) as error:
+        raise CiError(f"{current}/{dependency}: {error}") from error
+    if named != staged:
+        raise CiError(
+            f"{current} depends on {named.render()}, but the package staged for it is "
+            f"{staged.render()}; name that one in package, or pin the other"
+        )
+
+
 def _links(
     current: str,
     packages: Mapping[str, Path],
@@ -1871,8 +2002,9 @@ def _links(
     Raises
     ------
     CiError
-        If a dependency has no sibling or pin, a workspace dependency no
-        workspace pin, or a minimum or publisher is unsatisfied.
+        If a dependency has no sibling or pin or names another package than
+        the one it has, a workspace dependency no workspace pin, or a minimum
+        or publisher is unsatisfied.
     """
     directory = packages[current]
     path = directory / "qvr.toml"
@@ -1886,6 +2018,7 @@ def _links(
                 f"{current} depends on {dependency}, which is neither a "
                 "package of this repository nor a [bootstrap] pin"
             )
+        _check_staged_name(current, dependency, declaration, target)
         minimum_text = (
             declaration
             if isinstance(declaration, str)
@@ -2349,7 +2482,7 @@ def _selected_checks(
 ) -> tuple[str, ...]:
     """The source check of a name, or every one when it is ``None``."""
     checks = source_checks(root, config)
-    if member is not None and (not _NAME.fullmatch(member) or member not in checks):
+    if member is not None and (not is_name(member) or member not in checks):
         raise CiError(
             f"{member!r} is not a source check of this repository; choose one of "
             + ", ".join(checks)
@@ -2861,7 +2994,7 @@ def check_existing(
         each difference.
     """
     version = Version.parse(member.version)
-    name = PackageName(member=member.name)
+    name = member.identity()
     if version not in publisher.versions(name):
         return None
     record = publisher.version(name, version)
@@ -2929,14 +3062,14 @@ def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
     expected = {
         dependency.name: (
             Version.parse(dependency.version).render(),
-            _did_of(dependency),
+            _uri_of(dependency),
         )
         for dependency in member.dependencies
     }
     actual = {
         item.name: (
             item.minimum.render(),
-            item.package.split("/")[2] if expected.get(item.name, ("", ""))[1] else "",
+            item.package if expected.get(item.name, ("", ""))[1] else "",
         )
         for item in entry.dependencies
     }
@@ -2946,9 +3079,22 @@ def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
         )
 
 
-def _did_of(dependency: MemberDependency) -> str:
-    actor = dependency.package[1:].rsplit("/", 1)[0] if dependency.package else ""
-    return actor if actor.startswith("did:") else ""
+def _uri_of(dependency: MemberDependency) -> str:
+    """The AT-URI a dependency names its package by, when it names a DID.
+
+    Parameters
+    ----------
+    dependency : MemberDependency
+        The dependency.
+
+    Returns
+    -------
+    str
+        The package's AT-URI; empty for a publisher given by handle or by an
+        index, which only the network resolves.
+    """
+    publisher, name = dependency.reference()
+    return package_uri(publisher, name) if is_did(publisher) else ""
 
 
 def _tree(root: Path, commit: str, member: Member) -> str:
@@ -3004,12 +3150,15 @@ def _plan_claims(
 ) -> tuple[ResolvedClaim, ...]:
     if not declarations:
         return ()
-    republications = {item.targets[0].name for item in declarations if item.republish}
+    identities = {member.name: member.identity() for member in members}
+    republications = {
+        item.targets[0].name.member for item in declarations if item.republish
+    }
     planned_entries = {
         name: atindex.parse_record(
             json.loads(records[name]),
             where="publication plan",
-            package=package_uri(identity.settings.publisher, PackageName(member=name)),
+            package=package_uri(identity.settings.publisher, identities[name]),
         )
         for name in sorted(republications & records.keys())
     }
@@ -3043,7 +3192,7 @@ def draft_provenance(
     name : str
         The local claim name.
     sources : Sequence[str]
-        Published releases written as ``@DID/name@version``.
+        Published releases written as ``@DID/[workspace/]name@version``.
     targets : Sequence[str]
         Local member names.
 
@@ -3058,7 +3207,7 @@ def draft_provenance(
         If a target is not local or the source or target cannot be built.
     """
     members = member_manifests(root, config)
-    local = {member.name: member.version for member in members}
+    local = {member.name: member for member in members}
     for target in targets:
         if target not in local:
             raise CiError(f"{name}: {target} is not a local member")
@@ -3069,7 +3218,10 @@ def draft_provenance(
             name,
             config.release.version or members[0].version,
             sources,
-            [f"{target}@{local[target]}" for target in targets],
+            [
+                f"{local[target].identity().render()}@{local[target].version}"
+                for target in targets
+            ],
             packages,
         )
 
@@ -3105,7 +3257,7 @@ def check_provenance(
         check, or a source or target cannot be built.
     """
     release = config.release
-    members = ordered_members(member_manifests(root, config), release.publisher)
+    members = _ordered(root, config)
     values = [(path, read_declaration_file(path)) for path in files]
     declarations = active_declarations(values, release, members, labeled=False)
     version = release.version or members[0].version
@@ -3144,21 +3296,19 @@ def _published_versions(
             if version != Version.parse(member.version)
         }
         for member in members
-        for name in (PackageName(member=member.name),)
+        for name in (member.identity(),)
     }
 
 
 def _check_external(member: Member, siblings: set[str]) -> None:
     for dependency in member.dependencies:
-        if dependency.name in siblings or not dependency.package:
+        publisher, name = dependency.reference()
+        if dependency.name in siblings or not publisher:
             continue
-        actor = dependency.package[1:].rsplit("/", 1)[0]
         minimum = Version.parse(dependency.version)
         if not any(
             minimum.compatible(version) and version.key() >= minimum.key()
-            for version in atindex.Publisher.open(actor).available(
-                PackageName(member=dependency.name)
-            )
+            for version in atindex.Publisher.open(publisher).available(name)
         ):
             raise CiError(
                 f"no available release satisfies {member.name}'s dependency "
@@ -3169,7 +3319,7 @@ def _check_external(member: Member, siblings: set[str]) -> None:
 def _package_reference(
     identity: ReleaseIdentity, member: Member
 ) -> atindex.PublishedPackage:
-    name = PackageName(member=member.name)
+    name = member.identity()
     return atindex.PublishedPackage(
         name=name,
         uri=package_uri(identity.settings.publisher, name),
@@ -3222,10 +3372,8 @@ def plan(
     environ = os.environ if environ is None else environ
     identity = release_identity(root, config, environ)
     require_main_ci(identity, config, source_checks(root, config), api)
-    members = ordered_members(
-        member_manifests(root, config), identity.settings.publisher
-    )
-    actor = f"at://{identity.settings.publisher}"
+    members = _ordered(root, config)
+    actor = f"{SCHEME}{identity.settings.publisher}"
     repository = atindex.connect_repository(actor)
     publisher = atindex.Publisher(repository)
     names = {member.name for member in members}
@@ -3318,9 +3466,7 @@ def _planned_entry(
     entry = atindex.parse_record(
         json.loads(approved.records[member.name]),
         where=str(where),
-        package=package_uri(
-            identity.settings.publisher, PackageName(member=member.name)
-        ),
+        package=package_uri(identity.settings.publisher, member.identity()),
     )
     if (
         entry.name != member.name
@@ -3336,45 +3482,83 @@ def _planned_entry(
     return entry
 
 
-def request_grants(config: CiConfig, members: Sequence[Member]) -> tuple[str, ...]:
-    """Ask the configured index to grant each member's name that it has not granted.
+def request_release_grant(config: CiConfig, members: Sequence[Member]) -> str:
+    """Ask the configured index to grant the released name, unless it has.
+
+    A workspace asks for its own name, which makes every member its releases
+    list official; a single package asks for its name. An account that is its
+    own index grants names itself and asks for none.
 
     Parameters
     ----------
     config : CiConfig
-        The configuration; ``[release].index`` names the index (the default
-        index when empty) and ``[release].publisher`` the members' publisher.
+        The configuration; ``[release].index`` names the index, empty to ask
+        none, and ``[release].publisher`` the publisher.
     members : Sequence[Member]
-        The members, in the order to request them.
+        The released members.
 
     Returns
     -------
-    tuple[str, ...]
-        The names requested; a name the index already grants to the
-        member's package is skipped.
+    str
+        The name requested; empty when none was, since the index grants it
+        already, no index is configured, or the publisher is the index.
 
     Raises
     ------
     CiError
-        If the index grants a member's name to another package.
+        If the index grants the name to another package or workspace.
+    PackageIndexError
+        If a record cannot be read or written.
     """
-    index = (
-        f"at://{config.release.index}" if config.release.index else DEFAULT_INDEX_URL
+    release = config.release
+    if release.index in ("", release.publisher):
+        return ""
+    url = f"{SCHEME}{release.index}"
+    name = config.workspace or members[0].name
+    subject = (
+        workspace_uri(release.publisher, name)
+        if config.workspace
+        else package_uri(release.publisher, members[0].identity())
     )
-    directory = atindex.connect_repository(index)
-    requested: list[str] = []
-    for member in members:
-        stored = directory.get_record(ENTRY_COLLECTION, member.name)
-        if stored is None:
-            request_grant(index, member.name)
-            requested.append(member.name)
-            continue
-        grant = atindex.parse_grant(stored.value, where=index, kind="package")
-        if grant.subject != package_uri(
-            config.release.publisher, PackageName(member=member.name)
-        ):
-            raise CiError(f"{index} already grants {member.name} to {grant.subject}")
-    return tuple(requested)
+    held = atindex.AtprotoIndex("release", url, atindex.connect_repository(url)).held(
+        name
+    )
+    if held is None:
+        request_grant(url, name, workspace=bool(config.workspace))
+        return name
+    if held.subject != subject:
+        raise CiError(f"{url} already grants {name} to {held.subject}")
+    return ""
+
+
+def withdraw_requests(config: CiConfig) -> tuple[str, ...]:
+    """Delete the publisher's requests for names the configured index grants.
+
+    Parameters
+    ----------
+    config : CiConfig
+        The configuration, whose publisher must be signed in.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The deleted requests' AT-URIs.
+
+    Raises
+    ------
+    PackageIndexError
+        If the publisher is not signed in or a deletion is refused.
+    """
+    release = config.release
+    if not release.index:
+        return ()
+    withdrawn = withdraw_granted(
+        atindex.connect_repository(f"{SCHEME}{release.index}"),
+        atindex.connect_owned_repository(f"{SCHEME}{release.publisher}"),
+    )
+    for uri in withdrawn:
+        print(f"withdrew the granted request {uri}", flush=True)
+    return withdrawn
 
 
 def _workspace_release(
@@ -3388,7 +3572,6 @@ def _workspace_release(
     settings = identity.settings
     return publish_workspace(
         repository,
-        settings.workspace,
         Version.parse(settings.version),
         identity.git,
         identity.commit,
@@ -3420,7 +3603,9 @@ def publish(
     ``qvr publish`` against the public records immediately before it is
     written, so its siblings exist. Each written record is read back. Then
     a fresh consumer installs every member, the workspace release is checked
-    and published, and every member without a grant requests one.
+    and published, and its name (or the single package's) is requested from
+    the configured index unless it is granted (`request_release_grant`).
+    Requests the index has granted are withdrawn.
 
     Parameters
     ----------
@@ -3455,13 +3640,11 @@ def publish(
             "configure the publisher's credentials (QVR_ATPROTO_IDENTIFIER, "
             "QVR_ATPROTO_APP_PASSWORD) in the publishing environment"
         )
-    members = ordered_members(
-        member_manifests(root, config), identity.settings.publisher
-    )
+    members = _ordered(root, config)
     approved = read_plan(
         plan_path, environ.get("QVR_PUBLICATION_PLAN_SHA256", ""), identity, members
     )
-    actor = f"at://{identity.settings.publisher}"
+    actor = f"{SCHEME}{identity.settings.publisher}"
     public = atindex.connect_repository(actor)
     if _published_versions(atindex.Publisher(public), members) != approved.versions:
         raise CiError("the members' published versions changed since planning")
@@ -3526,8 +3709,10 @@ def publish(
         ClaimResolution(config.release, cache).finish(
             declarations, approved.provenance, owned
         )
-    for name in request_grants(config, members):
-        print(f"requested a grant of {name}", flush=True)
+    requested = request_release_grant(config, members)
+    if requested:
+        print(f"requested a grant of {requested}", flush=True)
+    withdraw_requests(config)
     return tuple(written)
 
 
@@ -3574,7 +3759,9 @@ def install_as_consumer(
         manifest["dependencies"] = {
             member.name: {
                 "version": member.version,
-                "package": f"@{identity.settings.publisher}/{member.name}",
+                "package": (
+                    f"@{identity.settings.publisher}/{member.identity().render()}"
+                ),
             }
             for member in members
         }
@@ -3617,6 +3804,10 @@ def verify(
 ) -> None:
     """Run ``qvr ci verify``: replay the published release from the public records.
 
+    With the publisher's credentials in the environment, requests the
+    configured index has granted are withdrawn as well; the checks themselves
+    read public records only.
+
     Parameters
     ----------
     root : Path
@@ -3634,12 +3825,10 @@ def verify(
     """
     environ = os.environ if environ is None else environ
     identity = release_identity(root, config, environ)
-    members = ordered_members(
-        member_manifests(root, config), identity.settings.publisher
-    )
+    members = _ordered(root, config)
     cache = GitCache(root / ".qvr" / "publish")
     _, declarations = _release_declarations(root, config, identity, members, cache)
-    public = atindex.connect_repository(f"at://{identity.settings.publisher}")
+    public = atindex.connect_repository(f"{SCHEME}{identity.settings.publisher}")
     records: dict[str, atindex.PublishedVersion] = {}
     for member in members:
         record = check_existing(root, identity, member, atindex.Publisher(public))
@@ -3651,6 +3840,8 @@ def verify(
         _workspace_release(identity, public, cache, check=True)
     if declarations:
         ClaimResolution(config.release, cache).finish(declarations)
+    if all(environ.get(key) for key in _CREDENTIALS[:2]):
+        withdraw_requests(config)
 
 
 __all__ = ["CiError"]

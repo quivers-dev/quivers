@@ -9,8 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from quivers.packages import atindex, atlineage, atprovenance, ci, ci_provenance
-from quivers.packages._grant_requests import REQUEST, request_grant
+from quivers.packages import (
+    atindex,
+    atlineage,
+    atprovenance,
+    atworkspace,
+    ci,
+    ci_provenance,
+)
 from quivers.packages.atlineage import (
     ProvenanceView,
     attest,
@@ -27,6 +33,7 @@ from quivers.packages.atnames import (
     WORKSPACE_COLLECTION,
     WORKSPACE_DERIVATION_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     package_uri,
 )
 from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
@@ -37,10 +44,12 @@ from quivers.packages.lineage import rkey_of
 from quivers.packages.provenance import module_of
 from quivers.packages.release import VersionInterface
 from quivers.packages.versions import Version
+from tests.packages._records import CREATED, workspace_value
 from tests.packages._support import commit_all, git, isolate_git
 from tests.packages.test_ci import (
     DID,
     GRAMMARS,
+    INDEX,
     OTHER,
     MemoryRepository,
     Release,
@@ -93,8 +102,8 @@ def _split(did: str = OTHER, *, evidence: str = "index") -> JsonObject:
         "name": "split",
         "release": "0.1.0",
         "kind": "package",
-        "sources": [f"@{did}/old@0.1.0"],
-        "targets": ["grammar@0.1.0", "categorial@0.1.0"],
+        "sources": [f"@{did}/before/old@0.1.0"],
+        "targets": ["grammars/grammar@0.1.0", "grammars/categorial@0.1.0"],
         "pairs": [
             _pair("one", 0, "grammar.one", "same"),
             _pair("two", 1, "categorial.second", "renamed"),
@@ -118,7 +127,7 @@ def _factor() -> JsonObject:
         "kind": "factored",
         "sources": [f"@{OTHER}/before@0.1.0"],
         "witnesses": ["split"],
-        "new": ["ccg@0.1.0"],
+        "new": ["grammars/ccg@0.1.0"],
         "evidence": "index",
     }
 
@@ -141,18 +150,12 @@ def _workspace_record(
     identity = repo.get_record(WORKSPACE_COLLECTION, workspace)
     if identity is None and create:
         identity = repo.create_record(
-            WORKSPACE_COLLECTION,
-            workspace,
-            {
-                "$type": WORKSPACE_COLLECTION,
-                "name": workspace,
-                "source": "https://example.org",
-            },
+            WORKSPACE_COLLECTION, workspace, workspace_value(workspace)
         )
     pins: list[JsonValue] = []
     publisher = atindex.Publisher(repo)
     for member in members:
-        package = publisher.package(member.entry.name)
+        package = publisher.package(member.entry.identity())
         assert package is not None
         pins.append(
             {
@@ -168,8 +171,9 @@ def _workspace_record(
         "git": "https://example.org",
         "commit": "b" * 40,
         "members": pins,
+        "createdAt": CREATED,
     }
-    key = atindex.record_key(workspace, version)
+    key = f"{workspace}:{version.render()}"
     if create and repo.get_record(WORKSPACE_RELEASE_COLLECTION, key) is None:
         assert identity is not None
         release["workspace"] = {"uri": identity_uri, "cid": identity.cid}
@@ -201,7 +205,7 @@ class Scenario:
         _workspace(self.root, GRAMMARS, extra=extra, version=version)
         config = self.root / ci.CONFIG_PATH
         config.write_text(
-            config.read_text().replace(f'index = "{DID}"', f'index = "{index}"'),
+            config.read_text().replace(f'index = "{INDEX}"', f'index = "{index}"'),
             encoding="utf-8",
         )
         for file, claim in zip(files, claims, strict=True):
@@ -210,7 +214,7 @@ class Scenario:
         git(self.root, "update-ref", "refs/remotes/origin/main", commit)
         self.release = Release(self.root, commit, tmp_path, monkeypatch)
         self.other = MemoryRepository(OTHER)
-        self.index = MemoryRepository(ci.DEFAULT_INDEX_URL.removeprefix("at://"))
+        self.index = MemoryRepository(INDEX)
         self.symbols = SYMBOLS.copy()
         self.own = self.release.repository
         self.next_tid = 0
@@ -227,6 +231,7 @@ class Scenario:
         monkeypatch.setattr(atlineage, "_now", lambda created: STAMP)
         monkeypatch.setattr(atprovenance, "_timestamp", lambda created: STAMP)
         monkeypatch.setattr(atindex, "record_time", lambda created=None: STAMP)
+        monkeypatch.setattr(atworkspace, "record_time", lambda created=None: STAMP)
         monkeypatch.setattr(self.own, "create_record", self.write)
 
     def connect(self, url: str | None = None) -> MemoryRepository:
@@ -258,10 +263,12 @@ class Scenario:
         name: str = "old",
         did: str = OTHER,
         version: str = "0.1.0",
+        workspace: str = "before",
     ) -> atindex.PublishedVersion:
         return atindex.Publisher(self.connect(f"at://{did}")).publish(
             IndexEntry(
                 name=name,
+                workspace=workspace,
                 version=Version.parse(version),
                 url="https://example.org/source.git",
                 commit="a" * 40,
@@ -271,7 +278,6 @@ class Scenario:
     def workspace(
         self,
         repository: MemoryRepository,
-        name: str,
         version: Version,
         url: str,
         revision: str,
@@ -284,14 +290,15 @@ class Scenario:
         check: bool = False,
         exact_members: bool = False,
     ) -> JsonObject:
+        name = self.release.config.workspace
         publisher = atindex.Publisher(repository)
         records = tuple(
-            publisher.version(member.name, Version.parse(member.version))
+            publisher.version(member.identity(), Version.parse(member.version))
             for member in self.release.members
         )
         if check:
             assert repository.get_record(
-                WORKSPACE_RELEASE_COLLECTION, atindex.record_key(name, version)
+                WORKSPACE_RELEASE_COLLECTION, f"{name}:{version.render()}"
             )
         return _workspace_record(
             repository, name, records, create=not (dry_run or check), version=version
@@ -304,7 +311,9 @@ class Scenario:
     ) -> tuple[InterfaceSymbol, ...]:
         return self.symbols[release.entry.name]
 
-    def local_interface(self, directory: Path, cache: GitCache) -> VersionInterface:
+    def local_interface(
+        self, directory: Path, cache: GitCache, *, entry: IndexEntry | None = None
+    ) -> VersionInterface:
         return VersionInterface(
             interface=PackageInterface(
                 package=directory.name,
@@ -364,7 +373,7 @@ def test_factored_release_checks_drafts_and_attests(
         setup.root,
         setup.release.config,
         "split",
-        [f"@{OTHER}/old@0.1.0"],
+        [f"@{OTHER}/before/old@0.1.0"],
         ["grammar", "categorial"],
     )
     pairs = draft["pairs"]
@@ -404,7 +413,7 @@ def test_gathered_one_publisher(
         "name": "gather",
         "release": "0.1.0",
         "kind": "gathered",
-        "sources": [f"@{DID}/{name}@0.1.0" for name in GRAMMARS],
+        "sources": [f"@{DID}/grammars/{name}@0.1.0" for name in GRAMMARS],
     }
     setup = Scenario(tmp_path, monkeypatch, (gathered,))
     for member in setup.release.members:
@@ -467,7 +476,7 @@ def test_refusals(
     if mutation == "new":
         del factor["new"]
     if mutation == "target":
-        split["targets"] = ["other@0.1.0", "categorial@0.1.0"]
+        split["targets"] = ["grammars/other@0.1.0", "grammars/categorial@0.1.0"]
     if mutation == "draft":
         split["unaccounted"] = {
             "sources": [{"release": 0, "name": "old", "paths": ["old.gone"]}]
@@ -510,7 +519,7 @@ def test_cid_drift_fails_before_publication(
     setup = Scenario(tmp_path, monkeypatch, (_split(),))
     setup.publish_source()
     setup.plan()
-    source = setup.other.get_record(COLLECTION, "old:0.1.0")
+    source = setup.other.get_record(COLLECTION, "before.old:0.1.0")
     assert source is not None and isinstance(source.value, dict)
     setup.other.put_record(
         COLLECTION, source.rkey, {**source.value, "extra": "CID changed"}
@@ -524,33 +533,11 @@ def test_resume_after_each_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = _factored(tmp_path, monkeypatch)
-    put_record = setup.own.put_record
-
-    def put_with_grant_interruption(
-        collection: str,
-        key: str,
-        value: Mapping[str, JsonValue],
-        *,
-        swap_record: str | None = None,
-    ) -> StoredRecord:
-        if collection != REQUEST:
-            return put_record(collection, key, value, swap_record=swap_record)
-        stored = put_record(
-            collection, key, {**value, "createdAt": STAMP}, swap_record=swap_record
-        )
-        setup.writes.append((collection, key))
-        if len(setup.writes) == setup.interrupt:
-            raise InterruptedError(f"interrupted after {collection}/{key}")
-        return stored
-
-    monkeypatch.setattr(ci, "request_grant", request_grant)
-    monkeypatch.setattr(setup.own, "put_record", put_with_grant_interruption)
     setup.plan()
     setup.publish()
     expected_records = setup.own.records.copy()
     expected_writes = setup.writes.copy()
     assert len(list(setup.own.list_records(ATTESTATION_COLLECTION))) == 2
-    assert len(list(setup.own.list_records(REQUEST))) == len(GRAMMARS)
     for count in range(1, len(expected_writes) + 1):
         setup.own.records.clear()
         setup.writes.clear()
@@ -639,7 +626,7 @@ def test_attestation_requires_content_at_published_source(
     assert not list(setup.own.list_records(ATTESTATION_COLLECTION))
 
 
-def test_no_claims_keep_legacy_plan_bytes(
+def test_a_plan_without_claims_lists_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = Scenario(tmp_path, monkeypatch, (), index="")
@@ -712,7 +699,7 @@ def test_file_provenance_uses_blob_at_full_commit(
         "name": "from_file",
         "release": "0.1.0",
         "kind": "package",
-        "targets": ["grammar@0.1.0"],
+        "targets": ["grammars/grammar@0.1.0"],
         "fileSources": [f"{source.as_uri()}@{commit}:rules.txt"],
         "fromFiles": [{"file": 0, "target": {"release": 0, "path": "grammar.one"}}],
     }
@@ -774,15 +761,24 @@ def test_factored_release_uses_existing_succession(
     old_split = setup.publish_source()
     old_ccg = setup.publish_source("ccg", version="0.0.9")
     _workspace_record(setup.other, "before", (old_split, old_ccg))
+    successor = PackageName(member="ccg", workspace="grammars")
+    setup.own.create_record(
+        WORKSPACE_COLLECTION, "grammars", workspace_value("grammars")
+    )
     setup.own.create_record(
         PACKAGE_COLLECTION,
-        "ccg",
-        atindex.package_record("ccg", setup.release.identity.git),
+        successor.key(),
+        atindex.package_record(
+            successor,
+            setup.release.identity.git,
+            workspace=record_uri(DID, WORKSPACE_COLLECTION, "grammars"),
+        ),
     )
     succession = atlineage.claim_succession(
         setup.own,
         ProvenanceView(),
-        package_uri(OTHER, "ccg"),
+        package_uri(OTHER, PackageName(member="ccg", workspace="before")),
+        package_uri(DID, successor),
     )
     assert succession.claim.uri == successor_claim
     attest(
@@ -806,13 +802,16 @@ def test_package_move_with_republication(
         "name": "move_grammar",
         "release": "0.1.0",
         "kind": "package_move",
-        "sources": [f"@{OTHER}/grammar@0.0.9", f"@{OTHER}/grammar@0.1.0"],
-        "targets": ["grammar@0.1.0"],
+        "sources": [
+            f"@{OTHER}/grammars/grammar@0.0.9",
+            f"@{OTHER}/grammars/grammar@0.1.0",
+        ],
+        "targets": ["grammars/grammar@0.1.0"],
         "republish": ["0.1.0"],
         "evidence": "index",
     }
     setup = Scenario(tmp_path, monkeypatch, (declaration,))
-    setup.publish_source("grammar", version="0.0.9")
+    setup.publish_source("grammar", version="0.0.9", workspace="grammars")
     member = next(m for m in setup.release.members if m.name == "grammar")
     entry = _entry(setup.release.identity, member)
     atindex.Publisher(setup.other).publish(entry)
@@ -824,12 +823,12 @@ def test_package_move_with_republication(
     setup.verify()
     claim = ProvenanceView().succession_claim(setup.claim(SUCCESSION_COLLECTION))
     assert [rkey_of(item.release.uri) for item in claim.carried] == [
-        "grammar:0.0.9",
-        "grammar:0.1.0",
+        "grammars.grammar:0.0.9",
+        "grammars.grammar:0.1.0",
     ]
     copied = claim.carried[1].republished
     assert copied is not None
-    current = atindex.Publisher(setup.own).version("grammar", VERSION)
+    current = atindex.Publisher(setup.own).version(member.identity(), VERSION)
     assert (copied.uri, copied.cid) == (current.uri, current.cid)
     assert len(list(setup.own.list_records(ATTESTATION_COLLECTION))) == 1
 
@@ -848,7 +847,7 @@ def test_workspace_move_pending_endorsement(
         "endorsements": [OTHER],
     }
     setup = Scenario(tmp_path, monkeypatch, (declaration,))
-    source = setup.publish_source("grammar", version="0.0.9")
+    source = setup.publish_source("grammar", version="0.0.9", workspace="grammars")
     _workspace_record(
         setup.other, "grammars", (source,), version=Version.parse("0.0.9")
     )
@@ -873,8 +872,8 @@ def test_move_rejects_changed_republication_before_any_write(
         "name": "move_grammar",
         "release": "0.1.0",
         "kind": "package_move",
-        "sources": [f"@{OTHER}/grammar@0.1.0"],
-        "targets": ["grammar@0.1.0"],
+        "sources": [f"@{OTHER}/before/grammar@0.1.0"],
+        "targets": ["grammars/grammar@0.1.0"],
         "republish": ["0.1.0"],
         "evidence": "index",
     }
@@ -896,8 +895,8 @@ def test_factored_release_uses_package_move_declared_in_the_same_release(
         "name": "move_ccg",
         "release": "0.1.0",
         "kind": "package_move",
-        "sources": [f"@{OTHER}/ccg@0.0.9"],
-        "targets": ["ccg@0.1.0"],
+        "sources": [f"@{OTHER}/before/ccg@0.0.9"],
+        "targets": ["grammars/ccg@0.1.0"],
         "evidence": "index",
     }
     setup = Scenario(tmp_path, monkeypatch, (_split(), move, factor))
@@ -911,26 +910,68 @@ def test_factored_release_uses_package_move_declared_in_the_same_release(
     assert len(list(setup.own.list_records(WORKSPACE_DERIVATION_COLLECTION))) == 1
 
 
-def test_merge_two_workspaces_without_inventing_member_moves(
+def test_merging_two_workspaces_moves_their_members(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    declaration = {
+    """Within one account, a member moves to another workspace by its own claim."""
+    moves: list[JsonObject] = [
+        {
+            "name": f"move_{member}",
+            "release": "0.1.0",
+            "kind": "package_move",
+            "sources": [f"@{DID}/{workspace}/{member}@0.0.9"],
+            "targets": [f"grammars/{member}@0.1.0"],
+        }
+        for workspace, member in (("syntax", "grammar"), ("categories", "categorial"))
+    ]
+    merge: JsonObject = {
         "name": "merge_grammars",
         "release": "0.1.0",
         "kind": "merged",
         "sources": [f"@{DID}/syntax@0.0.9", f"@{DID}/categories@0.0.9"],
-        "new": ["ccg@0.1.0"],
+        "witnesses": ["move_grammar", "move_categorial"],
+        "new": ["grammars/ccg@0.1.0"],
     }
-    setup = Scenario(tmp_path, monkeypatch, (declaration,))
+    setup = Scenario(tmp_path, monkeypatch, (*moves, merge))
     earlier = Version.parse("0.0.9")
-    syntax = setup.publish_source("grammar", did=DID, version=earlier.render())
-    categories = setup.publish_source("categorial", did=DID, version=earlier.render())
-    _workspace_record(setup.own, "syntax", (syntax,), version=earlier)
-    _workspace_record(setup.own, "categories", (categories,), version=earlier)
+    for workspace, member in (("syntax", "grammar"), ("categories", "categorial")):
+        released = setup.publish_source(
+            member, did=DID, version=earlier.render(), workspace=workspace
+        )
+        _workspace_record(setup.own, workspace, (released,), version=earlier)
     setup.plan()
     setup.publish()
     setup.verify()
     assert len(list(setup.own.list_records(WORKSPACE_DERIVATION_COLLECTION))) == 1
-    assert not list(setup.own.list_records(SUCCESSION_COLLECTION))
+    assert len(list(setup.own.list_records(SUCCESSION_COLLECTION))) == 2
     assert not list(setup.own.list_records(DERIVATION_COLLECTION))
+
+
+def test_a_move_changes_the_account_or_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    move: JsonObject = {
+        "name": "stay",
+        "release": "0.1.0",
+        "kind": "package_move",
+        "sources": [f"@{DID}/grammars/grammar@0.0.9"],
+        "targets": ["grammars/grammar@0.1.0"],
+    }
+    setup = Scenario(tmp_path, monkeypatch, (move,))
+    setup.publish_source("grammar", did=DID, version="0.0.9", workspace="grammars")
+    with pytest.raises(ci.CiError, match="another account or another workspace"):
+        setup.plan()
+
+
+@pytest.mark.parametrize(
+    "target", ["grammar@0.1.0", f"@{DID}/grammars/grammar@0.1.0", "other/grammar@0.1.0"]
+)
+def test_a_target_is_named_whole_without_its_publisher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    claim = {**_split(), "targets": [target, "grammars/categorial@0.1.0"]}
+    setup = Scenario(tmp_path, monkeypatch, (claim,))
+    setup.publish_source()
+    with pytest.raises(ci.CiError, match="not a member|names a publisher"):
+        setup.plan()

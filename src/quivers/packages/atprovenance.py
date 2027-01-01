@@ -60,6 +60,7 @@ from quivers.packages.atlineage import (
     succession_record,
     successions,
     trust_set,
+    publication_of_release,
 )
 from quivers.packages.atnames import (
     COLLECTION,
@@ -82,7 +83,6 @@ from quivers.packages.lineage import (
     lineage_order,
     lineage_releases,
     lineages,
-    rkey_of,
 )
 from quivers.packages.provenance import (
     CHANGES,
@@ -984,16 +984,6 @@ def workspace_members(view: ProvenanceView, uri: str) -> tuple[StrongRef, ...]:
     )
 
 
-def _publication_of_release(uri: str) -> str:
-    collection = collection_of(uri)
-    publication = next(
-        (key for key, value in RELEASE_COLLECTIONS.items() if value == collection), None
-    )
-    if publication is None:
-        raise PackageIndexError(f"{uri} is not a release record")
-    return record_uri(did_of(uri), publication, rkey_of(uri).partition(":")[0])
-
-
 def release_order(
     view: ProvenanceView, releases: Iterable[str], trust: Iterable[str]
 ) -> frozenset[ReleasePair]:
@@ -1017,7 +1007,7 @@ def release_order(
     trusted = tuple(sorted(set(trust)))
     publications = sorted(
         {
-            _publication_of_release(uri)
+            publication_of_release(uri)
             for uri in releases
             if collection_of(uri) == COLLECTION
         }

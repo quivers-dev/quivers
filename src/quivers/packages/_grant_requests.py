@@ -19,10 +19,8 @@ import didactic.api as dx
 from quivers.packages import atindex
 from quivers.packages.atindex import GrantKind
 from quivers.packages.atnames import (
-    ENTRY_COLLECTION,
     REQUEST_COLLECTION,
     SCHEME,
-    WORKSPACE_ENTRY_COLLECTION,
     WORKSPACE_REQUEST_COLLECTION,
     PackageName,
     is_name,
@@ -183,12 +181,15 @@ def granted_name(index: RecordRepository, name: str) -> GrantKind | None:
     -------
     GrantKind | None
         ``package`` or ``workspace``; ``None`` when the name is free.
+
+    Raises
+    ------
+    PackageIndexError
+        If the index's grant of the name is malformed.
     """
-    if index.get_record(ENTRY_COLLECTION, name) is not None:
-        return "package"
-    if index.get_record(WORKSPACE_ENTRY_COLLECTION, name) is not None:
-        return "workspace"
-    return None
+    url = f"{SCHEME}{index.did}"
+    grant = atindex.AtprotoIndex("asked", url, index).held(name)
+    return None if grant is None else grant.kind()
 
 
 def _requested_name(text: str, kind: GrantKind) -> str:

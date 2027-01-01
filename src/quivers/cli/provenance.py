@@ -62,8 +62,13 @@ from quivers.packages.atnames import (
     WORKSPACE_DERIVATION_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
     is_actor,
+    PackageName,
+    package_name_of_key,
     package_uri,
     parse_package_name,
+    parse_package_reference,
+    parse_workspace_reference,
+    split_release_reference,
 )
 from quivers.packages.atprovenance import (
     read_derivation,
@@ -296,13 +301,9 @@ class _Context:
                 return published_release(self.view, text)
             except ProvenanceSourceError as error:
                 raise CommandError("provenance-reference", str(error)) from error
-        actor, name, version = _split_release(text)
-        try:
-            return Publisher(self.view.repository(self.did(actor))).version(
-                parse_package_name(name), version
-            )
-        except ValueError as error:
-            raise CommandError("provenance-reference", str(error)) from error
+        reference, version = _split_release(text)
+        actor, name = _named_package(reference)
+        return Publisher(self.view.repository(self.did(actor))).version(name, version)
 
     def workspace_release(self, text: str) -> StrongRef:
         if text.startswith("at://"):
@@ -315,7 +316,17 @@ class _Context:
             if cid is None:
                 raise CommandError("provenance-reference", f"{text} does not exist")
             return StrongRef(uri=text, cid=cid)
-        actor, name, version = _split_release(text)
+        reference, version = _split_release(text)
+        try:
+            actor, name = parse_workspace_reference(reference)
+        except ValueError as error:
+            raise CommandError("provenance-reference", str(error)) from error
+        if not actor:
+            raise CommandError(
+                "provenance-reference",
+                f"{text!r} names no publisher: write "
+                "@<handle-or-did>/<workspace>@<version>",
+            )
         try:
             found = WorkspacePublisher(self.view.repository(self.did(actor))).release(
                 name, version
@@ -335,19 +346,64 @@ class _Context:
         return found
 
 
-def _split_release(text: str) -> tuple[str, str, Version]:
-    reference, at, version = text.rpartition("@")
-    actor, slash, name = reference.removeprefix("@").rpartition("/")
-    if not text.startswith("@") or not at or not slash or not actor or not name:
+def _split_release(text: str) -> tuple[str, Version]:
+    """The reference and the version of a release named in an argument.
+
+    Parameters
+    ----------
+    text : str
+        ``<reference>@<version>``.
+
+    Returns
+    -------
+    tuple[str, Version]
+        The package or workspace reference, and the version.
+
+    Raises
+    ------
+    CommandError
+        If the text has no such form or names no version.
+    """
+    try:
+        reference, version = split_release_reference(text)
+        return reference, Version.parse(version)
+    except (ValueError, VersionError) as error:
         raise CommandError(
             "provenance-reference",
-            f"{text!r} is not a release: write @<handle-or-did>/<name>@<version> or "
-            "the record's AT-URI",
-        )
+            f"{text!r} is not a release: write "
+            "@<handle-or-did>/[<workspace>/]<name>@<version> or the record's AT-URI",
+        ) from error
+
+
+def _named_package(reference: str) -> tuple[str, PackageName]:
+    """The publisher and the package of a reference that must name both.
+
+    Parameters
+    ----------
+    reference : str
+        ``@<handle-or-did>/[<workspace>/]<name>``.
+
+    Returns
+    -------
+    tuple[str, PackageName]
+        The publisher's handle or DID, and the package.
+
+    Raises
+    ------
+    CommandError
+        If the text has no such form.
+    """
     try:
-        return actor, name, Version.parse(version)
-    except VersionError as error:
+        actor, name = parse_package_reference(reference)
+    except ValueError as error:
         raise CommandError("provenance-reference", str(error)) from error
+    if not actor:
+        raise CommandError(
+            "provenance-reference",
+            f"{reference!r} names no publisher: write "
+            "@<handle-or-did>/[<workspace>/]<name>",
+        )
+    return actor, name
 
 
 def _ref(release: PublishedVersion) -> StrongRef:
@@ -355,7 +411,7 @@ def _ref(release: PublishedVersion) -> StrongRef:
 
 
 def _describe(release: PublishedVersion) -> str:
-    return f"{release.entry.name} {release.entry.version.render()}"
+    return f"{release.entry.identity().render()} {release.entry.version.render()}"
 
 
 def _dump(model: dx.Model) -> JsonValue:
@@ -594,14 +650,16 @@ def _refused(error: ProvenanceAuthoringError) -> CommandError:
 def _move(context: _Context) -> Outcome:
     args = context.args
     repository = atindex.connect_owned_repository(None)
-    actor, _, named = str(args.source).removeprefix("@").partition("/")
     try:
-        predecessor = package_uri(
-            context.did(actor), parse_package_name(named or args.name)
-        )
-        successor = package_uri(repository.did, parse_package_name(args.name))
+        name = parse_package_name(args.name)
     except ValueError as error:
         raise CommandError("provenance-reference", str(error)) from error
+    source = str(args.source)
+    actor, named = (
+        _named_package(source) if "/" in source else (source.removeprefix("@"), name)
+    )
+    predecessor = package_uri(context.did(actor), named)
+    successor = package_uri(repository.did, name)
     try:
         check_succession_ends(predecessor, successor)
     except LineageError as error:
@@ -664,6 +722,7 @@ def _move(context: _Context) -> Outcome:
             repository,
             view,
             predecessor,
+            successor,
             republished=republished,
             note=args.note,
             dry_run=bool(args.dry_run),
@@ -1064,19 +1123,10 @@ def _publication(context: _Context, subject: str) -> str:
             context.record(subject)
             return subject
         return publication_of(context.release(subject))
-    if subject.count("@") == 2:
+    if "@" in subject[1:]:
         return publication_of(context.release(subject))
-    actor, slash, name = subject.removeprefix("@").partition("/")
-    if not subject.startswith("@") or not slash or not name:
-        raise CommandError(
-            "provenance-reference",
-            f"{subject!r} is not a package or a release: write "
-            "@<handle-or-did>/<name>[@<version>]",
-        )
-    try:
-        publication = package_uri(context.did(actor), parse_package_name(name))
-    except ValueError as error:
-        raise CommandError("provenance-reference", str(error)) from error
+    actor, name = _named_package(subject)
+    publication = package_uri(context.did(actor), name)
     context.record(publication)
     return publication
 
@@ -1103,7 +1153,7 @@ def _show(context: _Context) -> Outcome:
             lines=(json.dumps(document, indent=2, sort_keys=True),),
             payload=json.dumps(document, indent=2, sort_keys=True),
         )
-    name = rkey_of(publication)
+    name = package_name_of_key(rkey_of(publication)).render()
     count = len(lineage.publications)
     lines = [
         f"{name} (lineage of {count} publications)"

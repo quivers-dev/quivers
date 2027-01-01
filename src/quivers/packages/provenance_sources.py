@@ -34,7 +34,7 @@ from quivers.packages.lineage import (
     rkey_of,
 )
 from quivers.packages.provenance import Derivation, FileSource
-from quivers.packages.release import fetched_directory, package_version_interface
+from quivers.packages.release import package_version_interface, released_directory
 
 
 class ProvenanceSourceError(ValueError):
@@ -78,6 +78,8 @@ def release_interface(
 ) -> tuple[InterfaceSymbol, ...]:
     """Build a release at its recorded commit and compute its exports.
 
+    Its dependencies are the packages its record names.
+
     Parameters
     ----------
     release : PublishedVersion
@@ -99,10 +101,8 @@ def release_interface(
         If the commit cannot be fetched.
     """
     entry = release.entry
-    directory = fetched_directory(
-        entry.url, entry.commit, entry.subdir, cache, language=entry.language
-    )
-    interface = package_version_interface(directory, cache).interface
+    directory = released_directory(entry, cache)
+    interface = package_version_interface(directory, cache, entry=entry).interface
     if (interface.package, interface.version) != (entry.name, entry.version):
         raise ProvenanceSourceError(
             f"{release.uri} records {entry.name} {entry.version.render()}, but "

@@ -40,6 +40,7 @@ import didactic.api as dx
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
+from quivers.packages.atnames import PackageName
 from quivers.packages.bump import symbol_change_level
 from quivers.packages.interface import InterfaceSymbol, PackageInterface
 from quivers.packages.lenses import DependencyLens
@@ -771,6 +772,8 @@ class TargetDependency(dx.Model):
         The target release's version, the dependency's minimum.
     publisher : str
         The DID of the account that publishes it.
+    workspace : str
+        The name of the workspace it is published in; empty for none.
     index : str
         The name of an index in the dependent's ``[indexes]`` that grants
         the name to that publication; empty when none does, and the
@@ -780,6 +783,7 @@ class TargetDependency(dx.Model):
     name: str
     version: Version
     publisher: str
+    workspace: str = ""
     index: str = ""
 
     def fields(self) -> dict[str, str]:
@@ -788,14 +792,16 @@ class TargetDependency(dx.Model):
         Returns
         -------
         dict[str, str]
-            ``version`` with ``index`` or ``package``.
+            ``version`` with ``index``, ``package``, or, for a workspace
+            member an index makes official, both.
         """
-        if self.index:
-            return {"version": self.version.render(), "index": self.index}
-        return {
-            "version": self.version.render(),
-            "package": f"@{self.publisher}/{self.name}",
-        }
+        whole = PackageName(member=self.name, workspace=self.workspace).render()
+        fields = {"version": self.version.render()}
+        if not self.index:
+            return fields | {"package": f"@{self.publisher}/{whole}"}
+        if self.workspace:
+            fields["package"] = whole
+        return fields | {"index": self.index}
 
     def describe(self) -> str:
         """The dependency as the edit report names it.

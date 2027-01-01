@@ -89,7 +89,7 @@ def add_ci_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     command.add_argument(
         "--from",
         dest="sources",
-        metavar="@DID/NAME@VERSION",
+        metavar="@DID/[WORKSPACE/]NAME@VERSION",
         action="append",
         default=[],
         help="Published source of a provenance draft. May be repeated.",

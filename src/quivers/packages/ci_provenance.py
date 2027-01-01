@@ -33,12 +33,16 @@ from quivers.packages.atnames import (
     COLLECTION,
     DERIVATION_COLLECTION,
     PACKAGE_COLLECTION,
-    parse_package_name,
     SUCCESSION_COLLECTION,
     WORKSPACE_COLLECTION,
     WORKSPACE_DERIVATION_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     is_did,
+    is_name,
+    parse_package_reference,
+    parse_workspace_reference,
+    split_release_reference,
 )
 from quivers.packages.atprovenance import (
     WORKSPACE_KINDS,
@@ -103,7 +107,6 @@ from quivers.packages.workspace import PackageError
 if TYPE_CHECKING:
     from quivers.packages.ci import Member, ReleaseSettings
 
-_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 _FILE = re.compile(r".+@[a-f0-9]{40}:[^/].*")
 _RECORD = re.compile(r"at://([^/]+)/([^/]+)/([a-zA-Z0-9._:~-]+)")
@@ -136,19 +139,37 @@ class CiError(ValueError):
 
 
 class ReleaseName(dx.Model):
-    """A declaration's release address, before resolving its CID."""
+    """A declaration's release address, before resolving its CID.
+
+    Parameters
+    ----------
+    publisher : str
+        The publisher's DID.
+    name : PackageName
+        The package's name; for a workspace release, the workspace's own.
+    version : str
+        The version.
+    collection : str
+        Whether it is a package version or a workspace release.
+    """
 
     publisher: str
-    name: str
+    name: PackageName
     version: str
     collection: str = COLLECTION
 
     def uri(self) -> str:
-        """Return the deterministic AT-URI for this version."""
+        """The deterministic AT-URI of this version.
+
+        Returns
+        -------
+        str
+            The URI.
+        """
         return record_uri(
             self.publisher,
             self.collection,
-            record_key(parse_package_name(self.name), Version.parse(self.version)),
+            record_key(self.name, Version.parse(self.version)),
         )
 
 
@@ -237,17 +258,51 @@ def _release_name(
     publisher: str = "",
     collection: str = COLLECTION,
 ) -> ReleaseName:
-    source, _, release = text.rpartition("@")
-    if publisher:
-        name = source
-    else:
-        publisher, _, name = source.removeprefix("@").rpartition("/")
-        if not source.startswith("@") or not is_did(publisher):
-            raise CiError(f"{where}: {text!r} must be @DID/name@version")
-    if not _NAME.fullmatch(name):
-        raise CiError(f"{where}: {text!r} does not name a valid package or workspace")
+    """Read a release a declaration names.
+
+    Parameters
+    ----------
+    text : str
+        ``@DID/<package>@<version>``, where the package is
+        ``<workspace>/<member>`` or ``<name>``, or ``@DID/<workspace>@<version>``
+        for a workspace release. A release of the declaring publisher leaves
+        out ``@DID/``.
+    where : str
+        The declaration's field, for messages.
+    publisher : str
+        The declaring publisher's DID, when the release must be its own.
+    collection : str
+        Whether a package version or a workspace release is named.
+
+    Returns
+    -------
+    ReleaseName
+        The release.
+
+    Raises
+    ------
+    CiError
+        If the text has no such form.
+    """
+    form = "<workspace>" if collection == WORKSPACE_RELEASE_COLLECTION else "<package>"
+    try:
+        reference, release = split_release_reference(text)
+        if collection == WORKSPACE_RELEASE_COLLECTION:
+            actor, workspace = parse_workspace_reference(reference)
+            name = PackageName(member=workspace)
+        else:
+            actor, name = parse_package_reference(reference)
+    except ValueError as error:
+        raise CiError(f"{where}: {error}") from error
+    if publisher and actor:
+        raise CiError(
+            f"{where}: {text!r} names a publisher; a release of this repository is "
+            f"{form}@<version>"
+        )
+    if not publisher and not is_did(actor):
+        raise CiError(f"{where}: {text!r} must be @DID/{form}@<version>")
     return ReleaseName(
-        publisher=publisher,
+        publisher=publisher or actor,
         name=name,
         version=_version(release, where),
         collection=collection,
@@ -366,7 +421,7 @@ def _declaration(
     if not isinstance(value, dict):
         raise CiError(f"{where} must contain a claim object")
     name = _string(value.get("name"), f"{where}.name")
-    if not _NAME.fullmatch(name):
+    if not is_name(name):
         raise CiError(f"{where}: invalid local claim name {name!r}")
     where = f"{where} ({name})"
     version = _version(
@@ -425,22 +480,27 @@ def _declaration(
                 _release_name(text, f"{where}.targets", publisher)
                 for text in _strings(row, "targets", where)
             )
+        elif not workspace:
+            raise CiError(f"{where}: a workspace move needs a workspace release")
         else:
             targets = (
                 ReleaseName(
                     publisher=publisher,
-                    name=workspace,
+                    name=PackageName(member=workspace),
                     version=version,
                     collection=WORKSPACE_RELEASE_COLLECTION,
                 ),
             )
-        if len(targets) != 1 or not targets[0].name:
+        if len(targets) != 1:
             raise CiError(f"{where}: a move requires exactly one target")
-        if any(source.name != targets[0].name for source in sources):
+        if any(source.name.member != targets[0].name.member for source in sources):
             raise CiError(f"{where}: a move keeps the publication name")
-        predecessors = {source.publisher for source in sources}
-        if len(predecessors) != 1 or publisher in predecessors:
-            raise CiError(f"{where}: a move requires one different predecessor account")
+        predecessors = {(source.publisher, source.name.key()) for source in sources}
+        if len(predecessors) != 1 or (publisher, targets[0].name.key()) in predecessors:
+            raise CiError(
+                f"{where}: a move requires one predecessor of another account or "
+                "another workspace"
+            )
         republished = _strings(row, "republish", where)
         _unique(republished, f"{where}.republish")
         if set(republished) - {source.version for source in sources}:
@@ -452,7 +512,7 @@ def _declaration(
         targets = (
             ReleaseName(
                 publisher=publisher,
-                name=workspace,
+                name=PackageName(member=workspace),
                 version=version,
                 collection=WORKSPACE_RELEASE_COLLECTION,
             ),
@@ -461,7 +521,7 @@ def _declaration(
         _unique(witnesses, f"{where}.witnesses")
         for witness in witnesses:
             if not witness.startswith("at://"):
-                if not _NAME.fullmatch(witness):
+                if not is_name(witness):
                     raise CiError(f"{where}: invalid local witness {witness!r}")
                 continue
             match = _RECORD.fullmatch(witness)
@@ -483,7 +543,10 @@ def _declaration(
             "new": [
                 {
                     "publisher": item.publisher,
-                    "name": item.name,
+                    "name": {
+                        "member": item.name.member,
+                        "workspace": item.name.workspace,
+                    },
                     "version": item.version,
                 }
                 for item in new
@@ -616,11 +679,12 @@ def active_declarations(
         or witness.
     """
     version = release.version or members[0].version
+    workspace = members[0].workspace
     active: dict[str, Declaration] = {}
     seen: set[tuple[str, str]] = set()
     for path, value in values:
         selected, claim = _declaration(
-            value, path, release.publisher, release.workspace, labeled=labeled
+            value, path, release.publisher, workspace, labeled=labeled
         )
         key = selected, claim.name
         if key in seen:
@@ -630,7 +694,7 @@ def active_declarations(
         seen.add(key)
         if selected == version:
             active[claim.name] = claim
-    versions = {member.name: member.version for member in members}
+    versions = {member.identity().key(): member.version for member in members}
     workspaces = [claim for claim in active.values() if claim.kind in WORKSPACE_KINDS]
     if len(workspaces) > 1:
         raise CiError(
@@ -656,7 +720,7 @@ def active_declarations(
             claim.targets if claim.kind in ("package", "package_move") else ()
         )
         for target in (*claim.new, *package_targets):
-            if versions.get(target.name) != target.version:
+            if versions.get(target.name.key()) != target.version:
                 raise CiError(
                     f"{claim.name}: {target.uri()} is not a member at its manifest version"
                 )
@@ -703,7 +767,7 @@ class _PlanningView(ProvenanceView):
                 item
                 for uri, item in self.pending.items()
                 if did_of(uri) == did_of(publication)
-                and item.entry.name == rkey_of(publication)
+                and item.entry.identity().key() == rkey_of(publication)
             ),
         )
 
@@ -894,7 +958,7 @@ class ClaimResolution:
     Parameters
     ----------
     release : ReleaseSettings
-        The publisher, index, and workspace settings.
+        The publisher, index, and release version.
     cache : GitCache
         Cache for sources and their dependencies.
     view : ProvenanceView | None
@@ -922,16 +986,17 @@ class ClaimResolution:
         if uri not in self.interfaces:
             release = published_release(self.public, uri)
             publisher = atindex.Publisher(self.public.repository(name.publisher))
-            if release.entry.version not in publisher.available(
-                parse_package_name(name.name)
-            ):
+            if release.entry.version not in publisher.available(name.name):
                 raise CiError(f"{uri} is yanked")
             self.interfaces[uri] = release_interface(release, self.cache)
         return self.interfaces[uri]
 
     def _local(self, name: ReleaseName, directory: Path) -> tuple[InterfaceSymbol, ...]:
         interface = package_version_interface(directory, self.cache).interface
-        if interface.package != name.name or interface.version.render() != name.version:
+        if (interface.package, interface.version.render()) != (
+            name.name.member,
+            name.version,
+        ):
             raise CiError(
                 f"{name.uri()} built {interface.package} {interface.version.render()} in {directory}"
             )
@@ -942,7 +1007,7 @@ class ClaimResolution:
         symbols = self._source(name) if source else self.interfaces[uri]
         return ClaimRelease(
             ref=_ref(self.public if source else self.view, uri),
-            name=name.name,
+            name=name.name.member,
             version=name.version,
             exports=export_digest(Export.of(item) for item in symbols),
         )
@@ -956,7 +1021,7 @@ class ClaimResolution:
         for target in claim.targets:
             if target.uri() not in self.interfaces:
                 self.interfaces[target.uri()] = (
-                    self._local(target, directories[target.name])
+                    self._local(target, directories[target.name.member])
                     if directories is not None
                     else self._source(target)
                 )
@@ -1008,8 +1073,8 @@ class ClaimResolution:
         source, target = item.sources[0], item.targets[0]
         workspace = item.kind == "workspace_move"
         collection = WORKSPACE_COLLECTION if workspace else PACKAGE_COLLECTION
-        before = record_uri(source.publisher, collection, source.name)
-        after = record_uri(target.publisher, collection, target.name)
+        before = record_uri(source.publisher, collection, source.name.key())
+        after = record_uri(target.publisher, collection, target.name.key())
         check_succession_ends(before, after)
         view = self.view if planned else self.public
         if planned and view.cid(after) is None:
@@ -1020,10 +1085,10 @@ class ClaimResolution:
         if workspace:
             old = WorkspacePublisher(self.public.repository(source.publisher))
             new = WorkspacePublisher(self.public.repository(target.publisher))
-            new_versions = set(new.versions(target.name)) | {
+            new_versions = set(new.versions(target.name.member)) | {
                 Version.parse(target.version)
             }
-            if set(old.versions(source.name)) & new_versions:
+            if set(old.versions(source.name.member)) & new_versions:
                 raise CiError("a workspace move cannot republish a predecessor version")
         else:
             old_versions = {
@@ -1033,7 +1098,7 @@ class ClaimResolution:
                 entry.entry.version.render() for entry in view.releases(after)
             }
             if old_versions & new_versions != set(item.republish):
-                raise CiError("republish must name each version held by both accounts")
+                raise CiError("republish must name each version both publications hold")
 
         pairs = []
         for name in carried:
@@ -1043,7 +1108,7 @@ class ClaimResolution:
                 if (
                     planned
                     and destination.uri() in self.view.pending
-                    and name.name not in self.planned_entries
+                    and name.name.member not in self.planned_entries
                 ):
                     raise CiError(
                         f"{destination.uri()} needs a planned package record to check republication"
@@ -1155,7 +1220,7 @@ class ClaimResolution:
         refs: list[StrongRef] = []
         for member in members:
             name = ReleaseName(
-                publisher=publisher, name=member.name, version=member.version
+                publisher=publisher, name=member.identity(), version=member.version
             )
             uri = name.uri()
             cid = self.public.cid(uri)
@@ -1165,6 +1230,7 @@ class ClaimResolution:
                     entry=self.planned_entries.get(member.name)
                     or IndexEntry(
                         name=member.name,
+                        workspace=member.workspace,
                         version=Version.parse(member.version),
                         url=git,
                         commit=commit,
@@ -1175,10 +1241,10 @@ class ClaimResolution:
                 )
             refs.append(StrongRef(uri=uri, cid=cid))
         self.member_refs = tuple(refs)
-        if self.release.workspace:
+        if members[0].workspace:
             workspace = ReleaseName(
                 publisher=publisher,
-                name=self.release.workspace,
+                name=PackageName(member=members[0].workspace),
                 version=self.release.version,
                 collection=WORKSPACE_RELEASE_COLLECTION,
             ).uri()
@@ -1490,7 +1556,7 @@ class ClaimResolution:
         sources : Sequence[str]
             Published release identifiers.
         targets : Sequence[str]
-            Local member identifiers.
+            Local releases, ``<package>@<version>``.
         directories : Mapping[str, Path]
             Staged local members by name.
 
@@ -1504,7 +1570,7 @@ class ClaimResolution:
         CiError
             A named source or target cannot be built.
         """
-        if not _NAME.fullmatch(name):
+        if not is_name(name):
             raise CiError(f"{name!r} is not a local claim name")
         if not sources or not targets:
             raise CiError(
@@ -1517,7 +1583,8 @@ class ClaimResolution:
         try:
             left = tuple(self._source(item) for item in source_names)
             right = tuple(
-                self._local(item, directories[item.name]) for item in target_names
+                self._local(item, directories[item.name.member])
+                for item in target_names
             )
         except (*_BUILD_ERRORS, CiError) as error:
             raise CiError(f"{name}: {error}") from error

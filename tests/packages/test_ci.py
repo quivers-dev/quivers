@@ -23,15 +23,20 @@ import pytest
 
 from quivers.cli import main
 from quivers.packages import atindex, ci
+from quivers.packages._grant_requests import request_key
 from quivers.packages._pin_reads import PinRead, PinReads, PinRequest
 from quivers.packages.atnames import (
     COLLECTION,
-    ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
+    WORKSPACE_COLLECTION,
+    WORKSPACE_ENTRY_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    WORKSPACE_REQUEST_COLLECTION,
+    PackageName,
     package_uri,
 )
 from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
+from quivers.packages.atworkspace import workspace_uri
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement
 from quivers.packages.lockfile import LockedModule, LockedPackage, read_lockfile
@@ -40,11 +45,14 @@ from quivers.packages.surface import SurfaceError, running_surface
 from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 
+from tests.packages._records import CREATED, workspace_value
 from tests.packages._support import commit_all, git, isolate_git
 
 DID = "did:plc:" + "a" * 24
 OTHER = "did:plc:" + "b" * 24
+INDEX = "did:plc:" + "c" * 24
 SLUG = "example/grammars"
+GRAMMAR = PackageName(member="grammar", workspace="grammars")
 URL = f"https://github.com/{SLUG}.git"
 
 
@@ -79,8 +87,14 @@ def _member(
     return path
 
 
-def _sibling(name: str, version: str = "0.1.0", publisher: str = DID) -> str:
-    return f'{{ version = "{version}", package = "@{publisher}/{name}" }}'
+def _sibling(
+    name: str,
+    version: str = "0.1.0",
+    publisher: str = DID,
+    *,
+    workspace: str = "grammars",
+) -> str:
+    return f'{{ version = "{version}", package = "@{publisher}/{workspace}/{name}" }}'
 
 
 def _workspace(
@@ -94,7 +108,7 @@ def _workspace(
         _member(root, name, dependencies=dependencies)
     listed = ", ".join(f'"packages/{name}"' for name in members)
     (root / "qvr-workspace.toml").write_text(
-        f"[workspace]\nmembers = [{listed}]\n", encoding="utf-8"
+        f'[workspace]\nname = "grammars"\nmembers = [{listed}]\n', encoding="utf-8"
     )
     (root / ".github").mkdir(exist_ok=True)
     (root / ".github" / "qvr-ci.toml").write_text(
@@ -102,9 +116,8 @@ def _workspace(
         f'repository = "{SLUG}"\n'
         'branch = "main"\n'
         f'publisher = "{DID}"\n'
-        f'index = "{DID}"\n'
+        f'index = "{INDEX}"\n'
         f'version = "{version}"\n'
-        'workspace = "grammars"\n'
         'display_name = "Grammars"\n'
         'description = "Grammar formalisms."\n' + extra,
         encoding="utf-8",
@@ -148,7 +161,7 @@ def test_layout_lists_members_in_dependency_order(
 def test_member_outside_the_members_directory(grammars: Path) -> None:
     _member(grammars, "mg", directory="extras/mg")
     (grammars / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/grammar", "extras/mg"]\n'
+        '[workspace]\nname = "grammars"\nmembers = ["packages/grammar", "extras/mg"]\n'
     )
     with pytest.raises(ci.CiError, match="directly under packages/"):
         ci.member_manifests(grammars, _config(grammars))
@@ -166,13 +179,30 @@ def test_member_named_unlike_its_directory(grammars: Path) -> None:
     [
         ('"0.1.0"', "is a sibling and must be declared"),
         (_sibling("grammar", publisher=OTHER), "is a sibling and must be declared"),
+        (_sibling("grammar", workspace="logics"), "is a sibling and must be declared"),
+        (
+            f'{{ version = "0.1.0", package = "@{DID}/grammar" }}',
+            f'"@{DID}/grammars/grammar"',
+        ),
+        (
+            '{ version = "0.1.0", package = "grammars/grammar" }',
+            "is a sibling and must be declared",
+        ),
         (
             '{ version = "0.1.0", index = "default" }',
             "is a sibling and must be declared",
         ),
         ('{ path = "../grammar" }', "path dependency"),
     ],
-    ids=["short-name", "other-publisher", "index", "path"],
+    ids=[
+        "short-name",
+        "other-publisher",
+        "other-workspace",
+        "no-workspace",
+        "no-publisher",
+        "index",
+        "path",
+    ],
 )
 def test_sibling_declarations(grammars: Path, declaration: str, message: str) -> None:
     manifest = grammars / "packages" / "categorial" / "qvr.toml"
@@ -411,43 +441,53 @@ def test_understated_workspace_version(grammars: Path) -> None:
 
 def test_previous_workspace_release_reads_member_pins() -> None:
     repository = MemoryRepository(DID)
+    repository.put_record(
+        WORKSPACE_COLLECTION, "grammars", workspace_value("grammars", URL)
+    )
+    workspace: JsonObject = {"uri": workspace_uri(DID, "grammars"), "cid": "c"}
     for version, members in (
         ("0.1.0", {"grammar": "0.1.0"}),
         ("0.2.0", {"grammar": "0.2.0", "ccg": "0.1.0"}),
         ("0.3.0", {"grammar": "0.3.0"}),
     ):
+        pins: list[JsonValue] = []
+        for name, pinned in members.items():
+            named = PackageName(member=name, workspace="grammars")
+            release = f"at://{DID}/{COLLECTION}/{named.key()}:{pinned}"
+            pins.append(
+                {
+                    "package": {"uri": package_uri(DID, named), "cid": "c"},
+                    "release": {"uri": release, "cid": "c"},
+                    "path": f"packages/{name}",
+                }
+            )
         repository.create_record(
             WORKSPACE_RELEASE_COLLECTION,
             f"grammars:{version}",
             {
+                "$type": WORKSPACE_RELEASE_COLLECTION,
+                "workspace": workspace,
                 "name": "grammars",
                 "version": version,
-                "members": [
-                    {
-                        "release": {
-                            "uri": f"at://{DID}/{COLLECTION}/{name}:{pinned}",
-                            "cid": "c",
-                        }
-                    }
-                    for name, pinned in members.items()
-                ],
+                "git": URL,
+                "commit": "f" * 40,
+                "members": pins,
+                "createdAt": CREATED,
             },
         )
-    found = ci.previous_workspace_release(
-        repository, "grammars", Version.parse("0.3.0")
-    )
-    assert found == (
+
+    def before(version: str) -> tuple[Version, Mapping[str, Version]] | None:
+        return ci.previous_workspace_release(
+            repository, "grammars", Version.parse(version)
+        )
+
+    assert before("0.3.0") == (
         Version.parse("0.2.0"),
         {"grammar": Version.parse("0.2.0"), "ccg": Version.parse("0.1.0")},
     )
-    assert (
-        ci.previous_workspace_release(repository, "grammars", Version.parse("0.1.0"))
-        is None
-    )
-    assert (
-        ci.previous_workspace_release(repository, "other", Version.parse("9.0.0"))
-        is None
-    )
+    assert before("0.1.0") is None
+    other = ci.previous_workspace_release(repository, "other", Version.parse("9.0.0"))
+    assert other is None
 
 
 # Configuration ------------------------------------------------------------
@@ -457,7 +497,7 @@ def test_previous_workspace_release_reads_member_pins() -> None:
     ("replace", "by", "message"),
     [
         (f'publisher = "{DID}"', 'publisher = "alice.example"', "public DID"),
-        ('workspace = "grammars"', 'workspace = "Grammars"', "must name the workspace"),
+        ("[release]", '[release]\nworkspace = "grammars"', "unknown keys: workspace"),
         ('version = "0.1.0"', 'version = "v0.1.0"', "MAJOR.MINOR.PATCH"),
         (
             f'repository = "{SLUG}"',
@@ -488,6 +528,24 @@ def test_single_package_takes_its_version_from_the_manifest(tmp_path: Path) -> N
     path.write_text(path.read_text() + 'version = "0.3.0"\n')
     with pytest.raises(ci.CiError, match="manifest's"):
         ci.read_config(root)
+
+
+def test_a_workspace_is_named_by_its_manifest(grammars: Path) -> None:
+    manifest = grammars / "qvr-workspace.toml"
+    text = manifest.read_text()
+    assert ci.read_config(grammars).workspace == "grammars"
+    members = ci.member_manifests(grammars, _config(grammars))
+    assert {member.identity().render() for member in members} == {
+        "grammars/grammar",
+        "grammars/categorial",
+        "grammars/ccg",
+    }
+    manifest.write_text(text.replace('name = "grammars"\n', ""))
+    with pytest.raises(ci.CiError, match="names no workspace"):
+        ci.read_config(grammars)
+    manifest.write_text(text.replace('"grammars"', '"Grammars"'))
+    with pytest.raises(ci.CiError, match="Grammars"):
+        ci.read_config(grammars)
 
 
 # Required jobs -------------------------------------------------------------
@@ -1466,7 +1524,7 @@ def test_a_pin_that_a_build_refuses_is_refused_before_the_check(
     )
     _module(root, "other", APP, {"pairs": '"1.0.0"'})
     (root / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/app", "packages/other"]\n'
+        '[workspace]\nname = "grammars"\nmembers = ["packages/app", "packages/other"]\n'
     )
     _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
     stage = tmp_path / "stage"
@@ -1490,7 +1548,8 @@ def test_a_sibling_at_an_earlier_surface_is_read_as_written(
     sibling = _module(root, "pairs", PAIRS)
     _module(root, "wrap", WRAP, {"pairs": linked["pairs"]})
     (root / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/pairs", "packages/wrap", "packages/app"]\n'
+        '[workspace]\nname = "grammars"\n'
+        'members = ["packages/pairs", "packages/wrap", "packages/app"]\n'
     )
     stage = tmp_path / "stage"
     stage.mkdir()
@@ -1557,11 +1616,14 @@ def test_a_pinned_repository_that_is_a_workspace_member_of_itself(
     study = tmp_path / "study"
     _member(study, "study", directory=".")
     (study / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["."]\n' + _requirement()
+        '[workspace]\nname = "study"\nmembers = ["."]\n' + _requirement()
     )
     study_commit = commit_all(study, "study")
     manifest = grammars / "packages" / "grammar" / "qvr.toml"
-    manifest.write_text(manifest.read_text() + 'study = "0.1.0"\n')
+    manifest.write_text(
+        manifest.read_text()
+        + f"study = {_sibling('study', publisher=OTHER, workspace='study')}\n"
+    )
     _pin_workspace(grammars, url, commit)
     _add_pins(grammars, study.resolve().as_uri(), study_commit, {"study": "."})
     stage = tmp_path / "stage"
@@ -1594,7 +1656,8 @@ def test_a_pin_depends_only_on_pins_that_do_not_depend_on_it(
     grammars: Path, tmp_path: Path, dependency: str, message: str
 ) -> None:
     upstream = tmp_path / "upstream"
-    _member(upstream, "logic", "0.2.0", {dependency: '"0.1.0"'})
+    declared = _sibling("grammar") if dependency == "grammar" else '"0.1.0"'
+    _member(upstream, "logic", "0.2.0", {dependency: declared})
     _member(upstream, "worlds", "0.1.0", {"logic": '"0.2.0"'})
     commit = commit_all(upstream, "upstream")
     manifest = grammars / "packages" / "ccg" / "qvr.toml"
@@ -1625,16 +1688,20 @@ def _pinned_workspace_repository(
     root = tmp_path / f"upstream-{name}"
     _member(root, "clocks", "0.3.0")
     _member(
-        root, "observation", "0.1.0", {"clocks": _sibling("clocks", "0.3.0", OTHER)}
+        root,
+        "observation",
+        "0.1.0",
+        {"clocks": _sibling("clocks", "0.3.0", OTHER, workspace=name)},
     )
     (root / "qvr-workspace.toml").write_text(
-        '[workspace]\nmembers = ["packages/clocks", "packages/observation"]\n' + extra
+        f'[workspace]\nname = "{name}"\n'
+        'members = ["packages/clocks", "packages/observation"]\n' + extra
     )
     (root / ".github").mkdir()
     (root / ".github" / "qvr-ci.toml").write_text(
         f'[release]\nrepository = "example/{name}"\nbranch = "main"\n'
         f'publisher = "{OTHER}"\nhandle = "timeseries.example"\n'
-        f'version = "{version}"\nworkspace = "{name}"\n'
+        f'version = "{version}"\n'
     )
     commit = commit_all(root, "upstream workspace")
     return root.resolve().as_uri(), commit
@@ -1703,7 +1770,8 @@ def test_a_check_finds_the_pinned_members_the_repository_depends_on(
 ) -> None:
     url, commit = _pinned_workspace_repository(tmp_path)
     manifest = grammars / "packages" / "grammar" / "qvr.toml"
-    manifest.write_text(manifest.read_text() + 'clocks = "0.3.0"\n')
+    clocks = _sibling("clocks", "0.3.0", OTHER, workspace="timeseries")
+    manifest.write_text(manifest.read_text() + f"clocks = {clocks}\n")
     _pin_workspace(grammars, url, commit)
     given: list[dict[str, str]] = []
 
@@ -1770,6 +1838,28 @@ def test_workspace_requirement_rejections(
     stage = tmp_path / "stage"
     stage.mkdir()
     with pytest.raises(ci.CiError, match=message):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "named"),
+    [
+        ('"0.3.0"', "clocks"),
+        (_sibling("clocks", "0.3.0", OTHER, workspace="recordings"), "recordings/"),
+    ],
+)
+def test_a_pin_must_be_the_package_a_dependency_names(
+    grammars: Path, tmp_path: Path, declaration: str, named: str
+) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + f"clocks = {declaration}\n")
+    _pin_workspace(grammars, url, commit)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(
+        ci.CiError, match=f"depends on {named}.* staged for it is timeseries/clocks"
+    ):
         ci.stage_sources(grammars, _config(grammars), stage)
 
 
@@ -1853,10 +1943,20 @@ class MemoryRepository:
         self.records[(collection, rkey)] = record
         return record
 
+    def delete_record(
+        self, collection: str, rkey: str, *, swap_record: str | None = None
+    ) -> None:
+        record = self.records.pop((collection, rkey))
+        assert swap_record in (None, record.cid)
+
+    def collections(self) -> tuple[str, ...]:
+        return tuple(sorted({collection for collection, _ in self.records}))
+
 
 def _entry(identity: ci.ReleaseIdentity, member: ci.Member) -> IndexEntry:
     return IndexEntry(
         name=member.name,
+        workspace=member.workspace,
         version=Version.parse(member.version),
         url=URL,
         commit=identity.commit,
@@ -1868,8 +1968,9 @@ def _entry(identity: ci.ReleaseIdentity, member: ci.Member) -> IndexEntry:
         dependencies=tuple(
             IndexRequirement(
                 name=dependency.name,
+                workspace=dependency.reference()[1].workspace,
                 minimum=Version.parse(dependency.version),
-                package=package_uri(DID, dependency.name),
+                package=package_uri(*dependency.reference()),
             )
             for dependency in member.dependencies
         ),
@@ -1900,10 +2001,10 @@ class Release:
         monkeypatch.setattr(ci, "request_grant", self._grant)
         monkeypatch.setattr(ci, "install_as_consumer", self._install)
         monkeypatch.setattr(ci, "publish_workspace", self._workspace)
-        self.index = MemoryRepository(DID)
+        self.index = MemoryRepository(INDEX)
 
     def _connect(self, url: str | None = None) -> MemoryRepository:
-        return self.repository
+        return self.index if url == f"at://{INDEX}" else self.repository
 
     def api(self, path: str) -> JsonObject:
         if path == f"repos/{SLUG}":
@@ -1932,14 +2033,15 @@ class Release:
         assert dry_run and actor == f"at://{DID}" and commit == self.identity.commit
         member = next(item for item in self.members if item.subdir() == subdir)
         for dependency in member.dependencies:
-            assert atindex.Publisher(repository).versions(dependency.name), (
+            assert atindex.Publisher(repository).versions(dependency.reference()[1]), (
                 f"{member.name} was prepared before its sibling {dependency.name}"
             )
         self.actions.append(f"prepare {member.name}")
         return _entry(self.identity, member), ""
 
-    def _grant(self, index: str, name: str) -> str:
-        self.actions.append(f"grant {name}")
+    def _grant(self, index: str, name: str, *, workspace: bool) -> str:
+        assert index == f"at://{INDEX}"
+        self.actions.append(f"request {'workspace' if workspace else 'package'} {name}")
         return ""
 
     def _install(
@@ -1958,7 +2060,6 @@ class Release:
     def _workspace(
         self,
         repository: MemoryRepository,
-        name: str,
         version: Version,
         url: str,
         revision: str,
@@ -1971,11 +2072,7 @@ class Release:
         check: bool = False,
         exact_members: bool,
     ) -> JsonObject:
-        assert (name, version.render(), revision) == (
-            "grammars",
-            "0.1.0",
-            self.identity.commit,
-        )
+        assert (version.render(), revision) == ("0.1.0", self.identity.commit)
         label = "check" if check else "dry-run" if dry_run else "write"
         self.actions.append(f"workspace {label}")
         return {"status": "published", "uri": "at://workspace"}
@@ -2022,9 +2119,7 @@ def test_plan_publish_and_rerun(release: Release, tmp_path: Path) -> None:
         "install",
         "workspace dry-run",
         "workspace write",
-        "grant grammar",
-        "grant categorial",
-        "grant ccg",
+        "request workspace grammars",
     ]
     release.actions.clear()
     assert (
@@ -2202,22 +2297,64 @@ def test_plan_records_the_package_record_shape(release: Release) -> None:
         api=release.api,
     )
     record = json.loads(planned.records["grammar"])
-    assert record["package"]["uri"] == package_uri(DID, "grammar")
+    assert record["package"]["uri"] == package_uri(DID, GRAMMAR)
     assert record["name"] == "grammar" and record["version"] == "0.1.0"
-    assert release.repository.get_record(PACKAGE_COLLECTION, "grammar") is None
+    assert release.repository.get_record(PACKAGE_COLLECTION, GRAMMAR.key()) is None
 
 
-def test_grant_requests(release: Release) -> None:
-    """Ungranted members are requested; a member's name granted elsewhere refuses."""
-    granted = atindex.grant_record(
-        atindex.Grant(name="grammar", package=package_uri(DID, "grammar"))
+def test_the_workspace_requests_its_own_name(release: Release) -> None:
+    """One request names the workspace; a grant to it ends the requests."""
+    assert ci.request_release_grant(release.config, release.members) == "grammars"
+    assert release.actions == ["request workspace grammars"]
+    release.actions.clear()
+    key = WORKSPACE_ENTRY_COLLECTION, "grammars"
+    grant = atindex.Grant(name="grammars", subject=workspace_uri(DID, "grammars"))
+    release.index.put_record(*key, atindex.grant_record(grant))
+    assert ci.request_release_grant(release.config, release.members) == ""
+    release.index.put_record(
+        *key,
+        atindex.grant_record(grant.with_(subject=workspace_uri(OTHER, "grammars"))),
     )
-    release.repository.create_record(ENTRY_COLLECTION, "grammar", granted)
-    assert ci.request_grants(release.config, release.members) == ("categorial", "ccg")
-    assert release.actions == ["grant categorial", "grant ccg"]
-    other = atindex.grant_record(
-        atindex.Grant(name="ccg", package=package_uri(OTHER, "ccg"))
+    with pytest.raises(ci.CiError, match=f"already grants grammars to at://{OTHER}"):
+        ci.request_release_grant(release.config, release.members)
+    assert release.actions == []
+
+
+def test_no_name_is_requested_without_an_index(release: Release) -> None:
+    for index in ("", DID):
+        config = release.config.with_(release=release.config.release.with_(index=index))
+        assert ci.request_release_grant(config, release.members) == ""
+    assert release.actions == []
+
+
+def test_a_single_package_requests_its_own_name(release: Release) -> None:
+    config = release.config.with_(workspace="")
+    member = release.members[0].with_(workspace="")
+    assert ci.request_release_grant(config, [member]) == "grammar"
+    assert release.actions == ["request package grammar"]
+
+
+def test_publishing_withdraws_the_requests_the_index_granted(release: Release) -> None:
+    subject = workspace_uri(DID, "grammars")
+    release.index.put_record(
+        WORKSPACE_ENTRY_COLLECTION,
+        "grammars",
+        atindex.grant_record(atindex.Grant(name="grammars", subject=subject)),
     )
-    release.repository.create_record(ENTRY_COLLECTION, "ccg", other)
-    with pytest.raises(ci.CiError, match=f"already grants ccg to at://{OTHER}"):
-        ci.request_grants(release.config, release.members)
+    stored = release.repository.put_record(
+        WORKSPACE_COLLECTION, "grammars", workspace_value("grammars", URL)
+    )
+    release.repository.put_record(
+        WORKSPACE_REQUEST_COLLECTION,
+        request_key(INDEX, subject),
+        {
+            "$type": WORKSPACE_REQUEST_COLLECTION,
+            "index": INDEX,
+            "name": "grammars",
+            "workspace": {"uri": subject, "cid": stored.cid},
+            "createdAt": CREATED,
+        },
+    )
+    assert len(ci.withdraw_requests(release.config)) == 1
+    assert ci.withdraw_requests(release.config) == ()
+    assert not list(release.repository.list_records(WORKSPACE_REQUEST_COLLECTION))

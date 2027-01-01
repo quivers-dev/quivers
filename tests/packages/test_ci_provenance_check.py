@@ -173,12 +173,12 @@ def test_an_unpublished_source_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     setup = _setup(tmp_path, monkeypatch)
-    del setup.other.records[COLLECTION, "old:0.1.0"]
+    del setup.other.records[COLLECTION, "before.old:0.1.0"]
     status, _, err = _check(
         setup, capsys, _claim(_unlabeled("two", 1, "categorial.second"))
     )
     assert status == 1
-    assert "old:0.1.0" in err
+    assert "before.old:0.1.0" in err
 
 
 def test_a_workspace_claim_is_checked_with_its_witness(

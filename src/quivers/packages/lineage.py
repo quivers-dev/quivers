@@ -40,7 +40,7 @@ type LineageCode = Literal[
     "package-succession-cycle",
     "package-succession-collision",
     "succession-name-mismatch",
-    "succession-same-account",
+    "succession-same-publication",
     "succession-not-identical",
     "succession-gap",
     "succession-stale-ref",
@@ -245,7 +245,10 @@ class Succession(dx.Model):
 
 
 def publication_name(uri: str) -> tuple[str, str]:
-    """The collection and name of a package or workspace record.
+    """The collection of a publication and the name it keeps when it moves.
+
+    A package may move to another workspace, or into or out of one, and keep the
+    name its modules begin with; a workspace keeps its whole name.
 
     Parameters
     ----------
@@ -255,9 +258,9 @@ def publication_name(uri: str) -> tuple[str, str]:
     Returns
     -------
     tuple[str, str]
-        Its collection and record key (the name).
+        Its collection, and the package's own name or the workspace's.
     """
-    return collection_of(uri), rkey_of(uri)
+    return collection_of(uri), rkey_of(uri).rpartition(".")[2]
 
 
 def check_succession_ends(predecessor: str, successor: str) -> None:
@@ -274,7 +277,7 @@ def check_succession_ends(predecessor: str, successor: str) -> None:
     ------
     LineageError
         ``succession-name-mismatch`` if the collections or names differ,
-        ``succession-same-account`` if one account publishes both.
+        ``succession-same-publication`` if both are one record.
     """
     if publication_name(predecessor) != publication_name(successor):
         raise LineageError(
@@ -282,11 +285,11 @@ def check_succession_ends(predecessor: str, successor: str) -> None:
             f"{predecessor} and {successor} are not records of one collection and "
             "name; a succession joins two publications of the same name",
         )
-    if did_of(predecessor) == did_of(successor):
+    if predecessor == successor:
         raise LineageError(
-            "succession-same-account",
-            f"{predecessor} and {successor} are published by one account; a "
-            "succession joins publications of two accounts",
+            "succession-same-publication",
+            f"{predecessor} does not succeed itself; a succession joins publications "
+            "of two accounts or, for a package, of two workspaces",
         )
 
 

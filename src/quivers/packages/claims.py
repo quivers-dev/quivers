@@ -55,7 +55,7 @@ type ProvenanceCode = Literal[
     "package-succession-cycle",
     "package-succession-collision",
     "succession-name-mismatch",
-    "succession-same-account",
+    "succession-same-publication",
     "succession-not-identical",
     "succession-gap",
     "succession-stale-ref",
