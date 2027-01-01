@@ -23,8 +23,13 @@ from lairs._aturi import is_valid_rkey  # noqa: E402
 from lairs.atproto import Session  # noqa: E402
 
 from quivers.cli import main  # noqa: E402
-from quivers.packages import atindex, atrepo  # noqa: E402
+from quivers.packages import _grant_discovery, atindex, atrepo  # noqa: E402
 from quivers.packages._atproto_transport import PdsRepository  # noqa: E402
+from quivers.packages._grant_discovery import discover  # noqa: E402
+from quivers.packages._grant_requests import (  # noqa: E402
+    pending_reviews,
+    request_grant,
+)
 from quivers.packages.atindex import (  # noqa: E402
     AtprotoIndex,
     Grant,
@@ -1180,8 +1185,6 @@ def test_request_grant_and_notify_maintainers(
 def test_review_queue_verifies_ownership_identity_and_availability(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from quivers.packages._grant_requests import pending_reviews, request_grant
-
     _publish_worlds(network, tmp_path)
     owner = network.repository(ALICE)
     index = network.repository(INDEX_DID)
@@ -1208,8 +1211,6 @@ def test_review_queue_verifies_ownership_identity_and_availability(
 def test_scan_grant_requests_follows_relay_cursors_and_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from quivers.packages._grant_discovery import discover
-
     def page(
         client: httpx.Client, url: str, *, params: dict[str, str]
     ) -> httpx.Response:
@@ -1252,9 +1253,6 @@ def test_relay_review_retries_only_the_unacknowledged_mention(
 ) -> None:
     from contextlib import nullcontext
     from unittest.mock import patch
-
-    from quivers.packages import _grant_discovery
-    from quivers.packages._grant_requests import request_grant
 
     monkeypatch.setattr(
         atindex,
