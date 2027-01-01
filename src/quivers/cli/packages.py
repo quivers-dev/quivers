@@ -563,7 +563,18 @@ def _lineage_lines(directory: Path, publisher: str, name: PackageName) -> list[s
 
 
 def _workspace_info_main(args: argparse.Namespace) -> int:
-    """Print a workspace's releases and the members of one of them."""
+    """Print a workspace's releases and the members of one of them.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed command line, with the workspace reference and the index.
+
+    Returns
+    -------
+    int
+        Exit code 0.
+    """
     reference, version = _reference(args.workspace)
     url = "" if reference.startswith("@") else _registry_url(Path.cwd(), args.index)
     workspace = workspace_info(url, reference, version)
