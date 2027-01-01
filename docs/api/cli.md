@@ -154,7 +154,7 @@ that would change. Omit `--dry-run` to rewrite their imports of the bundled
 and the bundled modules remain available.
 
 `qvr migrate --manifests DIR... [--name WORKSPACE] [--from-workspace DIR]` writes the
-[whole name](../reference/qvr/packages.md#write-whole-names) of every package the manifests,
+[qualified name](../reference/qvr/packages.md#write-whole-names) of every package that the manifests,
 claims, READMEs, and literate prose of a workspace or package name, and locks it again.
 `--dry-run` lists the files that would change.
 
@@ -166,7 +166,7 @@ the package containing the working directory, or the one `--package DIR` names.
 - `qvr new DIR` and `qvr init [DIR]` create a package. Pass `--literate` to
   write a `.qvr.md` starter with a checked example. `init` retains an existing module.
 - `qvr request-grant NAME [--index AT_URL]` asks an index to grant a standalone package of the
-  signed-in account its name, and `qvr request-grant --workspace WORKSPACE` a workspace.
+  signed-in account its name, and `qvr request-grant --workspace WORKSPACE` asks the same for a workspace.
 - `qvr notify-grants --dry-run` lists pending requests. Use `--email ADDRESS`
   or `--mention HANDLE --bot AT_URL` for
   [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
@@ -209,7 +209,7 @@ Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
 
 List, check, and change the `dev.quivers.*` records of accounts
 ([reference](../reference/qvr/packages.md#records-commands)). `ACTION` is one of `list`, `check`,
-`rename`, `delete`, `apply`. The first four read public records: `rename` and `delete` write a plan
+`rename`, `delete`, `apply`. The first four read public records. `rename` and `delete` write a plan
 file with `--plan FILE` or print it with `--dry-run`, and `apply FILE` makes its writes, signed in as
 the plan's account. `check` exits with 1 on any finding.
 

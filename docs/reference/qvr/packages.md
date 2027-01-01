@@ -43,7 +43,7 @@ minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to choose the minimum,
 `qvr add worlds --path ../worlds` for a local package. Add `--git URL` and
 optionally `--rev REF` to depend on a git repository.
 
-A package that belongs to a [workspace](#package-names) is named with it:
+A package that belongs to a [workspace](#package-names) is added by its qualified name:
 
 ```bash
 qvr add timeseries/observation
@@ -65,10 +65,11 @@ then run `qvr lock` when ready to resolve the changes.
 
 ### Package names
 
-A package belongs to one workspace, or to none. Its name is
-`<workspace>/<member>` in the first case, as in `timeseries/observation`, and
-the member name alone in the second, as in `lm`, which we call a *standalone
-package*. Both parts are lowercase identifiers of at most 128 characters. The
+A package belongs to one workspace, or to none. A member of a workspace has a
+*qualified name*, `<workspace>/<member>`, as in `timeseries/observation`. A
+package of no workspace, which we call a *standalone package*, has a *bare
+name*, the member name alone, as in `lm`. Both parts of a qualified name are
+lowercase identifiers of at most 128 characters. The
 member name is the `name` in the package's `qvr.toml` and the first segment of
 its module paths, so a module of `timeseries/observation` is imported as
 `import observation`. The workspace's name is the one in its
@@ -110,7 +111,7 @@ observation = { version = "0.1.0", package = "timeseries/observation" }
 ```
 
 The key of a dependency is its member name. A standalone package needs its
-version alone, and a member of a workspace gives its whole name in `package`.
+version alone, and a member of a workspace gives its qualified name in `package`.
 
 A sole entry in `[indexes]` makes that index the manifest's default.
 With several indexes, put the default under the name `default` or choose
@@ -164,7 +165,7 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `package.examples` | optional list of the package's literate examples in reading order, each the name of `<source>/<name>/examples/<example>.qvr.md` |
 | `holes` | the package's [holes](linking-and-sites.md#holes), each with the module that fills it when no link does |
 | `links` | links this package's builds use, overriding every default |
-| `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), or an indexed `version`; `package` gives the whole name of an indexed member, `<workspace>/<name>`, or an atproto package by its publisher, `@<handle-or-did>/[<workspace>/]<name>`, which takes no `index` |
+| `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), or an indexed `version`; `package` gives the qualified name of an indexed member, `<workspace>/<name>`, or an atproto package by its publisher, `@<handle-or-did>/[<workspace>/]<name>`, which takes no `index` |
 | `indexes` | the package indexes indexed dependencies are looked up in: git repositories, or atproto accounts `at://<handle-or-did>` that grant names to workspaces and standalone packages |
 | `features` | named selections of [optional dependencies and modules](#optional-features) |
 | `data` | the [data the package ships](#data-dependencies) beside its code: a file inside the package, or a Layers collection read from a Lairs dataset directory |
@@ -219,8 +220,8 @@ name = "semantics_tools"
 members = ["packages/grammar", "packages/discourse"]
 ```
 
-`name` is the workspace's name, and the first part of the name of each member:
-the members here are `semantics_tools/grammar` and `semantics_tools/discourse`.
+`name` is the workspace's name and the first part of each member's qualified
+name. The members here are `semantics_tools/grammar` and `semantics_tools/discourse`.
 Publication and [`qvr ci`](#check-and-release-a-repository-from-ci) read the
 name from this file. A member's own `qvr.toml` gives the member name alone.
 
@@ -430,9 +431,9 @@ manifest's, every pinned requirement on it must name the same source, and
 every indexed requirement on it must be satisfied by that version.
 
 `qvr update worlds` refreshes one dependency in an existing lockfile. `qvr
-update`, `qvr tree`, and `qvr why` take a package's whole name
+update`, `qvr tree`, and `qvr why` take a package's qualified name
 (`timeseries/observation`) or the member name its modules are imported by
-(`observation`), and print whole names. For an
+(`observation`), and print a member of a workspace under its qualified name. For an
 indexed package it tries later available releases within the compatibility line
 the manifest requires. For a git dependency it refreshes the commit for its
 declared revision. It retains unrelated locked versions when their requirements
@@ -693,7 +694,7 @@ the official index independently, so reading the grants need not wait
 for either query.
 
 A package can also be published to atproto, where its identity is its publisher's DID and its
-[whole name](#package-names). The publisher's repository holds one `dev.quivers.package.package`
+[name](#package-names), qualified or bare. The publisher's repository holds one `dev.quivers.package.package`
 record per package and one `dev.quivers.package.version` record per version. The key of a
 standalone package's record is its name, and that of a workspace's member is
 `<workspace>.<member>`. A version's key adds `:<version>`:
@@ -721,7 +722,7 @@ name is granted to and a status. An index grants one name once, to a workspace o
 A grant to a workspace covers its members. A package is official as `timeseries/observation` when
 the index grants `timeseries` to a workspace and some release of that workspace lists the package,
 at any version. A package the workspace's publisher publishes under the workspace's name is
-therefore official once a [workspace release](#publish-a-workspace-release) lists it, and needs no
+thus official once a [workspace release](#publish-a-workspace-release) lists it, and needs no
 grant of its own. A grant gives a workspace or a package its own name. Whether an index grants
 names on request or reviews each one is the index's policy.
 
@@ -959,7 +960,7 @@ sets the git cache releases are built through.
 
 | Command | What it does |
 | --- | --- |
-| `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. `NAME` is the package's whole name, or a workspace's. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/[WORKSPACE/]NAME`, when the workspace differs) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
+| `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. `NAME` is the package's qualified or bare name, or a workspace's name. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/[WORKSPACE/]NAME`, when the workspace differs) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
 | `derive [--from REL]... [--from-file GIT@COMMIT:PATH]... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. Each `--from-file` gives a file at a commit and is recorded under `fileSources` with its git blob id; with a single file source, every target export no pair uses is drafted under `fromFiles` as derived from it. A claim needs at least one `--from` or `--from-file`. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
 | `publish FILE` | Completes the draft's symbols from the built releases, checks it at source level (D1 to D8, against the established claims about the same sources), and publishes it. |
 | `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
@@ -1041,7 +1042,7 @@ and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
 | Code | Refused because |
 | --- | --- |
 | `succession-name-mismatch` | the two publications are not of one collection and member name |
-| `succession-same-publication` | the two publications are one: the same account, workspace, and name |
+| `succession-same-publication` | the two publications have the same account, workspace, and name |
 | `succession-not-identical` | a `--republish` release differs from the carried one; each differing pin is listed |
 | `succession-exists` | an established, unrevoked succession already leaves the predecessor or enters the successor |
 | `succession-collision` | the successor publishes a carried version without `--republish` |
@@ -1629,8 +1630,8 @@ existing assignment.
 
 The [package index](../../packages/index.md) shows official packages first
 by default, grouped under their workspaces, with the standalone packages in a
-group of their own. An official package is listed under its whole name, such as
-`timeseries/observation`, and is marked Official, with the grant's status when
+group of their own. An official package is listed under its name, qualified for a member of a
+workspace as in `timeseries/observation`, and is marked Official, with the grant's status when
 it is not active. A workspace's page shows `qvr add --workspace <name>`, and the install command of
 each member of the selected release. The index also discovers other publishers’ packages as their records become
 available. The dependent count uses the latest unyanked release of each
@@ -1776,7 +1777,7 @@ no sign-in, and writes no record.
 | --- | --- |
 | `list ACCOUNT...` | Lists each record and the records it names. |
 | `check ACCOUNT... [--build] [--staged WORKSPACE]` | Checks that each record is well formed and is stored under the key its value spells, that the records it names exist at the CIDs it pins, and that it is of use: no granted name without a release, no package or workspace without one, no dependency that nothing satisfies, no claim that is not established, and no request that waits for nothing. Exits with 1 on any finding. `--build` also builds every version, and `--staged` permits a workspace that is being released to have no release yet. |
-| `rename OLD NEW... --plan FILE` | Plans the writes that publish packages of one account again under other whole names, with their versions, availability, metadata, and the workspace releases that list them, and then delete the old records. The member name stays the same. Claims, grants, requests, and the records of other accounts that name the old records are listed and left alone. `--follow OLD NEW` gives a package of another account that was renamed. |
+| `rename OLD NEW... --plan FILE` | Plans the writes that publish packages of one account again under other qualified or bare names, with their versions, availability, metadata, and the workspace releases that list them, and then delete the old records. The member name stays the same. Claims, grants, requests, and the records of other accounts that name the old records are listed and left alone. `--follow OLD NEW` gives a package of another account that was renamed. |
 | `delete AT-URI... --plan FILE` | Plans the deletion of records of one account, and is refused while a record that stays names one that would go. |
 | `apply FILE` | Makes the writes of a plan, signed in as its account. It first saves the account's Quivers records to a backup file, and writes nothing unless each record is as the plan found it. After an interruption, the same command makes the writes that are left. |
 
@@ -1874,11 +1875,11 @@ qvr: lib 1.1.0 understates the change from 1.0.0: it is a major change, so the v
 `lenses/<name>-<old>-to-<new>.json` in the package, which `qvr migrate --dependency` reads from the
 new version's source.
 
-## Write whole names { #write-whole-names }
+## Write qualified names { #write-whole-names }
 
 `qvr migrate --manifests DIR` takes a workspace or a package whose sources name
 a workspace's member by its member name alone, and writes the
-[whole name](#package-names) wherever a package is named: in the dependencies of
+[qualified name](#package-names) wherever a package is named: in the dependencies of
 each `qvr.toml`, in the claim declarations, and in the references, commands,
 manifest fragments, and record URIs of each README and literate module, outside
 the QVR blocks. It also moves the workspace's name into `qvr-workspace.toml`, and

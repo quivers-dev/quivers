@@ -1,7 +1,7 @@
 # Names and records
 
-[`qvr migrate --manifests`](../../reference/qvr/packages.md#write-whole-names) writes the whole name
-of each package a workspace's sources name.
+[`qvr migrate --manifests`](../../reference/qvr/packages.md#write-whole-names) writes the qualified
+name of each package that a workspace's sources name.
 [`qvr records`](../../reference/qvr/packages.md#records-commands) checks the records accounts hold,
 and plans and makes changes to them.
 

@@ -958,7 +958,7 @@ built = intervals.plot(backend="none")  # ArviZ builds the plot without drawing
 `regex=True` a pattern is searched for within each name, as brms's
 `variable = "^b", regex = TRUE` is: `variable="^b_", regex=True` selects the
 population coefficients and `variable="simo", regex=True` the simplexes of
-monotonic terms. Without `regex` a pattern must match a whole name, as in
+monotonic terms. Without `regex` a pattern must match a full name, as in
 `variable="b_.*"`. A pattern matching no name raises an error.
 
 | brms / bayesplot type | ArviZ counterpart |

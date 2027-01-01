@@ -83,7 +83,7 @@ later versions from the new account only; a release the predecessor publishes af
 not a version of the package, and builds never select it.
 
 **Between workspaces of one account.** Publish the package from the workspace it joins, and claim
-the succession by both whole names. No other account is a party, so the claim is established once
+the succession by both of its names, qualified or bare. No other account is a party, so the claim is established once
 it is published:
 
 ```bash
@@ -217,7 +217,7 @@ target CIDs during publication. The steps below use the manual commands
 with published targets.
 
 When packages published separately become members of one workspace, publish a workspace release
-that pins them, then claim that the workspace gathers them. Their histories continue: each member
+that pins them, then claim that the workspace gathers them. Their histories continue, and each member
 is a release of its source's lineage.
 
 ```bash
@@ -227,7 +227,7 @@ qvr provenance workspace --kind gathered \
     --to @bob.example/parsing@0.1.0
 ```
 
-The members are published as `parsing/charts` and `parsing/rules`. A package published before as the
+The members are published as `parsing/charts` and `parsing/rules`. A package that was published as the
 standalone `charts` moves into the workspace by a succession, which the claim rests on.
 
 A workspace release may pin a member release published earlier from another repository when its

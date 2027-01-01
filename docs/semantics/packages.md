@@ -12,8 +12,8 @@ publications join into lineages and how releases derive from one another.
 A *package* is a manifest and a set of modules whose paths begin with the package's name. A
 *requirement* specifies a package and either a pinned source (a directory, a git commit, or the
 standard library) or a minimum version in a *listing*: a git index, or an atproto package, which is
-identified by its publisher's DID and its name, a member name with the workspace it belongs to if
-any, whether an index's grant or a package reference names it. A package's modules are imported by
+identified by its publisher's DID and its name (qualified for a member of a workspace, bare
+otherwise), whether an index's grant or a package reference names it. A package's modules are imported by
 its member name alone, so a build is a map from member names to package versions.
 
 Write $v \sqsubseteq w$ when the versions $v$ and $w$ share a compatibility line (the components up
