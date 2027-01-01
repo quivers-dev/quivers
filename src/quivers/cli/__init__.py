@@ -441,6 +441,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Rewrite std.grammar imports for a project using the local grammar packages.",
     )
     migrate.add_argument(
+        "--manifests",
+        action="store_true",
+        help="Write the workspace-qualified name of every package named in the "
+        "manifests, claims, READMEs, and literate prose of the workspaces or "
+        "packages given as paths, and lock them again.",
+    )
+    migrate.add_argument(
+        "--name",
+        default=None,
+        metavar="WORKSPACE",
+        help="With --manifests: the workspace's name, when its sources do not "
+        "state it.",
+    )
+    migrate.add_argument(
+        "--from-workspace",
+        dest="from_workspaces",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="With --manifests: a checkout of another workspace whose members the "
+        "sources name (repeatable).",
+    )
+    migrate.add_argument(
         "--dependency",
         default=None,
         metavar="PKG@OLD..NEW",

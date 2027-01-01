@@ -1152,9 +1152,67 @@ class Workspace:
                 raise
             return updated
 
+    def relock(self, preferences: Lockfile, *, jobs: int = 1) -> Lockfile:
+        """Write the lockfile of the manifest as it stands, preferring a build.
+
+        Parameters
+        ----------
+        preferences : Lockfile
+            The versions and git commits to keep where the manifest still
+            admits them. Nothing else it holds is read.
+        jobs : int
+            Maximum number of worker processes for module checks.
+
+        Returns
+        -------
+        Lockfile
+            The lockfile, also written beside the manifest.
+
+        Raises
+        ------
+        ResolutionError
+            If the manifest does not resolve.
+        """
+        with exclusive_file_lock(self._lock_guard()):
+            manifest = with_member_workspaces(read_manifest(self.root), self.root)
+            resolution = self._resolve_kept(manifest, preferences, adding=False)
+            lockfile = self._lockfile(resolution, jobs=jobs)
+            self._write_lock(lockfile)
+            return lockfile
+
     def _resolve_edit(
         self, manifest: Manifest, locked: Lockfile | None, *, adding: bool
     ) -> Resolution:
+        resolution = self._resolve_kept(manifest, locked, adding=adding)
+        if locked is not None:
+            self._check_retained_sources(locked, resolution)
+        return resolution
+
+    def _resolve_kept(
+        self, manifest: Manifest, locked: Lockfile | None, *, adding: bool
+    ) -> Resolution:
+        """Resolve a manifest, keeping as many locked selections as it admits.
+
+        Parameters
+        ----------
+        manifest : Manifest
+            The manifest.
+        locked : Lockfile | None
+            The selections to keep.
+        adding : bool
+            Whether an index may be read anew for a version its locked
+            commit does not list.
+
+        Returns
+        -------
+        Resolution
+            The build.
+
+        Raises
+        ------
+        ResolutionError
+            If the manifest does not resolve.
+        """
         sources = PackageSources(self.root, self.cache, root_manifest=manifest)
 
         refreshed: set[str] = set()
@@ -1201,8 +1259,6 @@ class Workspace:
                 except ResolutionError:
                     continue
                 retained = trial
-        if locked is not None:
-            self._check_retained_sources(locked, resolution)
         return resolution
 
     def update(self, name: str, *, dry_run: bool = False, jobs: int = 1) -> Lockfile:
