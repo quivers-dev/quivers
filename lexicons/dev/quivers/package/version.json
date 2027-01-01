@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.version",
-  "description": "One published version of a quivers package, in its publisher's repository beside its package record. The record key is <name>:<version>.",
+  "description": "One published version of a quivers package, in its publisher's repository beside its package record. The record key is <workspace>.<name>:<version> for a member of a workspace and <name>:<version> for a package of no workspace.",
   "defs": {
     "main": {
       "type": "record",
@@ -13,12 +13,12 @@
           "package": {
             "type": "ref",
             "ref": "com.atproto.repo.strongRef",
-            "description": "The package record (dev.quivers.package.package) this version belongs to."
+            "description": "The package record (dev.quivers.package.package) this version belongs to. Its key is this record's key without the version, and names the package's workspace."
           },
           "name": {
             "type": "string",
             "maxLength": 256,
-            "description": "The package's name, [a-z_][a-z0-9_]*."
+            "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths, without the workspace."
           },
           "version": {
             "type": "string",
@@ -87,9 +87,13 @@
         "package": {
           "type": "string",
           "format": "at-uri",
-          "description": "The depended-on package's record, at://<did>/dev.quivers.package.package/<name>, in DID form."
+          "description": "The depended-on package's record, at://<did>/dev.quivers.package.package/<key>, in DID form. The key is <workspace>.<name> for a member of a workspace and <name> for a package of no workspace."
         },
-        "name": { "type": "string", "maxLength": 256 },
+        "name": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "The depended-on package's name, the first segment of its module paths, without the workspace."
+        },
         "minimum": {
           "type": "string",
           "maxLength": 64,

@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.package",
-  "description": "A quivers package, in its publisher's repository. The record key is the package's name; the publisher's DID and the name are the package's identity.",
+  "description": "A quivers package, in its publisher's repository. The record key is <workspace>.<name> for a member of a workspace and <name> for a package of no workspace; the publisher's DID and the key are the package's identity.",
   "defs": {
     "main": {
       "type": "record",
@@ -13,7 +13,12 @@
           "name": {
             "type": "string",
             "maxLength": 256,
-            "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths."
+            "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths. For a member of a workspace it is the key's last part."
+          },
+          "workspace": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The workspace the package belongs to, at://<did>/dev.quivers.workspace.workspace/<workspace>, a record of this repository. Present exactly when the record key has a workspace part, which is the workspace's name."
           },
           "registry": {
             "type": "string",

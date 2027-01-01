@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
   "id": "dev.quivers.package.yank",
-  "description": "The availability of a published version. The publisher writes this record under the version's record key.",
+  "description": "The availability of a published version. The publisher writes this record under the version's record key, <workspace>.<name>:<version> for a member of a workspace and <name>:<version> for a package of no workspace.",
   "defs": {
     "main": {
       "type": "record",

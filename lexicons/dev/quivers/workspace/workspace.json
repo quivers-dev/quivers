@@ -18,7 +18,7 @@
           "name": {
             "type": "string",
             "maxLength": 256,
-            "description": "A QVR identifier."
+            "description": "The workspace's name, [a-z_][a-z0-9_]*. It is also the first part of its members' official names, <workspace>/<member>."
           },
           "source": {
             "type": "string",

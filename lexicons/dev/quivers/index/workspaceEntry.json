@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.index.workspaceEntry",
+  "description": "An index account's grant of a name to a quivers workspace. The record key is the name, which is the workspace's own name. Every package a release of the workspace lists as a member is official under <name>/<member>.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "workspace", "status", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The granted name, the workspace's own name."
+          },
+          "workspace": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The workspace's record, at://<did>/dev.quivers.workspace.workspace/<name>, in DID form."
+          },
+          "status": {
+            "type": "string",
+            "knownValues": ["active", "deprecated", "transferred"],
+            "description": "Where the grant stands: in use; discouraged (resolution follows it and qvr lock reports each member resolved through it); or transferred, recorded by indexes that granted the name before an established succession joined the workspace to another publication. Resolution follows successions from the granted workspace, so an index need not repoint the grant."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
