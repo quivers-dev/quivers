@@ -32,6 +32,8 @@ Subcommands:
   ``.github/qvr-ci.toml``.
 - ``qvr provenance {move,derive,publish,workspace,endorse,revoke,attest,verify,show}``:
   claim, endorse, verify, and show moves and derivations of packages.
+- ``qvr records {list,check,rename,delete,apply}``: list and check the
+  Quivers records accounts hold, and change them by reviewed plans.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -67,6 +69,7 @@ from quivers.qiec.invariants import InternalInvariantError
 from quivers.cli._package_parsers import add_package_parsers
 from quivers.cli._ci_parsers import add_ci_parser
 from quivers.cli._provenance_parsers import add_provenance_parser
+from quivers.cli._record_parsers import add_records_parser
 from quivers.cli._experiment_parsers import add_experiment_parser, add_weave_parser
 from quivers.cli.repl_complete import (
     Completion,
@@ -141,6 +144,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "weave": "quivers.cli.weave",
     "ci": "quivers.cli.ci",
     "provenance": "quivers.cli.provenance",
+    "records": "quivers.cli.records",
     "add": "quivers.cli.packages",
     "remove": "quivers.cli.packages",
     "docs": "quivers.cli.packages",
@@ -739,6 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_package_parsers(sub)
     add_ci_parser(sub)
     add_provenance_parser(sub)
+    add_records_parser(sub)
     add_experiment_parser(sub)
     add_weave_parser(sub)
     return parser
