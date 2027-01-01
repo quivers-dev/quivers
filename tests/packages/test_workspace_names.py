@@ -334,6 +334,7 @@ def test_a_granted_workspace_is_followed_to_the_account_it_moved_to(
         network.repository(BOB),
         view,
         KIT_URI,
+        workspace_uri(BOB, "kit"),
         carried=[StrongRef(uri=release, cid=cid)],
     )
     # A claim nobody has confirmed moves nothing.

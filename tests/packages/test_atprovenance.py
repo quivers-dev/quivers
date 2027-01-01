@@ -27,6 +27,7 @@ from quivers.packages.atnames import (
     WORKSPACE_COLLECTION,
     WORKSPACE_DERIVATION_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     package_uri,
 )
 from quivers.packages.atprovenance import (
@@ -103,9 +104,10 @@ READING = (
 NOISE = (_symbol("noise.models.noise", "computation", "N"),)
 
 
-def _entry(name: str, version: str = "0.1.0") -> IndexEntry:
+def _entry(name: str, version: str = "0.1.0", workspace: str = "") -> IndexEntry:
     return IndexEntry(
         name=name,
+        workspace=workspace,
         version=Version.parse(version),
         url=f"https://example.org/{name}.git",
         commit="a" * 40,
@@ -114,9 +116,13 @@ def _entry(name: str, version: str = "0.1.0") -> IndexEntry:
 
 
 def _publish(
-    network: FakeNetwork, did: str, name: str, version: str = "0.1.0"
+    network: FakeNetwork,
+    did: str,
+    name: str,
+    version: str = "0.1.0",
+    workspace: str = "",
 ) -> PublishedVersion:
-    return Publisher(network.repository(did)).publish(_entry(name, version))
+    return Publisher(network.repository(did)).publish(_entry(name, version, workspace))
 
 
 def _claimed(
@@ -133,10 +139,10 @@ def _claimed(
 class Split:
     """Bob's response_models split by Alice into reading and noise."""
 
-    def __init__(self, network: FakeNetwork) -> None:
-        self.source = _publish(network, BOB, "response_models")
-        self.reading = _publish(network, ALICE, "reading")
-        self.noise = _publish(network, ALICE, "noise")
+    def __init__(self, network: FakeNetwork, workspace: str = "") -> None:
+        self.source = _publish(network, BOB, "response_models", workspace=workspace)
+        self.reading = _publish(network, ALICE, "reading", workspace=workspace)
+        self.noise = _publish(network, ALICE, "noise", workspace=workspace)
         self.interfaces = {
             self.source.uri: SOURCE,
             self.reading.uri: READING,
@@ -385,11 +391,11 @@ def _workspace(
         "members": [
             {
                 "package": {
-                    "uri": package_uri(did_of_release(member), member.entry.name),
+                    "uri": package_uri(did_of_release(member), member.entry.identity()),
                     "cid": network.cid(
                         did_of_release(member),
                         "dev.quivers.package.package",
-                        member.entry.name,
+                        member.entry.identity().key(),
                     ),
                 },
                 "release": {"uri": member.uri, "cid": member.cid},
@@ -415,11 +421,15 @@ class Factoring:
     """Bob's linking workspace (response_models, ccg) factored into Alice's."""
 
     def __init__(self, network: FakeNetwork) -> None:
-        self.split = Split(network)
-        self.old_ccg = _publish(network, BOB, "ccg")
-        self.new_ccg = _publish(network, ALICE, "ccg", "0.2.0")
+        self.split = Split(network, "linking")
+        self.old_ccg = _publish(network, BOB, "ccg", workspace="linking")
+        self.new_ccg = _publish(network, ALICE, "ccg", "0.2.0", "linking")
+        ccg = PackageName(member="ccg", workspace="linking")
         succession = claim_succession(
-            network.repository(ALICE), ProvenanceView(), package_uri(BOB, "ccg")
+            network.repository(ALICE),
+            ProvenanceView(),
+            package_uri(BOB, ccg),
+            package_uri(ALICE, ccg),
         )
         endorse(network.repository(BOB), ProvenanceView(), succession.claim.uri)
         self.derivation = _publish_split(network, self.split)

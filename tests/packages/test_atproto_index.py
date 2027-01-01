@@ -815,7 +815,10 @@ def test_qvr_publish_and_qvr_grant_write_records(
     assert "already publishes worlds 1.0.0" in capsys.readouterr().err
     monkeypatch.setattr(sys, "argv", ["qvr", "grant", INDEX, "@alice.test/worlds"])
     assert main() == 0
-    assert f"granted worlds to the package {WORLDS_URI} (active)" in capsys.readouterr().out
+    assert (
+        f"granted worlds to the package {WORLDS_URI} (active)"
+        in capsys.readouterr().out
+    )
     assert (INDEX_DID, ENTRY_COLLECTION, "worlds") in network.records
     granting = ["qvr", "grant", INDEX, "@alice.test/worlds", "--status", "retired"]
     monkeypatch.setattr(sys, "argv", granting)

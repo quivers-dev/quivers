@@ -31,6 +31,7 @@ from quivers.packages.atnames import (  # noqa: E402
     WORKSPACE_COLLECTION,
     WORKSPACE_DERIVATION_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
+    PackageName,
     package_uri,
 )
 from quivers.packages.atprovenance import publish_derivation  # noqa: E402
@@ -109,9 +110,11 @@ def _entry(
     core: str = "c0",
     url: str = "",
     commit: str = "a" * 40,
+    workspace: str = "",
 ) -> IndexEntry:
     return IndexEntry(
         name=name,
+        workspace=workspace,
         version=Version.parse(version),
         url=url or f"https://example.org/{name}.git",
         commit=commit,
@@ -192,7 +195,9 @@ def test_move_dry_run_writes_nothing(
     assert status == 0
     payload = json.loads(out)
     assert payload["dry_run"] is True
-    assert payload["claim"]["predecessor"]["uri"] == package_uri(BOB, "timecourse")
+    assert payload["claim"]["predecessor"]["uri"] == package_uri(
+        BOB, PackageName(member="timecourse")
+    )
     assert network.keys(ALICE, SUCCESSION_COLLECTION) == ()
 
 
@@ -200,7 +205,7 @@ def test_move_dry_run_writes_nothing(
     ("arguments", "code"),
     [
         (("--from", "@bob.test/other"), "succession-name-mismatch"),
-        (("--from", "@alice.test"), "succession-same-account"),
+        (("--from", "@alice.test"), "succession-same-publication"),
         (("--from", "@bob.test"), "succession-collision"),
         (("--from", "@nobody.test", "--republish", "0.1.0"), "provenance-reference"),
     ],
@@ -314,7 +319,7 @@ def test_verify_exit_statuses(
         f"{claimed}: established\n  endorsed by bob.test: {endorsement}\n",
     )
     assert qvr(capsys, "verify", "@alice.test/timecourse@0.1.0", *TRUST)[0] == 0
-    rkey = rkey_of(package_uri(ALICE, "timecourse"))
+    rkey = rkey_of(package_uri(ALICE, PackageName(member="timecourse")))
     network.put(
         ALICE,
         PACKAGE_COLLECTION,
@@ -349,7 +354,7 @@ def test_endorse_refusals(
     status, _, err = qvr(capsys, "endorse", claimed, *TRUST)
     assert status == 1
     assert err.startswith("qvr provenance: provenance-not-a-party: carol.test is not")
-    rkey = rkey_of(package_uri(BOB, "timecourse"))
+    rkey = rkey_of(package_uri(BOB, PackageName(member="timecourse")))
     network.put(
         BOB,
         PACKAGE_COLLECTION,
@@ -459,9 +464,9 @@ def test_show_transcript(
     assert status == 0
     assert out == (
         "timecourse (lineage of 2 publications)\n"
-        f"  {package_uri(BOB, 'timecourse')}\n"
+        f"  {package_uri(BOB, PackageName(member='timecourse'))}\n"
         "    0.1.0  carried, republished by alice.test\n"
-        f"  {package_uri(ALICE, 'timecourse')}  (head)\n"
+        f"  {package_uri(ALICE, PackageName(member='timecourse'))}  (head)\n"
         "    0.1.0  same content as the predecessor's 0.1.0\n"
         f"  succession established: claim {rkey_of(claimed)}, endorsed by bob.test\n"
         "derived into: (none)\n"
@@ -557,9 +562,13 @@ def _workspace(
         "members": [
             {
                 "package": {
-                    "uri": package_uri(member.uri.split("/")[2], member.entry.name),
+                    "uri": package_uri(
+                        member.uri.split("/")[2], member.entry.identity()
+                    ),
                     "cid": network.cid(
-                        member.uri.split("/")[2], PACKAGE_COLLECTION, member.entry.name
+                        member.uri.split("/")[2],
+                        PACKAGE_COLLECTION,
+                        member.entry.identity().key(),
                     ),
                 },
                 "release": {"uri": member.uri, "cid": member.cid},
@@ -583,11 +592,13 @@ class Factoring:
 
     def __init__(self, network: FakeNetwork) -> None:
         self.network = network
-        self.models = _publish(network, BOB, _entry("models"))
-        self.reading = _publish(network, ALICE, _entry("reading"))
-        self.noise = _publish(network, ALICE, _entry("noise"))
-        self.old_ccg = _publish(network, BOB, _entry("ccg"))
-        self.new_ccg = _publish(network, ALICE, _entry("ccg", "0.2.0"))
+        self.models = _publish(network, BOB, _entry("models", workspace="linking"))
+        self.reading = _publish(network, ALICE, _entry("reading", workspace="linking"))
+        self.noise = _publish(network, ALICE, _entry("noise", workspace="linking"))
+        self.old_ccg = _publish(network, BOB, _entry("ccg", workspace="linking"))
+        self.new_ccg = _publish(
+            network, ALICE, _entry("ccg", "0.2.0", workspace="linking")
+        )
         claim = publish_derivation(
             network.repository(ALICE),
             ProvenanceView(),
@@ -607,14 +618,14 @@ class Factoring:
         self.derivation = claim.claim.uri
         endorse(network.repository(BOB), ProvenanceView(), self.derivation)
         succession = ProvenanceView()
-        from_bob = package_uri(BOB, "ccg")
+        from_bob = package_uri(BOB, PackageName(member="ccg", workspace="linking"))
         assert succession.record(from_bob) is not None
         self.old = _workspace(network, BOB, [self.models, self.old_ccg])
         self.new = _workspace(network, ALICE, [self.reading, self.noise, self.new_ccg])
 
     def move_ccg(self, capsys: pytest.CaptureFixture[str], session: Session) -> str:
         session.did = ALICE
-        assert qvr(capsys, "move", "ccg", "--from", "@bob.test", *TRUST)[0] == 0
+        assert qvr(capsys, "move", "linking/ccg", "--from", "@bob.test", *TRUST)[0] == 0
         claim = _only(self.network, ALICE, SUCCESSION_COLLECTION)
         endorse(self.network.repository(BOB), ProvenanceView(), claim)
         return claim
@@ -696,9 +707,9 @@ def test_factored_needs_a_derivation_edge(
         "--witness",
         succession,
         "--new",
-        "@alice.test/reading@0.1.0",
+        "@alice.test/linking/reading@0.1.0",
         "--new",
-        "@alice.test/noise@0.1.0",
+        "@alice.test/linking/noise@0.1.0",
         *TRUST,
     )
     assert status == 1
@@ -760,7 +771,11 @@ def test_image_under_membership(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     factoring.move_ccg(capsys, session)
-    stray = _workspace(network, CAROL, [_publish(network, CAROL, _entry("tables"))])
+    stray = _workspace(
+        network,
+        CAROL,
+        [_publish(network, CAROL, _entry("tables", workspace="linking"))],
+    )
     base = (
         "workspace",
         "--kind",
@@ -785,13 +800,18 @@ def test_image_under_membership(
 def test_gathered_member_history(
     session: Session,
     network: FakeNetwork,
-    factoring: Factoring,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    factoring.move_ccg(capsys, session)
-    target = _workspace(
-        network, ALICE, [factoring.new_ccg, factoring.reading], name="gathered"
-    )
+    """A package of no workspace moves into the one that gathers it."""
+    alone = _publish(network, BOB, _entry("ccg"))
+    gathered = _publish(network, ALICE, _entry("ccg", "0.2.0", workspace="gathered"))
+    reading = _publish(network, ALICE, _entry("reading", workspace="gathered"))
+    session.did = ALICE
+    moved = qvr(capsys, "move", "gathered/ccg", "--from", "@bob.test/ccg", *TRUST)
+    assert moved[0] == 0
+    claim = _only(network, ALICE, SUCCESSION_COLLECTION)
+    endorse(network.repository(BOB), ProvenanceView(), claim)
+    target = _workspace(network, ALICE, [gathered, reading], name="gathered")
     base = (
         "workspace",
         "--kind",
@@ -805,17 +825,19 @@ def test_gathered_member_history(
     status, _, err = qvr(capsys, *base)
     assert status == 1
     assert (
-        f"workspace-kind: target member {factoring.reading.uri} continues no "
+        f"workspace-kind: target member {reading.uri} continues no "
         "source's lineage" in err
     )
-    status, out, _ = qvr(capsys, *base, "--new", "@alice.test/reading@0.1.0", "--json")
+    status, out, _ = qvr(
+        capsys, *base, "--new", "@alice.test/gathered/reading@0.1.0", "--json"
+    )
     assert status == 0
     claim = json.loads(out)["claim"]
     assert [
         (edge["source"]["uri"], edge["target"]["uri"], edge["via"])
         for edge in claim["members"]
-    ] == [(factoring.old_ccg.uri, factoring.new_ccg.uri, "lineage")]
-    assert [item["uri"] for item in claim["new"]] == [factoring.reading.uri]
+    ] == [(alone.uri, gathered.uri, "lineage")]
+    assert [item["uri"] for item in claim["new"]] == [reading.uri]
 
 
 # -- source level: derive, publish, verify --source ----------------------------------
@@ -868,7 +890,9 @@ def _release(
         cache_at(tmp_path, "publisher"),
         repository=network.repository(did),
     )
-    release = Publisher(network.repository(did)).version(name, Version.parse("0.1.0"))
+    release = Publisher(network.repository(did)).version(
+        PackageName(member=name), Version.parse("0.1.0")
+    )
     symbols = package_version_interface(
         working, cache_at(tmp_path, f"{name}-interface")
     ).interface.symbols
