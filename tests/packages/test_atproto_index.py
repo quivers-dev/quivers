@@ -1596,7 +1596,7 @@ def test_package_metadata_records_the_current_source(
     identity = repo.create_record(
         PACKAGE_COLLECTION,
         "worlds",
-        package_record("worlds", "https://git.test/worlds"),
+        package_record(WORLDS_NAME, "https://git.test/worlds"),
     )
     network.put(
         ALICE,

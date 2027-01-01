@@ -973,7 +973,7 @@ def grant_main(args: argparse.Namespace) -> int:
         )
     except _FAILURES as error:
         return _fail(error)
-    print(f"granted {granted.name} to {granted.package} ({granted.status}) at {uri}")
+    print(f"granted {granted.name} to {granted.subject} ({granted.status}) at {uri}")
     return 0
 
 

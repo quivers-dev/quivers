@@ -109,6 +109,7 @@ def _tree(mirror: Path, commit: str, subdir: str) -> bytes:
 
 def _member_pins(
     repo: RecordRepository,
+    workspace: str,
     mirror: Path,
     root: Path,
     url: str,
@@ -129,11 +130,11 @@ def _member_pins(
         manifest = read_manifest(project.root)
         if not _VERSION.fullmatch(manifest.version.render()):
             raise PackageIndexError(f"{manifest.name}: the member version is too long")
-        name = PackageName(member=manifest.name)
+        name = PackageName(member=manifest.name, workspace=workspace)
         package = publisher.package(name)
         if package is None:
             raise PackageIndexError(
-                f"publish {manifest.name} before releasing the workspace"
+                f"publish {name.render()} before releasing the workspace"
             )
         published = publisher.version(name, manifest.version)
         stored = repo.get_record(COLLECTION, record_key(name, manifest.version))
@@ -359,6 +360,7 @@ def publish_workspace(
     root = package_directory(cache.checkout(url, commit), subdir)
     members = _member_pins(
         repository,
+        name,
         mirror,
         root,
         url,
