@@ -55,8 +55,8 @@ class ReleaseCatalog(dx.Model):
 
     Attributes
     ----------
-    name : str
-        The package's name.
+    name : PackageName
+        The package.
     version : Version
         The release.
     description : str
@@ -70,7 +70,7 @@ class ReleaseCatalog(dx.Model):
         identifier.
     """
 
-    name: str
+    name: PackageName
     version: Version
     description: str = ""
     examples: tuple[str, ...] | None = None
@@ -127,7 +127,7 @@ def release_catalog(entry: IndexEntry, cache: GitCache) -> ReleaseCatalog:
         except ValueError:
             continue
     return ReleaseCatalog(
-        name=manifest.name,
+        name=entry.identity(),
         version=manifest.version,
         description=manifest.description,
         examples=manifest.examples,
@@ -221,7 +221,7 @@ def _check_against(
     examples: tuple[str, ...] | None,
 ) -> None:
     """Refuse a record field the release decides, or an example it lacks."""
-    shown = f"{release.name} {release.version.render()}"
+    shown = f"{release.name.render()} {release.version.render()}"
     if description is not None and release.description:
         raise PackageIndexError(
             f"{shown} sets its description in {MANIFEST_NAME}, which the index "

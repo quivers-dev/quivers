@@ -154,7 +154,9 @@ def main(args: argparse.Namespace) -> int:
             planned = plan(root, config, Path(args.plan))
             print(
                 f"planned {planned.identity.tag} at {planned.identity.commit}: "
-                + ", ".join(f"{m.name} {m.version}" for m in planned.members)
+                + ", ".join(
+                    f"{m.identity().render()} {m.version}" for m in planned.members
+                )
             )
         elif mode == "publish":
             require_released_surface()

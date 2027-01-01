@@ -111,7 +111,7 @@ def test_granting_a_workspace_writes_its_entry_and_refuses_its_members(
     value = network.value(INDEX_DID, WORKSPACE_ENTRY_COLLECTION, "logics")
     assert (value["workspace"], value["status"]) == (LOGICS, "active")
     assert network.keys(INDEX_DID, ENTRY_COLLECTION) == ()
-    # A package of no workspace cannot take a workspace's name.
+    # A standalone package cannot take a workspace's name.
     publish_version(network, BOB, PackageName(member="logics"), "1.0.0")
     with pytest.raises(PackageIndexError, match="not to both"):
         grant(INDEX, "@bob.test/logics", repository=index)

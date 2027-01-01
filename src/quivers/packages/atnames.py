@@ -1,11 +1,11 @@
 """The names packages and workspaces are reached by.
 
-A package belongs to a workspace or to none. Its name (`PackageName`) is the
+A package belongs to a workspace, or to none and is a standalone package. Its name (`PackageName`) is the
 member name, the first segment of its module paths, together with the name of
 its workspace when it has one::
 
     logics/worlds      the member worlds of the workspace logics
-    counts             a package of no workspace
+    counts             a standalone package
 
 Published to atproto, it is identified by its publisher's DID and that name,
 written as the AT-URI of its package record, whose key joins the two parts
@@ -60,10 +60,10 @@ METADATA_COLLECTION = "dev.quivers.package.metadata"
 """The publisher's editable catalog metadata for a package."""
 
 REQUEST_COLLECTION = "dev.quivers.package.grantRequest"
-"""A publisher's requests that an index grant a package of no workspace its name."""
+"""A publisher's requests that an index grant a standalone package its name."""
 
 ENTRY_COLLECTION = "dev.quivers.index.entry"
-"""The record collection of an index's grants of names to packages of no workspace."""
+"""The record collection of an index's grants of names to standalone packages."""
 
 WORKSPACE_ENTRY_COLLECTION = "dev.quivers.index.workspaceEntry"
 """The record collection of an index's grants of names to workspaces."""
@@ -159,7 +159,7 @@ class PackageName(dx.Model):
         the name its manifest declares.
     workspace : str
         The name of the workspace the package belongs to; empty for a
-        package of no workspace.
+        standalone package.
     """
 
     member: str
@@ -334,7 +334,7 @@ def parse_package_name(text: str) -> PackageName:
     Parameters
     ----------
     text : str
-        ``<workspace>/<member>``, or ``<name>`` for a package of no workspace.
+        ``<workspace>/<member>``, or ``<name>`` for a standalone package.
 
     Returns
     -------
@@ -350,7 +350,7 @@ def parse_package_name(text: str) -> PackageName:
     if found is None:
         raise ValueError(
             f"{text!r} is not a package name: write <workspace>/<member>, or <name> "
-            f"for a package of no workspace; {NAME_RULE}"
+            f"for a standalone package; {NAME_RULE}"
         )
     return found
 
@@ -361,7 +361,7 @@ def package_name_of_key(key: str) -> PackageName:
     Parameters
     ----------
     key : str
-        ``<workspace>.<member>``, or ``<name>`` for a package of no workspace.
+        ``<workspace>.<member>``, or ``<name>`` for a standalone package.
 
     Returns
     -------
@@ -390,7 +390,7 @@ def split_version_key(key: str) -> tuple[PackageName, str]:
     ----------
     key : str
         ``<workspace>.<member>:<version>``, or ``<name>:<version>`` for a
-        package of no workspace.
+        standalone package.
 
     Returns
     -------
@@ -514,7 +514,7 @@ def parse_package_reference(text: str) -> tuple[str, PackageName]:
     if found is None or name is None:
         raise ValueError(
             f"{text!r} is not a package reference: write <workspace>/<member> (or "
-            "<name> for a package of no workspace), alone or after @<handle>/ or "
+            "<name> for a standalone package), alone or after @<handle>/ or "
             "@<did>/, e.g. @alice.example/logics/worlds"
         )
     return found[0], name

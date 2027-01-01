@@ -563,7 +563,10 @@ def test_a_locked_build_keeps_its_package_when_a_grant_or_a_handle_moves(
     monkeypatch.setattr(sys, "argv", ["qvr", "lock", "--package", str(through_index)])
     assert main() == 0
     out = capsys.readouterr().out
-    assert f"locked grant worlds by {INDEX}: {BOB_WORLDS_URI} (transferred)" in out
+    assert (
+        f"locked grant of worlds to a package by {INDEX}: {BOB_WORLDS_URI} (transferred)"
+        in out
+    )
     relocked = read_lockfile(through_index)
     assert relocked is not None
     assert relocked.grants == (
@@ -984,7 +987,7 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert main(["info", "worlds@1.1.0"]) == 0
     info = capsys.readouterr().out
     assert "yanked     1.1.0" in info
-    assert "grant      active" in info
+    assert "official   by its own grant (active)" in info
     assert f"publisher  @{ALICE}/worlds" in info
     assert f"docs       {docs}" in info
     assert main(["yank", "worlds@1.1.0", "--undo"]) == 0

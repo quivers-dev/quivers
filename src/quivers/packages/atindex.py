@@ -4,7 +4,7 @@ A package published to atproto lives in its publisher's repository. Its
 identity is the publisher's DID and its name
 (`quivers.packages.atnames.PackageName`): the record
 ``dev.quivers.package.package/<workspace>.<member>`` (`PACKAGE_COLLECTION`),
-or ``.../<name>`` for a package of no workspace, is the package, and nobody
+or ``.../<name>`` for a standalone package, is the package, and nobody
 else can publish under that DID::
 
     at://did:plc:abc123/dev.quivers.package.package/logics.worlds
@@ -187,7 +187,7 @@ def record_key(name: PackageName, version: Version) -> str:
     -------
     str
         ``<workspace>.<member>:<version>``, or ``<name>:<version>`` for a
-        package of no workspace: a valid atproto record key since names are
+        standalone package: a valid atproto record key since names are
         ``[a-z_][a-z0-9_]*`` and versions ``N.N.N``.
     """
     return f"{name.key()}:{version.render()}"
@@ -274,7 +274,7 @@ def _granted_subject(uri: str) -> tuple[GrantKind, str]:
 
 
 class Grant(dx.Model):
-    """An index's grant of a name to a package of no workspace or to a workspace.
+    """An index's grant of a name to a standalone package or to a workspace.
 
     Attributes
     ----------
@@ -305,7 +305,7 @@ class Grant(dx.Model):
         Raises
         ------
         ValueError
-            If the subject is neither a package of no workspace nor a
+            If the subject is neither a standalone package nor a
             workspace.
         """
         return _granted_subject(self.subject)[0]
@@ -476,11 +476,15 @@ def entry_record(
     for requirement in entry.dependencies:
         if not requirement.package:
             raise PackageIndexError(
-                f"{entry.name} {entry.version.render()} depends on {requirement.name} "
+                f"{entry.identity().render()} {entry.version.render()} depends on "
+                f"{requirement.name} "
                 "without its package's AT-URI; a version record names every "
                 "dependency by its publisher's DID"
             )
-        where = f"{entry.name} {entry.version.render()}: dependency {requirement.name}"
+        where = (
+            f"{entry.identity().render()} {entry.version.render()}: dependency "
+            f"{requirement.name}"
+        )
         named = _package_uri(requirement.package, where)[1]
         if named != requirement.identity():
             raise PackageIndexError(
@@ -782,7 +786,7 @@ def grant_record(grant: Grant, *, created: datetime | None = None) -> JsonObject
     Raises
     ------
     PackageIndexError
-        If the subject is neither a package of no workspace nor a workspace,
+        If the subject is neither a standalone package nor a workspace,
         or has another name.
     """
     kind = _check_grant(grant.name, grant.subject, "the grant")
@@ -815,7 +819,7 @@ def _check_grant(name: str, subject: str, where: str) -> GrantKind:
     Raises
     ------
     PackageIndexError
-        If the subject is neither a package of no workspace nor a workspace,
+        If the subject is neither a standalone package nor a workspace,
         or has another name.
     """
     try:
@@ -1265,7 +1269,7 @@ class AtprotoIndex:
         return None
 
     def grant(self, name: str) -> Grant:
-        """The index's grant of a name to a package of no workspace.
+        """The index's grant of a name to a standalone package.
 
         Parameters
         ----------
@@ -1318,8 +1322,8 @@ class AtprotoIndex:
             return grant
         if self._found(name, "package") is not None:
             raise PackageIndexError(
-                f"index {self.name} ({self.url}) grants {name} to a package of no "
-                "workspace, not to a workspace"
+                f"index {self.name} ({self.url}) grants {name} to a standalone "
+                "package, not to a workspace"
             )
         raise PackageIndexError(
             f"index {self.name} ({self.url}) grants no workspace {name}"

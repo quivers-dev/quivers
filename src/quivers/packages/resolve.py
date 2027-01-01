@@ -157,8 +157,13 @@ class ResolutionError(ValueError):
 def check_runtime(package: Manifest | IndexEntry) -> None:
     """Check the selected package against the standard library of this build."""
     if not compatible(package.quivers):
+        name = (
+            package.identity().render()
+            if isinstance(package, IndexEntry)
+            else package.name
+        )
         raise ResolutionError(
-            f"{package.name} {package.version.render()} requires Quivers {package.quivers}, "
+            f"{name} {package.version.render()} requires Quivers {package.quivers}, "
             f"but this build uses Quivers {runtime_version().render()}"
         )
 
@@ -191,7 +196,7 @@ class Origin(dx.Model):
         joins it to another publication); empty otherwise.
     workspace : str
         For ``index``, the workspace the package belongs to, empty for a
-        package of no workspace; empty for every other kind.
+        standalone package; empty for every other kind.
     """
 
     kind: str
@@ -2293,14 +2298,16 @@ class Resolver:
                     and entry.commit != pinned.commit
                 ):
                     raise ResolutionError(
-                        f"the index entry for {name} disagrees with its commit in qvr.lock."
+                        f"the index entry for {origin.identity(name).render()} "
+                        "disagrees with its commit in qvr.lock."
                     )
                 package = self.sources.git(
                     entry.url, entry.commit, source="index", subdir=entry.subdir
                 )
                 if package.name != name or package.version != version:
                     raise ResolutionError(
-                        f"index {index.name} lists {name} {version.render()} at "
+                        f"index {index.name} lists {origin.identity(name).render()} "
+                        f"{version.render()} at "
                         f"{entry.url} {entry.commit[:12]}, whose manifest is "
                         f"{package.name} {package.version.render()}"
                     )

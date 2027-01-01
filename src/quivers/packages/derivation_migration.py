@@ -601,7 +601,7 @@ class DerivationMigrator:
         The established derivations, in order.
     prefer : Iterable[str]
         Target packages the dependent chooses (``--to``) when a used symbol
-        has several images.
+        has several images, each by its whole name or its member name.
 
     Raises
     ------
@@ -631,15 +631,18 @@ class DerivationMigrator:
         self.old_build = workspace.locked_build(locked)
         manifest = self.old_build.root.manifest
         targets = {release.name: release for release in self.composed.targets}
-        chosen = tuple(sorted(set(prefer)))
-        unknown = [name for name in chosen if name not in targets]
+        wholes = {
+            _package_of(release).render(): name for name, release in targets.items()
+        }
+        asked = tuple(sorted(set(prefer)))
+        unknown = [name for name in asked if name not in targets and name not in wholes]
         if unknown:
             raise DerivationMigrationError(
                 "migration-target-unknown",
                 f"--to names {', '.join(unknown)}, which "
                 + ("is" if len(unknown) == 1 else "are")
                 + " not among the targets ("
-                + ", ".join(sorted(targets))
+                + ", ".join(sorted(wholes))
                 + ")",
             )
         self.sources = locked_sources(workspace, self.composed, self.old_build, locked)
@@ -674,7 +677,8 @@ class DerivationMigrator:
             source_symbols,
             target_symbols,
             endpoint_label,
-            prefer=set(chosen) | (depended & set(targets)),
+            prefer={wholes.get(name, name) for name in asked}
+            | (depended & set(targets)),
         )
         if self.restriction.ambiguous:
             raise DerivationMigrationError(

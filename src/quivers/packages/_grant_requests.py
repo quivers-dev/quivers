@@ -1,6 +1,6 @@
 """Publisher-owned grant requests and the checks that admit them for review.
 
-A publisher asks an index for the name of a package of no workspace, or for
+A publisher asks an index for the name of a standalone package, or for
 the name of a workspace, which makes every package the workspace's releases
 list official. Either request is a record of the publisher's own repository,
 one per index and subject. It is read only while the index has not granted
@@ -133,7 +133,7 @@ def request_key(index: str, subject: str) -> str:
 def _subject(
     repository: RecordRepository, kind: GrantKind, name: str
 ) -> _Subject | None:
-    """What a publisher's package of no workspace, or workspace, offers an index.
+    """What a publisher's standalone package, or workspace, offers an index.
 
     Parameters
     ----------
@@ -250,7 +250,7 @@ def request_grant(url: str, name: str, *, workspace: bool = False) -> str:
     url : str
         The index's account, ``at://<did-or-handle>``.
     name : str
-        The signed-in publisher's package of no workspace, or workspace.
+        The signed-in publisher's standalone package, or workspace.
     workspace : bool
         Whether the name is a workspace's.
 

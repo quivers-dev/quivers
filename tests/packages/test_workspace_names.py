@@ -651,6 +651,59 @@ def test_remove_takes_the_import_name_or_the_whole_name(
     assert read_manifest(root).dependency("alpha") is None
 
 
+def test_commands_print_and_take_whole_names(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kit = Kit(network, tmp_path)
+    kit.publish("alpha", checked=cache_at(tmp_path))
+    kit.release("0.1.0", alpha=ONE)
+    _grant(network, "kit", KIT_URI)
+    root = _app(tmp_path, OFFICIAL)
+    assert _command(monkeypatch, root, "lock") == 0
+    locked = capsys.readouterr().out
+    assert "locked kit/alpha 0.1.0 (" in locked
+    assert f"locked grant of kit to a workspace by {INDEX}: {KIT_URI}" in locked
+    assert "locked listing of kit/alpha in at://" in locked
+    assert _command(monkeypatch, root, "tree") == 0
+    assert capsys.readouterr().out == "app\n└── kit/alpha 0.1.0\n"
+    for name in ("alpha", "kit/alpha", "@alice.test/kit/alpha"):
+        assert _command(monkeypatch, root, "why", name) == 0
+        assert capsys.readouterr().out == "kit/alpha 0.1.0\n└── app\n"
+    assert _command(monkeypatch, root, "why", "tools/alpha") != 0
+    assert f"from @{ALICE}/kit/alpha, not tools/alpha" in capsys.readouterr().err
+    assert _command(monkeypatch, root, "info", "kit/alpha") == 0
+    shown = capsys.readouterr().out
+    assert shown.startswith(f"kit/alpha\npublisher  @{ALICE}/kit/alpha\n")
+    assert "official   through kit 0.1.0 (active)" in shown
+
+
+@pytest.mark.parametrize("reference", ["kit", "@alice.test/kit@0.1.0"])
+def test_info_shows_a_workspace_and_its_members(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    reference: str,
+) -> None:
+    _kit(network, tmp_path)
+    root = _app(tmp_path)
+    assert _command(monkeypatch, root, "info", "--workspace", reference) == 0
+    shown = capsys.readouterr().out
+    assert shown.startswith(f"workspace  kit\npublisher  @{ALICE}/kit\n")
+    assert "\nmember     kit/alpha " in shown
+    assert ("\ngrant      active\n" in shown) == (not reference.startswith("@"))
+    for refused in (
+        ("--workspace", "kit@9.0.0"),
+        ("--workspace", "absent"),
+        ("kit/alpha", "--workspace", "kit"),
+        (),
+    ):
+        assert _command(monkeypatch, root, "info", *refused) != 0
+
+
 def test_a_member_is_locked_and_built_from_its_listing(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

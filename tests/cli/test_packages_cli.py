@@ -174,7 +174,7 @@ def test_lock_reports_and_build_checks_data_pins(
     (root / "norms.csv").write_text("word,rt\nthe,312\n", encoding="utf-8")
     monkeypatch.chdir(root)
     assert _qvr(monkeypatch, "lock") == 0
-    assert "locked data app.norms (norms.csv) blake3:" in capsys.readouterr().out
+    assert "locked data norms of app (norms.csv) blake3:" in capsys.readouterr().out
     assert _qvr(monkeypatch, "build") == 0
     capsys.readouterr()
     (root / "norms.csv").write_text("word,rt\nthe,313\n", encoding="utf-8")

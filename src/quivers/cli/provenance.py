@@ -69,6 +69,7 @@ from quivers.packages.atnames import (
     parse_package_reference,
     parse_workspace_reference,
     split_release_reference,
+    split_version_key,
 )
 from quivers.packages.atprovenance import (
     read_derivation,
@@ -822,7 +823,7 @@ def _derive(context: _Context) -> Outcome:
         found = coverage(release.ref, [draft], exports=exports)
         related = {pair.source.path for pair in pairs if pair.source.release == index}
         lines.append(
-            f"{release.name} {release.version}: {found.total} exports, "
+            f"{_release_name(release)}: {found.total} exports, "
             f"{len(found.covered)} related ({len(related)} same or renamed), "
             f"{len(found.unaccounted)} unaccounted"
         )
@@ -1184,9 +1185,9 @@ def _show(context: _Context) -> Outcome:
             claim = status.claim
             lines.append(
                 f"  {claim.claim.uri} ({status.establishment.state}): "
-                + ", ".join(f"{s.name} {s.version}" for s in claim.sources)
+                + ", ".join(_release_name(item) for item in claim.sources)
                 + " -> "
-                + ", ".join(f"{t.name} {t.version}" for t in claim.targets)
+                + ", ".join(_release_name(item) for item in claim.targets)
             )
             for source in claim.sources:
                 if source.ref.uri in held and source.exports is not None:
@@ -1196,7 +1197,7 @@ def _show(context: _Context) -> Outcome:
                         count=source.exports.count,
                     )
                     lines.append(
-                        f"    coverage of {source.name} {source.version}: "
+                        f"    coverage of {_release_name(source)}: "
                         f"{len(covered.covered)} of {covered.total} exports"
                     )
     components: list[JsonValue] = []
@@ -1249,6 +1250,24 @@ def _version_lines(
                 f"    {orphan.entry.version.render()}  not carried (an orphan)"
             )
     return lines
+
+
+def _release_name(release: ClaimRelease) -> str:
+    """A package release a claim relates, by its whole name and version.
+
+    Parameters
+    ----------
+    release : ClaimRelease
+        The release.
+
+    Returns
+    -------
+    str
+        ``<workspace>/<member> <version>``, or ``<name> <version>`` for a
+        standalone package.
+    """
+    name, _version = split_version_key(rkey_of(release.ref.uri))
+    return f"{name.render()} {release.version}"
 
 
 def _component(component: Component) -> str:

@@ -404,7 +404,7 @@ class MemberDependency(dx.Model):
         The minimum version.
     package : str
         The package reference, ``[@<publisher>/][<workspace>/]<name>``, or
-        empty for a package of no workspace reached through an index.
+        empty for a standalone package reached through an index.
     index : str
         The manifest index it is reached through, or empty.
     """
@@ -444,8 +444,8 @@ class Member(dx.Model):
     dependencies : tuple[MemberDependency, ...]
         Its dependencies, by name.
     workspace : str
-        The name of the workspace it is published in; empty for a package of
-        no workspace.
+        The name of the workspace it is published in; empty for a standalone
+        package.
     """
 
     name: str
@@ -3000,7 +3000,9 @@ def check_existing(
     record = publisher.version(name, version)
     entry = record.entry
     if version not in publisher.available(name):
-        raise CiError(f"{record.uri} is yanked; release a new version of {member.name}")
+        raise CiError(
+            f"{record.uri} is yanked; release a new version of {name.render()}"
+        )
     same_source = (
         entry.url.removesuffix(".git") == identity.git.removesuffix(".git")
         and entry.subdir == member.subdir()
@@ -3032,7 +3034,7 @@ def check_existing(
         raise CiError(
             f"{record.uri} differs from {member.path} at {identity.commit[:12]}: "
             + "; ".join(differences)
-            + f"; release a new version of {member.name}"
+            + f"; release a new version of {name.render()}"
         )
     return record
 
@@ -3057,7 +3059,8 @@ def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
     entry = record.entry
     if tuple(sorted(module.path for module in entry.modules)) != member.modules:
         raise CiError(
-            f"{record.uri} pins other modules; release a new version of {member.name}"
+            f"{record.uri} pins other modules; release a new version of "
+            f"{member.identity().render()}"
         )
     expected = {
         dependency.name: (
@@ -3075,7 +3078,8 @@ def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
     }
     if expected != actual:
         raise CiError(
-            f"{record.uri} pins other dependencies than {member.name}'s manifest"
+            f"{record.uri} pins other dependencies than the manifest of "
+            f"{member.identity().render()}"
         )
 
 
@@ -3311,7 +3315,8 @@ def _check_external(member: Member, siblings: set[str]) -> None:
             for version in atindex.Publisher.open(publisher).available(name)
         ):
             raise CiError(
-                f"no available release satisfies {member.name}'s dependency "
+                "no available release satisfies the dependency of "
+                f"{member.identity().render()} on "
                 f"{dependency.package}@{dependency.version}"
             )
 
@@ -3477,7 +3482,8 @@ def _planned_entry(
         or tuple(sorted(module.path for module in entry.modules)) != member.modules
     ):
         raise CiError(
-            f"the approved record of {member.name} disagrees with the checkout"
+            f"the approved record of {member.identity().render()} disagrees with "
+            "the checkout"
         )
     return entry
 
@@ -3624,7 +3630,7 @@ def publish(
     Returns
     -------
     tuple[str, ...]
-        The members whose records this run wrote.
+        The whole names of the members whose records this run wrote.
 
     Raises
     ------
@@ -3696,10 +3702,12 @@ def publish(
         atindex.Publisher(owned).publish(entry)
         readable = check_existing(root, identity, member, atindex.Publisher(public))
         if readable is None:
-            raise CiError(f"the published record of {member.name} is not readable")
+            raise CiError(
+                f"the published record of {member.identity().render()} is not readable"
+            )
         print(f"published {readable.uri}", flush=True)
         records[member.name] = readable
-        written.append(member.name)
+        written.append(member.identity().render())
     install_as_consumer(identity, members, records, environ)
     if config.workspace:
         _workspace_release(identity, public, cache, dry_run=True)
@@ -3785,7 +3793,8 @@ def install_as_consumer(
                 package.get("version"),
             ) != (record.entry.commit, record.cid, record.entry.version.render()):
                 raise CiError(
-                    f"the fresh consumer locked another release of {record.entry.name}"
+                    "the fresh consumer locked another release of "
+                    f"{record.entry.identity().render()}"
                 )
         if expected:
             raise CiError(
@@ -3833,7 +3842,9 @@ def verify(
     for member in members:
         record = check_existing(root, identity, member, atindex.Publisher(public))
         if record is None:
-            raise CiError(f"{member.name} {member.version} is not published")
+            raise CiError(
+                f"{member.identity().render()} {member.version} is not published"
+            )
         records[member.name] = record
     install_as_consumer(identity, members, records, environ)
     if config.workspace:

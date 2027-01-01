@@ -40,10 +40,11 @@ import didactic.api as dx
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
-from quivers.packages.atnames import PackageName
+from quivers.packages.atnames import PackageName, split_version_key
 from quivers.packages.bump import symbol_change_level
 from quivers.packages.interface import InterfaceSymbol, PackageInterface
 from quivers.packages.lenses import DependencyLens
+from quivers.packages.lineage import rkey_of
 from quivers.packages.manifest import (
     IndexSource,
     Manifest,
@@ -113,9 +114,10 @@ class DerivationRelease(dx.Model):
         Returns
         -------
         str
-            ``name version``.
+            ``name version`` with the package's whole name.
         """
-        return f"{self.name} {self.version.render()}"
+        name, _version = split_version_key(rkey_of(self.uri))
+        return f"{name.render()} {self.version.render()}"
 
 
 class DerivationSymbol(dx.Model):
@@ -809,10 +811,12 @@ class TargetDependency(dx.Model):
         Returns
         -------
         str
-            ``name version (index NAME)`` or ``name version (@did)``.
+            ``name version (index NAME)`` or ``name version (@did)``, with
+            the package's whole name.
         """
+        whole = PackageName(member=self.name, workspace=self.workspace).render()
         where = f"index {self.index}" if self.index else f"@{self.publisher}"
-        return f"{self.name} {self.version.render()} ({where})"
+        return f"{whole} {self.version.render()} ({where})"
 
 
 class ManifestEdit(dx.Model):
@@ -825,13 +829,13 @@ class ManifestEdit(dx.Model):
     raised : tuple[TargetDependency, ...]
         Target packages already depended on whose minimum rises to the
         target release.
-    removed : tuple[str, ...]
+    removed : tuple[PackageName, ...]
         Source packages no remaining use needs.
     """
 
     added: tuple[TargetDependency, ...] = ()
     raised: tuple[TargetDependency, ...] = ()
-    removed: tuple[str, ...] = ()
+    removed: tuple[PackageName, ...] = ()
 
     def is_empty(self) -> bool:
         """Whether the edit changes nothing.
@@ -849,11 +853,12 @@ class ManifestEdit(dx.Model):
         Returns
         -------
         str
-            E.g. ``remove response_models; add fmri 0.1.0 (@did:plc:...)``.
+            E.g. ``remove lab/response_models; add timeseries/fmri 0.1.0
+            (@did:plc:...)``.
         """
         parts: list[str] = []
         if self.removed:
-            parts.append("remove " + ", ".join(self.removed))
+            parts.append("remove " + ", ".join(item.render() for item in self.removed))
         if self.added:
             parts.append("add " + ", ".join(item.describe() for item in self.added))
         if self.raised:
@@ -882,7 +887,7 @@ class ManifestEdit(dx.Model):
             dependency, or an added one already is.
         """
         for name in self.removed:
-            text = dependency_edit(text, name, None, where=where)
+            text = dependency_edit(text, name.member, None, where=where)
         for item in self.added:
             text = dependency_edit(text, item.name, item.fields(), where=where)
         for item in self.raised:
@@ -950,7 +955,9 @@ def plan_manifest_edit(
         added=tuple(added),
         raised=tuple(raised),
         removed=tuple(
-            sorted(name for name in set(removed) if manifest.dependency(name))
+            dependency.identity()
+            for name in sorted(set(removed))
+            if (dependency := manifest.dependency(name)) is not None
         ),
     )
 

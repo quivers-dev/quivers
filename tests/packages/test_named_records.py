@@ -328,7 +328,7 @@ def test_an_index_grants_one_name_to_one_record(network: FakeNetwork) -> None:
     assert index.grants() == (counts, logics)
     with pytest.raises(PackageIndexError, match="logics/<member>.*--workspace logics"):
         index.grant("logics")
-    with pytest.raises(PackageIndexError, match="to a package of no workspace"):
+    with pytest.raises(PackageIndexError, match="to a standalone package"):
         index.workspace_grant("counts")
     with pytest.raises(PackageIndexError, match="grants no planets"):
         index.grant("planets")

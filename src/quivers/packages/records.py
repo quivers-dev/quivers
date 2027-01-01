@@ -12,7 +12,7 @@ package commands need of them:
   collection's fields, parses, and is stored under the key its value spells;
 - every ``dev.quivers.*`` record a record names exists, and has the CID a strong
   reference pins;
-- a granted name belongs to a package of no workspace with an available version,
+- a granted name belongs to a standalone package with an available version,
   or to a workspace with a release, and to one of the two;
 - every package has a version, and each dependency of a version has an available
   version that satisfies its minimum;

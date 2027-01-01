@@ -1,6 +1,6 @@
 """Which packages an index makes official, and what a name that is not may mean.
 
-An index grants a name to a package of no workspace, or to a workspace. A
+An index grants a name to a standalone package, or to a workspace. A
 workspace's grant makes each package its releases list official under
 ``<workspace>/<member>``. A reference names one package by its whole name, so
 one that names none is refused, and the refusal lists the packages whose names
@@ -111,7 +111,7 @@ def members_named(index: AtprotoIndex, member: str) -> tuple[PackageName, ...]:
 
 
 def package_grant(index: AtprotoIndex, name: str) -> Grant:
-    """An index's grant of a name to a package of no workspace.
+    """An index's grant of a name to a standalone package.
 
     Parameters
     ----------

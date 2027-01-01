@@ -8,6 +8,13 @@ from __future__ import annotations
 
 import argparse
 
+_PACKAGE = "[@PUBLISHER/][WORKSPACE/]NAME"
+_WORKSPACE = "[@PUBLISHER/]WORKSPACE"
+_PACKAGE_HELP = (
+    "The package: workspace/member, or the name alone of a standalone package. "
+    "After @handle/ or @did/ it is that publisher's; otherwise the index names it."
+)
+
 
 def add_package_parsers(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],
@@ -32,12 +39,27 @@ def add_package_parsers(
             help="Write a .qvr.md starter module with a checked example.",
         )
     add = sub.add_parser(
-        "add", help="Add a dependency, or a workspace dependency, to qvr.toml."
+        "add",
+        help="Add a dependency, or a workspace dependency, to qvr.toml.",
+        epilog="examples:\n"
+        "  qvr add timeseries/observation\n"
+        "  qvr add timeseries/observation@0.1.0\n"
+        "  qvr add @alice.example/timeseries/observation\n"
+        "  qvr add --workspace timeseries",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    add.add_argument("dependency", nargs="?", metavar="NAME[@VERSION]")
+    add.add_argument(
+        "dependency",
+        nargs="?",
+        metavar=f"{_PACKAGE}[@VERSION]",
+        help=f"{_PACKAGE_HELP} The newest release this Quivers can build when "
+        "VERSION is omitted. With --path or --git, the package's own name.",
+    )
     _package_option(add)
     origin = add.add_mutually_exclusive_group()
-    origin.add_argument("--index", metavar="NAME", help="Select a named registry.")
+    origin.add_argument(
+        "--index", metavar="INDEX", help="Use an index [indexes] names."
+    )
     origin.add_argument(
         "--publisher", metavar="ACTOR", help="Use a publisher's handle or DID."
     )
@@ -45,10 +67,10 @@ def add_package_parsers(
     origin.add_argument("--git", metavar="URL", help="Use a git repository.")
     add.add_argument(
         "--workspace",
-        metavar="[@PUBLISHER/]NAME[@VERSION]",
+        metavar=f"{_WORKSPACE}[@VERSION]",
         help="Depend on every member of a published workspace (in [workspaces]); "
         "the newest release when VERSION is omitted. A name without a publisher is "
-        "the one a registry grants.",
+        "the one the index grants.",
     )
     add.add_argument(
         "--as",
@@ -62,7 +84,12 @@ def add_package_parsers(
     remove = sub.add_parser(
         "remove", help="Remove a dependency and refresh its lockfile."
     )
-    remove.add_argument("name", nargs="?", metavar="NAME")
+    remove.add_argument(
+        "name",
+        nargs="?",
+        metavar=_PACKAGE,
+        help="The dependency: the package, or the name its modules are imported by.",
+    )
     remove.add_argument(
         "--workspace",
         metavar="LABEL",
@@ -74,23 +101,45 @@ def add_package_parsers(
     update = sub.add_parser(
         "update", help="Update one dependency within its compatibility line."
     )
-    update.add_argument("name", metavar="NAME")
+    update.add_argument(
+        "name",
+        metavar=_PACKAGE,
+        help="The locked package, or the name its modules are imported by.",
+    )
     _package_option(update)
     _lock_jobs_option(update)
     update.add_argument(
         "--dry-run", action="store_true", help="Preview lockfile changes."
     )
-    search = sub.add_parser("search", help="Find packages in a registry.")
-    search.add_argument("query", nargs="?", default="")
-    search.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
-    info = sub.add_parser(
-        "info", help="Show a registry package's source, releases, and links."
+    search = sub.add_parser("search", help="Find official packages in an index.")
+    search.add_argument(
+        "query",
+        nargs="?",
+        default="",
+        help="Text the package's name contains, as in timeseries or timeseries/obs.",
     )
-    info.add_argument("dependency", metavar="NAME[@VERSION]")
-    info.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    search.add_argument("--index", metavar="INDEX", help="Index name or URL.")
+    info = sub.add_parser(
+        "info",
+        help="Show a package's releases, source, and requirements, or a workspace's "
+        "releases and members.",
+    )
+    info.add_argument(
+        "dependency",
+        nargs="?",
+        metavar=f"{_PACKAGE}[@VERSION]",
+        help=_PACKAGE_HELP,
+    )
+    info.add_argument(
+        "--workspace",
+        metavar=f"{_WORKSPACE}[@VERSION]",
+        help="Show a workspace's releases and the members of one of them (the "
+        "newest when VERSION is omitted).",
+    )
+    info.add_argument("--index", metavar="INDEX", help="Index name or URL.")
     docs = sub.add_parser("docs", help="Print the documentation URL for a release.")
-    docs.add_argument("dependency", metavar="NAME[@VERSION]")
-    docs.add_argument("--index", metavar="REGISTRY", help="Index name or URL.")
+    docs.add_argument("dependency", metavar=f"{_PACKAGE}[@VERSION]", help=_PACKAGE_HELP)
+    docs.add_argument("--index", metavar="INDEX", help="Index name or URL.")
     yank = sub.add_parser(
         "yank", help="Change the availability of a published version."
     )
@@ -154,11 +203,18 @@ def add_package_parsers(
     )
     tree = sub.add_parser("tree", help="Show the dependency graph pinned in qvr.lock.")
     tree.add_argument(
-        "name", nargs="?", help="Start at a dependency instead of the root."
+        "name",
+        nargs="?",
+        metavar=_PACKAGE,
+        help="Start at this locked package instead of the root.",
     )
     _package_option(tree)
     why = sub.add_parser("why", help="Show which locked packages depend on a package.")
-    why.add_argument("name", metavar="NAME")
+    why.add_argument(
+        "name",
+        metavar=_PACKAGE,
+        help="The locked package, or the name its modules are imported by.",
+    )
     _package_option(why)
     bumping = sub.add_parser(
         "bump",
@@ -171,7 +227,7 @@ def add_package_parsers(
         required=True,
         metavar="REF",
         help="The previous version: a directory; a published release "
-        "@<handle-or-did>/<name>@<version>; a version number, published by the "
+        "@<handle-or-did>/[<workspace>/]<name>@<version>; a version number, published by the "
         "signed-in account; or a git revision (tag, branch, commit) of the "
         "repository holding the package, which finds the package by name wherever "
         "it was in the repository at that revision.",
@@ -351,19 +407,19 @@ def add_package_parsers(
     )
     request = sub.add_parser(
         "request-grant",
-        help="Ask an index to grant a published package of no workspace, or a "
-        "released workspace, its name.",
+        help="Ask an index to grant a released workspace, or a published "
+        "standalone package, its name.",
     )
     requested = request.add_mutually_exclusive_group(required=True)
     requested.add_argument(
         "name",
         metavar="NAME",
         nargs="?",
-        help="The signed-in account's package of no workspace.",
+        help="The signed-in account's standalone package.",
     )
     requested.add_argument(
         "--workspace",
-        metavar="NAME",
+        metavar="WORKSPACE",
         help="The signed-in account's workspace: granting it its name makes every "
         "package its releases list official.",
     )
@@ -412,22 +468,24 @@ def add_package_parsers(
     )
     granting = sub.add_parser(
         "grant",
-        help="Grant a published package of no workspace, or a released workspace, "
+        help="Grant a published standalone package, or a released workspace, "
         "its name in the signed-in account's atproto index, replacing any grant of "
         "that name.",
-        usage="%(prog)s [-h] [INDEX] (PACKAGE | --workspace REFERENCE) [--status STATUS]",
+        usage="%(prog)s [-h] [INDEX] (@PUBLISHER/NAME | --workspace "
+        "@PUBLISHER/WORKSPACE) [--status STATUS]",
     )
     granting.add_argument(
         "targets",
         nargs="*",
-        metavar="[INDEX] PACKAGE",
+        metavar="[INDEX] @PUBLISHER/NAME",
         help="The index account, at://<handle-or-did> (default: Quivers), then the "
-        "package of no workspace, @<handle-or-did>/<name>, whose publisher must "
-        "have published a version of it.",
+        "standalone package, @<handle-or-did>/<name>, whose publisher must "
+        "have published a version of it. A workspace's member needs no grant of "
+        "its own.",
     )
     granting.add_argument(
         "--workspace",
-        metavar="REFERENCE",
+        metavar="@PUBLISHER/WORKSPACE",
         help="Grant a workspace, @<handle-or-did>/<name>, its name instead. Its "
         "publisher must have released it; every package its releases list is then "
         "official as <workspace>/<member>.",

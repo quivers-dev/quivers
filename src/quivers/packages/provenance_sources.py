@@ -105,7 +105,8 @@ def release_interface(
     interface = package_version_interface(directory, cache, entry=entry).interface
     if (interface.package, interface.version) != (entry.name, entry.version):
         raise ProvenanceSourceError(
-            f"{release.uri} records {entry.name} {entry.version.render()}, but "
+            f"{release.uri} records {entry.identity().render()} "
+            f"{entry.version.render()}, but "
             f"{entry.url} at {entry.commit} builds {interface.package} "
             f"{interface.version.render()}"
         )

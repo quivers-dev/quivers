@@ -428,7 +428,7 @@ def test_manifest_edit_adds_used_targets_raises_minima_and_removes_sources() -> 
     )
     assert [item.name for item in edit.added] == ["fmri"]
     assert [item.name for item in edit.raised] == ["core"]
-    assert edit.removed == ("models",)
+    assert [item.render() for item in edit.removed] == ["models"]
     assert edit.render() == (
         "remove models; add fmri 0.1.0 (@did:plc:qd); raise core 0.1.0 (index main)"
     )

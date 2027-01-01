@@ -2112,7 +2112,7 @@ def test_plan_publish_and_rerun(release: Release, tmp_path: Path) -> None:
         environ=environ,
         api=release.api,
     )
-    assert written == ("grammar", "categorial", "ccg")
+    assert written == ("grammars/grammar", "grammars/categorial", "grammars/ccg")
     assert release.actions == [
         "prepare categorial",
         "prepare ccg",
@@ -2159,7 +2159,7 @@ def test_release_publishes_members_but_not_the_root_package(
     written = ci.publish(
         rooted.root, rooted.config, rooted.plan_path, environ=environ, api=rooted.api
     )
-    assert written == ("grammar", "categorial", "ccg")
+    assert written == ("grammars/grammar", "grammars/categorial", "grammars/ccg")
     ci.verify(rooted.root, rooted.config, environ=rooted.environ)
     assert rooted.actions[-1] == "workspace check"
 
@@ -2182,7 +2182,7 @@ def test_interrupted_release_resumes(release: Release) -> None:
         environ=environ,
         api=release.api,
     )
-    assert written == ("categorial", "ccg")
+    assert written == ("grammars/categorial", "grammars/ccg")
 
 
 @pytest.mark.parametrize("drift", ["digest", "versions", "credentials"])

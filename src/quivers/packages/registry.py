@@ -490,6 +490,116 @@ def registry_info(
     )
 
 
+class RegistryWorkspace(dx.Model):
+    """A published workspace and one of its releases.
+
+    Parameters
+    ----------
+    name : str
+        The workspace's name at its publisher.
+    publisher : str
+        Its publisher's DID.
+    grant : Grant | None
+        The index's grant it was reached through.
+    versions : tuple[Version, ...]
+        Its releases, ascending.
+    release : PublishedWorkspaceRelease
+        The release shown.
+    """
+
+    name: str
+    publisher: str
+    grant: Grant | None
+    versions: tuple[Version, ...]
+    release: PublishedWorkspaceRelease
+
+
+def workspace_info(
+    url: str, reference: str, version: Version | None = None
+) -> RegistryWorkspace:
+    """Read a workspace's releases and the members one of them lists.
+
+    Parameters
+    ----------
+    url : str
+        The atproto index a reference without a publisher is looked up in.
+    reference : str
+        The workspace reference.
+    version : Version | None
+        The release to show; the newest when ``None``.
+
+    Returns
+    -------
+    RegistryWorkspace
+        The workspace.
+
+    Raises
+    ------
+    PackageIndexError
+        If the text is no workspace reference, the index is a git repository
+        or grants no workspace the name, or the workspace has no such
+        release.
+    """
+    publisher, name, grant = _find_workspace(url, reference)
+    versions = publisher.versions(name)
+    if not versions:
+        raise PackageIndexError(f"{reference} has no published release")
+    if version is not None and version not in versions:
+        raise PackageIndexError(
+            f"{reference} has no release {version.render()} (it has "
+            f"{', '.join(item.render() for item in versions)})"
+        )
+    return RegistryWorkspace(
+        name=name,
+        publisher=publisher.did,
+        grant=grant,
+        versions=versions,
+        release=publisher.release(name, version or versions[-1]),
+    )
+
+
+def _find_workspace(
+    url: str, reference: str
+) -> tuple[WorkspacePublisher, str, Grant | None]:
+    """The workspace a reference names.
+
+    Parameters
+    ----------
+    url : str
+        The atproto index a reference without a publisher is looked up in.
+    reference : str
+        The workspace reference.
+
+    Returns
+    -------
+    tuple[WorkspacePublisher, str, Grant | None]
+        Its publisher, its name there, and the grant it was reached through.
+
+    Raises
+    ------
+    PackageIndexError
+        If the text is no workspace reference, or the index is a git
+        repository or grants no workspace the name.
+    """
+    try:
+        publisher, name = parse_workspace_reference(reference)
+    except ValueError as error:
+        raise PackageIndexError(str(error)) from error
+    if publisher:
+        return WorkspacePublisher(Publisher.open(publisher).repository), name, None
+    if not is_atproto_index(url):
+        raise PackageIndexError(
+            f"the git index {url} lists packages and no workspace releases: name the "
+            f"workspace's publisher, @<handle-or-did>/{name}"
+        )
+    index = AtprotoIndex.open("registry", url)
+    grant = index.workspace_grant(name)
+    did, name = split_workspace_uri(
+        workspace_head(grant.subject, ProvenanceView(), (index.repository.did,))
+    )
+    return WorkspacePublisher(Publisher.open(did).repository), name, grant
+
+
 def newest_workspace_release(url: str, reference: str) -> tuple[str, Version]:
     """The workspace a reference names and its newest release.
 
@@ -511,30 +621,11 @@ def newest_workspace_release(url: str, reference: str) -> tuple[str, Version]:
         If the text is no workspace reference, the index is a git repository
         or grants no workspace the name, or the workspace has no release.
     """
-    try:
-        publisher, name = parse_workspace_reference(reference)
-    except ValueError as error:
-        raise PackageIndexError(str(error)) from error
-    if publisher:
-        did = Publisher.open(publisher).did
-    elif is_atproto_index(url):
-        index = AtprotoIndex.open("registry", url)
-        did, name = split_workspace_uri(
-            workspace_head(
-                index.workspace_grant(name).subject,
-                ProvenanceView(),
-                (index.repository.did,),
-            )
-        )
-    else:
-        raise PackageIndexError(
-            f"the git index {url} lists packages and no workspace releases: name the "
-            f"workspace's publisher, @<handle-or-did>/{name}"
-        )
-    versions = WorkspacePublisher(Publisher.open(did).repository).versions(name)
+    publisher, name, _grant = _find_workspace(url, reference)
+    versions = publisher.versions(name)
     if not versions:
         raise PackageIndexError(f"{reference} has no published release")
-    return workspace_uri(did, name), versions[-1]
+    return workspace_uri(publisher.did, name), versions[-1]
 
 
 __all__: list[str] = []

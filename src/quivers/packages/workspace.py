@@ -485,7 +485,8 @@ class Workspace:
                 if index_record is None:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins {pinned.name} from the index {pinned.location}, "
+                        f"qvr.lock pins {pinned.identity().render()} from the index "
+                        f"{pinned.location}, "
                         "which it records no commit of",
                     )
                 index = PackageIndex.open(
@@ -499,14 +500,15 @@ class Workspace:
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                        f"qvr.lock pins {pinned.identity().render()} "
+                        f"{pinned.version.render()} at "
                         f"{pinned.commit[:12]}, but the index {pinned.location} now "
                         f"lists it at {entry.commit[:12]}",
                     )
                 if entry.data != pinned.data:
                     raise PackageError(
                         "package-lock-stale",
-                        f"qvr.lock pins the data of {pinned.name} "
+                        f"qvr.lock pins the data of {pinned.identity().render()} "
                         f"{pinned.version.render()} as {_data_summary(pinned.data)}, "
                         f"but the index {pinned.location} now publishes "
                         f"{_data_summary(entry.data)}",
@@ -524,7 +526,8 @@ class Workspace:
             if package.version != pinned.version:
                 raise PackageError(
                     "package-lock-stale",
-                    f"qvr.lock pins {pinned.name} {pinned.version.render()}, but its "
+                    f"qvr.lock pins {pinned.identity().render()} "
+                    f"{pinned.version.render()}, but its "
                     f"source now holds {package.describe()}",
                 )
             check_runtime(package.manifest)
@@ -576,7 +579,8 @@ class Workspace:
         if entry.commit != pinned.commit:
             raise PackageError(
                 "package-lock-stale",
-                f"qvr.lock pins {pinned.name} {pinned.version.render()} at "
+                f"qvr.lock pins {pinned.identity().render()} "
+                f"{pinned.version.render()} at "
                 f"{pinned.commit[:12]}, but {published.uri} names "
                 f"{entry.commit[:12]}",
             )
@@ -674,12 +678,15 @@ class Workspace:
                 if prior is not None and prior[0] != hole.default:
                     raise PackageError(
                         "package-link-conflict",
-                        f"packages {prior[1]} and {package.name} give the hole "
+                        f"packages {prior[1]} and {package.identity().render()} give the "
+                        f"hole "
                         f"{hole.path} different defaults ({prior[0]} and "
                         f"{hole.default}); link it in [links] of "
                         f"{resolution.root.name}",
                     )
-                defaults.setdefault(hole.path, (hole.default, package.name))
+                defaults.setdefault(
+                    hole.path, (hole.default, package.identity().render())
+                )
         merged = {path: module for path, (module, _package) in defaults.items()}
         merged.update(own)
         return dict(sorted(merged.items()))
@@ -815,7 +822,8 @@ class Workspace:
         if provider.name not in resolution.dependencies_of(importer.name):
             raise PackageError(
                 "package-not-a-dependency",
-                f"module {dotted} belongs to package {provider.name}, which package "
+                f"module {dotted} belongs to package {provider.identity().render()}, which "
+                f"package "
                 f"{importer.name} does not depend on; add it to [dependencies] of "
                 f"{importer.name}",
                 location,
@@ -824,7 +832,8 @@ class Workspace:
             exposed = ", ".join(provider.manifest.modules) or "none"
             raise PackageError(
                 "package-module-private",
-                f"module {dotted} is private to package {provider.name}; it exposes "
+                f"module {dotted} is private to package "
+                f"{provider.identity().render()}; it exposes "
                 f"{exposed}",
                 location,
             )
@@ -978,7 +987,7 @@ class Workspace:
             if exposed not in available:
                 raise PackageError(
                     "package-module-missing",
-                    f"package {package.name} exposes {exposed}, which is no file "
+                    f"package {package.identity().render()} exposes {exposed}, which is no file "
                     f"below {package.module_root()}",
                 )
         return (
@@ -1028,14 +1037,14 @@ class Workspace:
         for path in sorted(declared - listed):
             raise PackageError(
                 "package-hole-unlisted",
-                f"package {package.name} declares the hole {path}, which [holes] of "
+                f"package {package.identity().render()} declares the hole {path}, which [holes] of "
                 "its manifest does not list; list it, with its default link if it "
                 "has one",
             )
         for path in sorted(listed - declared):
             raise PackageError(
                 "package-hole-unknown",
-                f"package {package.name} lists the hole {path} in [holes], but none "
+                f"package {package.identity().render()} lists the hole {path} in [holes], but none "
                 "of its modules declares it",
             )
 
@@ -1369,7 +1378,8 @@ class Workspace:
                 and (package.commit, package.record) != (old.commit, old.record)
             ):
                 raise ResolutionError(
-                    f"the published source of {package.name} {package.version.render()} "
+                    f"the published source of {package.identity().render()} "
+                    f"{package.version.render()} "
                     "changed under its lockfile pin"
                 )
 
@@ -1743,11 +1753,13 @@ class Workspace:
         names = {package.name for package in resolution.packages}
         for package in locked.packages:
             if package.name not in names:
-                stale.append(f"{package.name} is no longer part of the build")
+                stale.append(
+                    f"{package.identity().render()} is no longer part of the build"
+                )
         for package in resolution.packages:
             pinned = locked.package(package.name)
             if pinned is None:
-                stale.append(f"{package.name} is new to the build")
+                stale.append(f"{package.identity().render()} is new to the build")
                 continue
             current = (
                 package.version,
@@ -1770,7 +1782,8 @@ class Workspace:
             if current != recorded:
                 stale.append(
                     f"{package.name} resolves to {package.describe()}, but the "
-                    f"lockfile has {pinned.name} {pinned.version.render()}"
+                    f"lockfile has {pinned.identity().render()} "
+                    f"{pinned.version.render()}"
                     + (f" at {pinned.commit[:12]}" if pinned.commit else "")
                 )
                 continue
@@ -1807,7 +1820,7 @@ def _stale_surface(package: Package, pinned: LockedPackage) -> tuple[str, ...]:
     if pinned.surface == surface and pinned.language in ("", written):
         return ()
     return (
-        f"the modules of {package.name} are pinned as read at the QVR surface "
+        f"the modules of {package.identity().render()} are pinned as read at the QVR surface "
         f"{pinned.surface or pinned.language or written}, and this Quivers reads them "
         f"at {surface or written}",
     )

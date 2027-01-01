@@ -539,7 +539,7 @@ class _Names:
         return self._grants[did]
 
     def published_alone(self, actor: str, name: str) -> bool:
-        """Whether an account has a package of no workspace.
+        """Whether an account has a standalone package.
 
         Parameters
         ----------

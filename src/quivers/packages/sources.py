@@ -78,7 +78,7 @@ class Package(dx.Model):
         empty when neither names one.
     workspace : str
         For an indexed version, the workspace it belongs to in the index;
-        empty for a package of no workspace and for every other source.
+        empty for a standalone package and for every other source.
     """
 
     manifest: Manifest
@@ -195,9 +195,10 @@ class Package(dx.Model):
         Returns
         -------
         str
-            ``name version`` and, for a dependency, where it came from.
+            ``name version`` with the package's whole name and, for a
+            dependency, where it came from.
         """
-        text = f"{self.name} {self.version.render()}"
+        text = f"{self.identity().render()} {self.version.render()}"
         if self.source == "path":
             return f"{text} (path {self.location})"
         if self.source == "git":

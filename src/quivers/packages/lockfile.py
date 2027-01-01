@@ -156,7 +156,7 @@ class LockedPackage(dx.Model):
         package.
     workspace : str
         For ``index``, the workspace the package belongs to, empty for a
-        package of no workspace; empty for every other source (an AT-URI
+        standalone package; empty for every other source (an AT-URI
         names the workspace itself).
     commit : str
         The git commit of its source, for ``git``, ``index``, and

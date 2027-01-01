@@ -802,7 +802,7 @@ def test_gathered_member_history(
     network: FakeNetwork,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A package of no workspace moves into the one that gathers it."""
+    """A standalone package moves into the one that gathers it."""
     alone = _publish(network, BOB, _entry("ccg"))
     gathered = _publish(network, ALICE, _entry("ccg", "0.2.0", workspace="gathered"))
     reading = _publish(network, ALICE, _entry("reading", workspace="gathered"))

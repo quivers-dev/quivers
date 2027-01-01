@@ -12,7 +12,7 @@ version the index already lists; `publish_record` does the same in the
 publisher's own atproto repository, writing the version as a record of its
 package. A package its repository's ``qvr-workspace.toml`` lists is published
 under that workspace's name (`published_name`). `grant` writes an atproto
-index's grant of a name to a published package of no workspace or to a
+index's grant of a name to a published standalone package or to a
 released workspace.
 """
 
@@ -147,7 +147,7 @@ def published_name(directory: Path) -> PackageName:
 
     A package that the nearest ``qvr-workspace.toml`` at or above it lists is
     published as a member of that workspace; any other package is published
-    as a package of no workspace.
+    as a standalone package.
 
     Parameters
     ----------
@@ -764,7 +764,7 @@ def _publishable_entry(
     revision: str,
     cache: GitCache,
     *,
-    check: Callable[[Manifest, Dependency], None],
+    check: Callable[[PackageName, Manifest, Dependency], None],
     pin: Callable[[Package], str],
     versions: Callable[[PackageName], tuple[Version, ...]],
     earlier: Callable[[PackageName, Version], IndexEntry],
@@ -786,7 +786,7 @@ def _publishable_entry(
         The commit, tag, or branch to publish.
     cache : GitCache
         The project cache.
-    check : Callable[[Manifest, Dependency], None]
+    check : Callable[[PackageName, Manifest, Dependency], None]
         Refuses, with `ReleaseError`, a dependency the published version
         cannot carry.
     pin : Callable[[Package], str]
@@ -845,9 +845,10 @@ def _publishable_entry(
     manifest = with_member_workspaces(
         read_manifest(directory), directory
     ).select_features()
+    name = published_name(directory)
     if manifest.workspaces and not workspaces:
         raise ReleaseError(
-            f"{manifest.name} uses workspace "
+            f"{name.render()} uses workspace "
             f"{manifest.workspaces[0].reference()}; a version in a git index "
             "depends only on packages of its index"
         )
@@ -856,9 +857,8 @@ def _publishable_entry(
         if documentation
         else _hosted_readme(url, commit, directory, subdir)
     )
-    name = published_name(directory)
     for dependency in manifest.dependencies:
-        check(manifest, dependency)
+        check(name, manifest, dependency)
     current = Workspace(directory, cache=cache)
     resolution = current.resolve()
     built = _interface(current, resolution)
@@ -879,8 +879,8 @@ def _publishable_entry(
             manifest.version,
         ):
             raise ReleaseError(
-                f"{republish.uri} is {republish.entry.name} "
-                f"{republish.entry.version.render()}, not {manifest.name} "
+                f"{republish.uri} is {republish.entry.identity().render()} "
+                f"{republish.entry.version.render()}, not {name.render()} "
                 f"{manifest.version.render()}; a republished release keeps its "
                 "name and version"
             )
@@ -931,7 +931,7 @@ def _publishable_entry(
         )
         if differences:
             raise ReleaseError(
-                f"{manifest.name} {manifest.version.render()} at {commit[:12]} is not "
+                f"{name.render()} {manifest.version.render()} at {commit[:12]} is not "
                 f"the content of {republish.uri}: " + "; ".join(differences)
             )
     return entry
@@ -1149,7 +1149,7 @@ def _built_entry(
     surface = running_surface()
     if manifest.language not in ("", surface):
         raise ReleaseError(
-            f"{manifest.name} {manifest.version.render()} at {commit[:12]} names the "
+            f"{name.render()} {manifest.version.render()} at {commit[:12]} names the "
             f"QVR surface {manifest.language} in package.language, and this Quivers "
             f"reads and publishes its modules at {surface}; migrate them with "
             "`qvr migrate` and name that surface"
@@ -1163,7 +1163,7 @@ def _built_entry(
         data = [pin_data(spec, directory) for spec in manifest.data]
     except DataError as error:
         raise ReleaseError(
-            f"{manifest.name} {manifest.version.render()} at {commit[:12]}: "
+            f"{name.render()} {manifest.version.render()} at {commit[:12]}: "
             f"{error.message}"
         ) from error
     requirements: list[IndexRequirement] = []
@@ -1181,7 +1181,7 @@ def _built_entry(
             )
         )
     used, requirements = _expand_workspaces(
-        manifest, resolution, requirements, head_pin
+        name, manifest, resolution, requirements, head_pin
     )
     return IndexEntry(
         name=name.member,
@@ -1211,12 +1211,13 @@ def _workspace_of(package: str) -> str:
     Returns
     -------
     str
-        The workspace's name; empty for a package of no workspace.
+        The workspace's name; empty for a standalone package.
     """
     return split_package_uri(package)[1].workspace if package else ""
 
 
 def _expand_workspaces(
+    name: PackageName,
     manifest: Manifest,
     resolution: Resolution,
     requirements: list[IndexRequirement],
@@ -1232,6 +1233,8 @@ def _expand_workspaces(
 
     Parameters
     ----------
+    name : PackageName
+        The name the version is published under.
     manifest : Manifest
         The published version's manifest.
     resolution : Resolution
@@ -1269,7 +1272,7 @@ def _expand_workspaces(
             resolved = resolution.package(member.name)
             if resolved is None:
                 raise ReleaseError(
-                    f"{manifest.name} uses workspace {workspace.name} "
+                    f"{name.render()} uses workspace {workspace.name} "
                     f"{workspace.minimum.render()}, whose member {member.name} is not "
                     "in its build"
                 )
@@ -1285,7 +1288,7 @@ def _expand_workspaces(
                 continue
             if not explicit.minimum.compatible(member.version):
                 raise ReleaseError(
-                    f"{manifest.name} depends on {member.name} "
+                    f"{name.render()} depends on {explicit.identity().render()} "
                     f"{explicit.minimum.render_line()}, but workspace {workspace.name} "
                     f"{workspace.minimum.render()} pins {member.version.render()}"
                 )
@@ -1348,32 +1351,39 @@ def publication_source(
     return url, revision or "", package_subdir(subdir or "")
 
 
-def _git_dependency(index_url: str) -> Callable[[Manifest, Dependency], None]:
+def _git_dependency(
+    index_url: str,
+) -> Callable[[PackageName, Manifest, Dependency], None]:
     """The dependency check of a git index: packages of the same index only."""
 
-    def check(manifest: Manifest, dependency: Dependency) -> None:
+    def check(name: PackageName, manifest: Manifest, dependency: Dependency) -> None:
         source = dependency.source
         if not isinstance(source, IndexSource):
             raise ReleaseError(
-                f"{manifest.name} depends on {dependency.name} through "
+                f"{name.render()} depends on {dependency.identity().render()} through "
                 f"{source.kind}; a version in a git index depends only on packages "
                 "of its index, so every dependent can resolve it"
             )
         other = manifest.index_url(source.index)
         if not same_repository(other, index_url):
             raise ReleaseError(
-                f"{manifest.name} depends on {dependency.name} from {other}, not "
+                f"{name.render()} depends on {dependency.identity().render()} from "
+                f"{other}, not "
                 f"from this index ({index_url})"
             )
 
     return check
 
 
-def _record_dependency(manifest: Manifest, dependency: Dependency) -> None:
+def _record_dependency(
+    name: PackageName, manifest: Manifest, dependency: Dependency
+) -> None:
     """The dependency check of an atproto record: atproto packages only.
 
     Parameters
     ----------
+    name : PackageName
+        The name the version is published under.
     manifest : Manifest
         The published version's manifest.
     dependency : Dependency
@@ -1393,13 +1403,15 @@ def _record_dependency(manifest: Manifest, dependency: Dependency) -> None:
         if is_atproto_index(url):
             return
         raise ReleaseError(
-            f"{manifest.name} depends on {dependency.name} from the git index "
+            f"{name.render()} depends on {dependency.identity().render()} from the git "
+            "index "
             f"{url}; a version published as an atproto record names each "
             "dependency by its package's AT-URI, so it depends only on atproto "
             "packages"
         )
     raise ReleaseError(
-        f"{manifest.name} depends on {dependency.name} through {source.kind}; a "
+        f"{name.render()} depends on {dependency.identity().render()} through "
+        f"{source.kind}; a "
         "published version depends only on published packages, so every "
         "dependent can resolve it"
     )
@@ -1552,8 +1564,8 @@ def publish_record(
     AT-URI in DID form, as resolution found it through an atproto index's
     grant or the manifest's package reference. The version is written as a
     new record of `quivers.packages.atnames.COLLECTION`, keyed
-    ``<workspace>.<member>:<version>`` (``<name>:<version>`` for a package of
-    no workspace), after the workspace's and the package's own records when
+    ``<workspace>.<member>:<version>`` (``<name>:<version>`` for a standalone
+    package), after the workspace's and the package's own records when
     the publisher has none yet.
 
     Parameters

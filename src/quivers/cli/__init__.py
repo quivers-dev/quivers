@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument(
         "--dependency",
         default=None,
-        metavar="PKG@OLD..NEW",
+        metavar="[WORKSPACE/]NAME@OLD..NEW",
         help="Migrate the package's modules, and the run records given as paths, "
         "from one version of a dependency to another along its interface lens.",
     )

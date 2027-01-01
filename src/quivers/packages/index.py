@@ -2,7 +2,7 @@
 
 An index needs no service. It is a git repository with one file per
 published version, ``<workspace>/<member>/<version>.toml``, or
-``<name>/<version>.toml`` for a package of no workspace::
+``<name>/<version>.toml`` for a standalone package::
 
     [package]
     name = "worlds"
@@ -213,7 +213,7 @@ def entry_path(name: PackageName, version: Version) -> str:
     -------
     str
         ``<workspace>/<member>/<version>.toml``, or
-        ``<name>/<version>.toml`` for a package of no workspace.
+        ``<name>/<version>.toml`` for a standalone package.
     """
     return f"{name.render()}/{version.render()}.toml"
 
