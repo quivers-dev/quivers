@@ -103,7 +103,7 @@ from quivers.qiec.checking import KernelError
 from quivers.qiec.types import INT, IndexTerm, TypeExpr, render_static
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
-from quivers.packages.projects import sibling_directories
+from quivers.packages.projects import sibling_packages
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.workspace import (
     PackageError,
@@ -1384,7 +1384,7 @@ class MigrationUnit(ValueModel):
         resolution = self.builds.get(workspace.root)
         if resolution is None:
             resolution = package_build(
-                workspace, members=sibling_directories(workspace.root)
+                workspace, members=sibling_packages(workspace.root)
             )
             self.builds[workspace.root] = resolution
         return resolution

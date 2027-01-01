@@ -922,7 +922,7 @@ def trust_set(manifest: Manifest, view: ProvenanceView) -> tuple[str, ...]:
 
     These are the atproto indexes the manifest's ``[indexes]`` declares, plus the
     index named ``default`` (the Quivers registry unless the manifest
-    redeclares it) when a dependency resolves through it.
+    redeclares it) when a dependency or a workspace resolves through it.
 
     Parameters
     ----------
@@ -941,6 +941,8 @@ def trust_set(manifest: Manifest, view: ProvenanceView) -> tuple[str, ...]:
         isinstance(dependency.source, IndexSource)
         and dependency.source.index == DEFAULT_INDEX_NAME
         for dependency in manifest.dependencies
+    ) or any(
+        workspace.index == DEFAULT_INDEX_NAME for workspace in manifest.workspaces
     ):
         urls.add(manifest.index_url(DEFAULT_INDEX_NAME))
     found: set[str] = set()

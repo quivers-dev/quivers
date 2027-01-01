@@ -446,14 +446,14 @@ def test_a_package_resolves_locks_and_builds_through_a_grant_or_its_publisher(
     assert not lock.indexes
     if dependencies == THROUGH_INDEX:
         assert lock.grants == (
-            LockedGrant(index=INDEX, name="worlds", package=WORLDS_URI),
+            LockedGrant(index=INDEX, name="worlds", subject=WORLDS_URI),
         )
         assert not lock.handles
     else:
         assert not lock.grants
         assert lock.handles == (LockedHandle(handle="alice.test", did=ALICE),)
     text = (root / "qvr.lock").read_text(encoding="utf-8")
-    assert "lock-version = 5" in text and f'record = "{worlds.record}"' in text
+    assert "lock-version = 6" in text and f'record = "{worlds.record}"' in text
     _lock, built = Workspace(root).build()
     assert "app.run" in [module.path for module in built]
     rebuilt = Workspace(root).locked_build(lock).package("worlds")
@@ -565,7 +565,7 @@ def test_a_locked_build_keeps_its_package_when_a_grant_or_a_handle_moves(
     assert relocked is not None
     assert relocked.grants == (
         LockedGrant(
-            index=INDEX, name="worlds", package=BOB_WORLDS_URI, status="transferred"
+            index=INDEX, name="worlds", subject=BOB_WORLDS_URI, status="transferred"
         ),
     )
 
@@ -731,14 +731,14 @@ def test_a_lockfile_round_trips_atproto_packages_grants_and_handles() -> None:
                 dependencies=("std",),
             ),
         ),
-        grants=(LockedGrant(index=INDEX, name="worlds", package=WORLDS_URI),),
+        grants=(LockedGrant(index=INDEX, name="worlds", subject=WORLDS_URI),),
         handles=(LockedHandle(handle="alice.test", did=ALICE),),
     )
     text = render_lockfile(lock)
-    assert text.splitlines()[1] == "lock-version = 2"
+    assert text.splitlines()[1] == "lock-version = 6"
     assert parse_lockfile(text) == lock
-    with pytest.raises(LockfileError, match="pins no data and no atproto"):
-        parse_lockfile(text.replace("lock-version = 2", "lock-version = 1"))
+    with pytest.raises(LockfileError, match="lock-version is 2"):
+        parse_lockfile(text.replace("lock-version = 6", "lock-version = 2"))
     with pytest.raises(LockfileError, match="status 'retired'"):
         parse_lockfile(text.replace('status = "active"', 'status = "retired"'))
     with pytest.raises(LockfileError, match="records its version record's CID"):

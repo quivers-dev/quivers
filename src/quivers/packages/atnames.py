@@ -23,6 +23,7 @@ or DID::
     publisher  = handle | did
     reference  = package | "@" publisher "/" package
     workspace  = name | "@" publisher "/" name
+    release    = reference "@" N.N.N
 
 A name holds neither a period, a colon, nor a slash, a handle always holds a
 period, and a DID always holds a colon, so every form splits in one way.
@@ -140,10 +141,12 @@ _DID = re.compile(r"did:[a-z]+:[A-Za-z0-9._:%-]+")
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _HANDLE = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
 _NAME = re.compile(r"[a-z_][a-z0-9_]{0,127}")
-_NAME_RULE = (
+_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+NAME_RULE = (
     "a name is a lowercase identifier (letters, digits, underscores) of at most "
     "128 characters"
 )
+"""What a name is, as refusals say it."""
 
 
 class PackageName(dx.Model):
@@ -182,7 +185,7 @@ class PackageName(dx.Model):
             If it is not a name.
         """
         if not is_name(value):
-            raise ValueError(f"{value!r} is not a package name: {_NAME_RULE}")
+            raise ValueError(f"{value!r} is not a package name: {NAME_RULE}")
         return value
 
     @dx.validates("workspace")
@@ -205,7 +208,7 @@ class PackageName(dx.Model):
             If it is neither empty nor a name.
         """
         if value and not is_name(value):
-            raise ValueError(f"{value!r} is not a workspace name: {_NAME_RULE}")
+            raise ValueError(f"{value!r} is not a workspace name: {NAME_RULE}")
         return value
 
     def key(self) -> str:
@@ -347,7 +350,7 @@ def parse_package_name(text: str) -> PackageName:
     if found is None:
         raise ValueError(
             f"{text!r} is not a package name: write <workspace>/<member>, or <name> "
-            f"for a package of no workspace; {_NAME_RULE}"
+            f"for a package of no workspace; {NAME_RULE}"
         )
     return found
 
@@ -375,7 +378,7 @@ def package_name_of_key(key: str) -> PackageName:
         raise ValueError(
             f"{key!r} is not a package's record key: a package is keyed "
             "<workspace>.<member>, or <name> when it belongs to no workspace; "
-            f"{_NAME_RULE}"
+            f"{NAME_RULE}"
         )
     return found
 
@@ -517,6 +520,40 @@ def parse_package_reference(text: str) -> tuple[str, PackageName]:
     return found[0], name
 
 
+def split_release_reference(text: str) -> tuple[str, str]:
+    """The reference and the version a release reference joins.
+
+    No handle, DID, or name holds ``@``, so the version follows the last one
+    that does not begin the text.
+
+    Parameters
+    ----------
+    text : str
+        A package or workspace reference, alone or followed by ``@N.N.N``.
+
+    Returns
+    -------
+    tuple[str, str]
+        The reference, for `parse_package_reference` or
+        `parse_workspace_reference`, and the version's text, empty when the
+        reference stands alone.
+
+    Raises
+    ------
+    ValueError
+        If what follows the reference is not a version.
+    """
+    reference, at, version = text.rpartition("@")
+    if not reference:
+        return text, ""
+    if _VERSION.fullmatch(version) is None:
+        raise ValueError(
+            f"{text!r} is not a release reference: {version!r} is not a version, "
+            "which is MAJOR.MINOR.PATCH, e.g. @alice.example/logics/worlds@1.0.0"
+        )
+    return reference, version
+
+
 def parse_workspace_reference(text: str) -> tuple[str, str]:
     """The publisher and the workspace a workspace reference names.
 
@@ -562,6 +599,7 @@ __all__ = [
     "ENTRY_COLLECTION",
     "GRANT_STATUSES",
     "GrantStatus",
+    "NAME_RULE",
     "METADATA_COLLECTION",
     "PACKAGE_COLLECTION",
     "PROFILE_COLLECTION",
@@ -588,5 +626,6 @@ __all__ = [
     "parse_package_reference",
     "parse_workspace_reference",
     "split_package_uri",
+    "split_release_reference",
     "split_version_key",
 ]

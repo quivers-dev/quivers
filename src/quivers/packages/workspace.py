@@ -85,13 +85,14 @@ from quivers.packages.manifest import (
 from quivers.packages.atindex import PublishedVersion, Publisher
 from quivers.packages.atworkspace import PublishedWorkspaceRelease
 from quivers.packages.lineage import Succession, lineage_of, lineages
-from quivers.packages.atnames import PackageName, split_package_uri
-from quivers.packages.index import PackageIndex
+from quivers.packages.atnames import split_package_uri
+from quivers.packages.index import IndexEntry, PackageIndex
 from quivers.packages.resolve import (
     Edge,
     Resolution,
     ResolutionError,
     Resolver,
+    SiblingPackage,
     UnlistedVersion,
     check_runtime,
 )
@@ -331,6 +332,9 @@ class Workspace:
         omitted.
     standard_library_root : Path
         Where the standard library's modules are.
+    root_entry : IndexEntry | None
+        The record of the root package when it is a published release, whose
+        requirements then come from the record (`Resolver`).
     """
 
     def __init__(
@@ -339,8 +343,10 @@ class Workspace:
         *,
         cache: GitCache | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
+        root_entry: IndexEntry | None = None,
     ) -> None:
         self.root = root.resolve()
+        self.root_entry = root_entry
         self.cache = cache if cache is not None else GitCache.for_package(self.root)
         self.sources = PackageSources(self.root, self.cache)
         self.standard_library_root = standard_library_root
@@ -390,7 +396,7 @@ class Workspace:
         locked: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
         prior: Lockfile | None = None,
-        members: Mapping[str, Path] | None = None,
+        members: Mapping[str, SiblingPackage] | None = None,
     ) -> Resolution:
         """Resolve the root manifest.
 
@@ -404,9 +410,9 @@ class Workspace:
         prior : Lockfile | None
             The lockfile being replaced, whose release of a within-version
             pair a fresh resolution keeps.
-        members : Mapping[str, Path] | None
-            Package directories, by name, that supply a published dependency
-            they satisfy in place of its release (`Resolver`).
+        members : Mapping[str, SiblingPackage] | None
+            Packages, by member name, that supply a published dependency they
+            satisfy in place of its release (`Resolver`).
 
         Returns
         -------
@@ -425,6 +431,7 @@ class Workspace:
             features=features,
             members=members,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         ).resolve()
 
     def locked_build(self, locked: Lockfile) -> Resolution:
@@ -486,7 +493,7 @@ class Workspace:
                     self.cache,
                     commit=index_record.commit,
                 )
-                entry = index.entry(PackageName(member=pinned.name), pinned.version)
+                entry = index.entry(pinned.identity(), pinned.version)
                 check_runtime(entry)
                 if pinned.commit and entry.commit != pinned.commit:
                     raise PackageError(
@@ -508,6 +515,7 @@ class Workspace:
                 )
                 package = package.with_(
                     location=pinned.location,
+                    workspace=pinned.workspace,
                     published=entry.modules,
                     published_data=entry.data,
                     language=entry.language or package.language,
@@ -531,6 +539,7 @@ class Workspace:
             edges=tuple(sorted(edges, key=lambda item: item.package)),
             indexes=locked.indexes,
             grants=locked.grants,
+            listings=locked.listings,
             handles=locked.handles,
         )
 
@@ -1159,6 +1168,7 @@ class Workspace:
                     fresh_indexes=frozenset(refreshed),
                     keep=keep,
                     standard_library_root=self.standard_library_root,
+                    root_entry=self.root_entry,
                 )
                 try:
                     return resolver.resolve()
@@ -1322,6 +1332,7 @@ class Workspace:
             upper=upper,
             index_commit=index_commit,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         )
 
     def _lockfile(
@@ -1395,6 +1406,7 @@ class Workspace:
                         version=package.version,
                         source=package.source,
                         location=package.location,
+                        workspace=package.workspace,
                         commit=package.commit,
                         revision=package.revision,
                         record=package.record,
@@ -1420,6 +1432,7 @@ class Workspace:
             packages=tuple(packages),
             data=data,
             grants=resolution.grants,
+            listings=resolution.listings,
             handles=resolution.handles,
             features=resolution.root.manifest.active_features,
             selective=resolution.selective,
@@ -1479,6 +1492,7 @@ class Workspace:
             locked=locked,
             strict_pins=True,
             standard_library_root=self.standard_library_root,
+            root_entry=self.root_entry,
         )
         resolution = resolver.resolve()
         self._check_against(locked, resolution)
@@ -1629,8 +1643,14 @@ class Workspace:
         for grant in resolution.grants:
             if grant not in locked.grants:
                 stale.append(
-                    f"{grant.index} grants {grant.name} to {grant.package}, which the "
+                    f"{grant.index} grants {grant.name} to {grant.subject}, which the "
                     "lockfile does not record"
+                )
+        for listing in resolution.listings:
+            if listing not in locked.listings:
+                stale.append(
+                    f"{listing.release} (record {listing.record}) lists "
+                    f"{listing.package}, which the lockfile does not record"
                 )
         resolved = resolution.locked_workspaces()
         for release in locked.workspaces:
@@ -1676,6 +1696,7 @@ class Workspace:
                 package.version,
                 package.source,
                 package.location,
+                package.workspace,
                 package.commit,
                 package.record,
                 resolution.dependencies_of(package.name),
@@ -1684,6 +1705,7 @@ class Workspace:
                 pinned.version,
                 pinned.source,
                 pinned.location,
+                pinned.workspace,
                 pinned.commit,
                 pinned.record,
                 pinned.dependencies,
@@ -1974,6 +1996,7 @@ def _offline_resolution(
         cached_workspaces=workspaces,
         cached_successions=successions,
         standard_library_root=workspace.standard_library_root,
+        root_entry=workspace.root_entry,
     )
     resolution = resolver.resolve()
     workspace._check_against(locked, resolution)
@@ -2011,7 +2034,7 @@ def standing_build(build: Resolution) -> Iterator[None]:
 
 
 def package_build(
-    workspace: Workspace, *, members: Mapping[str, Path] | None = None
+    workspace: Workspace, *, members: Mapping[str, SiblingPackage] | None = None
 ) -> Resolution:
     """The build a package's modules are read in.
 
@@ -2019,9 +2042,9 @@ def package_build(
     ----------
     workspace : Workspace
         The package's workspace.
-    members : Mapping[str, Path] | None
-        Package directories, by name, that supply a published dependency
-        they satisfy when the manifest is resolved. A lockfile already
+    members : Mapping[str, SiblingPackage] | None
+        Packages, by member name, that supply a published dependency they
+        satisfy when the manifest is resolved. A lockfile already
         records where each package comes from, so it is read as written.
 
     Returns

@@ -231,7 +231,7 @@ def test_build_reaching_both_publications_resolves_once(
     (evidence,) = succession.evidence
     assert evidence.kind == "endorsement" and evidence.uri.startswith(f"at://{ALICE}/")
     text = (workspace.root / "qvr.lock").read_text()
-    assert "lock-version = 5" in text and "[[succession.evidence]]" in text
+    assert "lock-version = 6" in text and "[[succession.evidence]]" in text
     # A strict replay reads the lineage from the lockfile and the release
     # cache alone.
     workspace.fetch()
@@ -398,13 +398,13 @@ def test_succession_lock_entries_round_trip() -> None:
             ),
         ),
     )
-    base = parse_lockfile('lock-version = 1\nroot = "app"\ndependencies = []\n')
+    base = parse_lockfile('lock-version = 6\nroot = "app"\ndependencies = []\n')
     text = render_lockfile(base.with_(successions=(entry,)))
-    assert "lock-version = 4" in text
+    assert "lock-version = 6" in text
     assert render_lockfile(parse_lockfile(text)) == text
     assert parse_lockfile(text).successions == (entry,)
-    with pytest.raises(Exception, match="lock-version 4"):
-        parse_lockfile(text.replace("lock-version = 4", "lock-version = 2"))
+    with pytest.raises(Exception, match="lock-version is 4"):
+        parse_lockfile(text.replace("lock-version = 6", "lock-version = 4"))
 
 
 def test_a_raw_claim_without_endorsement_never_joins(

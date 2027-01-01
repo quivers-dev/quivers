@@ -14,9 +14,18 @@ form, whether a manifest reaches it through an index's grant or names it by
 its publisher (`quivers.packages.atindex`). Each grant read and each
 publisher handle resolved is a fact the lockfile records, so a locked build
 resolves to the same packages after a grant is repointed or a handle moves.
-Two requirements on one name that resolve to different packages, such as
-``worlds`` from two publishers, are refused, since a build has one package
-of each name.
+Two requirements on one member name that resolve to different packages, such
+as ``worlds`` from two publishers or two workspaces, are refused, since a build
+has one package of each member name.
+
+A member of a workspace an index grants is official when a release of that
+workspace, or of the one its established successions lead to, lists it. The
+release that lists it (the newest, unless the lockfile pins another that still
+does) is a fact the lockfile records.
+
+A root that is itself a published release takes its requirements from its
+record, as every other published package does, so it resolves as its dependents
+resolve it.
 
 Publications that established successions join are one package, a
 lineage (`quivers.packages.lineage`): a requirement on any publication of
@@ -48,7 +57,7 @@ conflicting requirements up to the root.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -63,9 +72,11 @@ from quivers.packages.atindex import (
 )
 from quivers.packages.atnames import (
     COLLECTION,
+    PACKAGE_COLLECTION,
     SCHEME,
-    is_did,
+    WORKSPACE_COLLECTION,
     PackageName,
+    is_did,
     package_uri,
     split_package_uri,
 )
@@ -79,6 +90,7 @@ from quivers.packages.atrepo import is_atproto_index
 from quivers.packages.atworkspace import (
     PublishedWorkspaceRelease,
     WorkspacePublisher,
+    official_listing,
     split_workspace_uri,
     workspace_uri,
 )
@@ -96,7 +108,9 @@ from quivers.packages.lineage import (
     LineageError,
     LineageReleases,
     LineageVersion,
+    StrongRef,
     Succession,
+    collection_of,
     did_of,
     lineage_of,
     lineage_releases,
@@ -108,6 +122,8 @@ from quivers.packages.lockfile import (
     LockedGrant,
     LockedHandle,
     LockedIndex,
+    LockedListing,
+    LockedPackage,
     LockedSuccession,
     LockedWorkspace,
     Lockfile,
@@ -119,7 +135,9 @@ from quivers.packages.manifest import (
     Manifest,
     PackageSource,
     PathSource,
+    WorkspaceDependency,
 )
+from quivers.packages.official import other_publications, package_grant
 from quivers.packages.sources import (
     Package,
     PackageSources,
@@ -171,12 +189,33 @@ class Origin(dx.Model):
         For ``atproto``, the head publication of the lineage that holds
         ``location`` (``location`` itself when no established succession
         joins it to another publication); empty otherwise.
+    workspace : str
+        For ``index``, the workspace the package belongs to, empty for a
+        package of no workspace; empty for every other kind.
     """
 
     kind: str
     location: str = ""
     commit: str = ""
     lineage: str = ""
+    workspace: str = ""
+
+    def identity(self, name: str) -> PackageName:
+        """The whole name of the package this origin reaches.
+
+        Parameters
+        ----------
+        name : str
+            The package's member name.
+
+        Returns
+        -------
+        PackageName
+            The name, with the workspace a publication or an index names.
+        """
+        if self.kind == "atproto":
+            return split_package_uri(self.location)[1]
+        return PackageName(member=name, workspace=self.workspace)
 
     def package(self) -> str:
         """The package this origin reaches, as a key.
@@ -187,11 +226,11 @@ class Origin(dx.Model):
         Returns
         -------
         str
-            ``kind:place:commit``, where the place is the lineage head for
-            ``atproto`` and the location otherwise.
+            ``kind:place:commit:workspace``, where the place is the lineage
+            head for ``atproto`` and the location otherwise.
         """
         place = self.lineage if self.kind == "atproto" else self.location
-        return f"{self.kind}:{place}:{self.commit}"
+        return f"{self.kind}:{place}:{self.commit}:{self.workspace}"
 
     def reaches(self, other: Origin) -> bool:
         """Whether two origins reach one package.
@@ -244,11 +283,13 @@ class Node(dx.Model):
         Returns
         -------
         str
-            ``name version``, or ``workspace name version`` for a
-            workspace release.
+            ``name version`` with the package's whole name, or
+            ``workspace name version`` for a workspace release.
         """
-        text = f"{self.name} {self.version.render()}"
-        return f"workspace {text}" if self.origin.kind == "workspace" else text
+        version = self.version.render()
+        if self.origin.kind == "workspace":
+            return f"workspace {self.name} {version}"
+        return f"{self.origin.identity(self.name).render()} {version}"
 
 
 class Requirement(dx.Model):
@@ -291,6 +332,25 @@ class Edge(dx.Model):
     dependencies: tuple[str, ...] = ()
 
 
+class SiblingPackage(dx.Model):
+    """A member of the root's own workspace, read from its directory.
+
+    Attributes
+    ----------
+    directory : str
+        The package's directory.
+    workspace : str
+        The workspace's name; empty for a workspace that publishes nothing.
+    publishers : tuple[str, ...]
+        The DID and handle the workspace is published by; empty when its
+        sources name no publisher.
+    """
+
+    directory: str
+    workspace: str = ""
+    publishers: tuple[str, ...] = ()
+
+
 class Resolution(dx.Model):
     """A resolved build.
 
@@ -306,6 +366,9 @@ class Resolution(dx.Model):
         The git index commits read, by name.
     grants : tuple[LockedGrant, ...]
         The atproto index grants read, by index and name.
+    listings : tuple[LockedListing, ...]
+        The release that lists each package reached through a workspace's
+        grant, by package.
     handles : tuple[LockedHandle, ...]
         The publisher handles resolved, by handle.
     workspaces : tuple[PublishedWorkspaceRelease, ...]
@@ -313,8 +376,8 @@ class Resolution(dx.Model):
         a published version depends on, by workspace URI.
     successions : tuple[Succession, ...]
         The successions of every lineage the build relies on (one whose
-        requirements or selected release span two of its publications), by
-        claim URI.
+        requirements or selected release span two of its publications), and
+        those followed from a granted workspace, by claim URI.
     selective : bool
         Whether selections were retained from a lockfile or raised by an
         update, so they can exceed the largest declared minima.
@@ -329,6 +392,47 @@ class Resolution(dx.Model):
     workspaces: tuple[PublishedWorkspaceRelease, ...] = ()
     successions: tuple[Succession, ...] = ()
     selective: bool = False
+    listings: tuple[LockedListing, ...] = ()
+
+    def workspace_of(self, manifest: Manifest, workspace: WorkspaceDependency) -> str:
+        """The workspace an entry of the root's ``[workspaces]`` resolved to.
+
+        Parameters
+        ----------
+        manifest : Manifest
+            The root's manifest.
+        workspace : WorkspaceDependency
+            The entry.
+
+        Returns
+        -------
+        str
+            The workspace's AT-URI in DID form.
+
+        Raises
+        ------
+        ResolutionError
+            If the build resolved no such entry.
+        """
+        if workspace.publisher:
+            if is_did(workspace.publisher):
+                return workspace_uri(workspace.publisher, workspace.name)
+            for handle in self.handles:
+                if handle.handle == workspace.publisher:
+                    return workspace_uri(handle.did, workspace.name)
+        else:
+            url = manifest.index_url(workspace.index)
+            steps = {step.predecessor: step.successor for step in self.successions}
+            for grant in self.grants:
+                if (grant.index, grant.name) == (url, workspace.name):
+                    current = grant.subject
+                    while current in steps:
+                        current = steps.pop(current)
+                    return current
+        raise ResolutionError(
+            f"the build of {self.root.name} resolved no workspace "
+            f"{workspace.reference()}"
+        )
 
     def locked_successions(self) -> tuple[LockedSuccession, ...]:
         """The successions the build relies on as a lockfile pins them.
@@ -426,7 +530,8 @@ def _requirement_text(
         assert minimum is not None
         return f"workspace {name} {minimum.render_line()} from {minimum.render()}"
     if minimum is not None:
-        return f"{name} {minimum.render_line()} from {minimum.render()}"
+        whole = origin.identity(name).render()
+        return f"{whole} {minimum.render_line()} from {minimum.render()}"
     if origin.kind == "path":
         return f"{name} from path {_relative(Path(origin.location), root)}"
     if origin.kind == "git":
@@ -686,12 +791,16 @@ class Resolver:
     prior : Lockfile | None
         The lockfile a fresh lock replaces (``locked`` when omitted): of a
         within-version pair, the release it pins is kept.
-    members : Mapping[str, Path] | None
-        Package directories, by name, that supply a published dependency of
-        that name when the package there satisfies its requirement: the
-        other members of the root's workspace, read from their sources
-        instead of their releases. None when every published dependency is
-        read from its release.
+    members : Mapping[str, SiblingPackage] | None
+        Packages, by member name, that supply a published dependency on them
+        when the package there satisfies its requirement: the other members
+        of the root's workspace, read from their sources instead of their
+        releases. None when every published dependency is read from its
+        release.
+    root_entry : IndexEntry | None
+        The record of the root when it is a published release, whose
+        requirements then come from the record; None for a root whose
+        manifest states them.
     standard_library_root : Path
         Where the standard library's modules are.
     """
@@ -713,11 +822,13 @@ class Resolver:
         cached_successions: Mapping[str, Succession] | None = None,
         prior: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
-        members: Mapping[str, Path] | None = None,
+        members: Mapping[str, SiblingPackage] | None = None,
+        root_entry: IndexEntry | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
         self.sources = sources
         self.members = dict(members or {})
+        self.root_entry = root_entry
         self.cache: GitCache = sources.cache
         self.locked = locked
         self.refresh = refresh
@@ -751,6 +862,8 @@ class Resolver:
         self._atproto_indexes: dict[str, AtprotoIndex] = {}
         self._publishers: dict[str, Publisher] = {}
         self._grants: dict[tuple[str, str], LockedGrant] = {}
+        self._listings: dict[str, LockedListing] = {}
+        self._workspace_steps: dict[str, Succession] = {}
         self._handles: dict[str, str] = {}
         self._git_manifests: dict[tuple[str, str], Manifest] = {}
         self._git_commits: dict[tuple[str, str], str] = {}
@@ -877,21 +990,7 @@ class Resolver:
                     f"the succession {entry.claim} disagrees with its CID or "
                     "publications in qvr.lock. Run qvr lock online."
                 )
-            found.append(
-                claim.with_(
-                    evidence=tuple(
-                        Evidence(
-                            kind="endorsement"
-                            if item.kind == "endorsement"
-                            else "attestation",
-                            uri=item.uri,
-                            cid=item.record,
-                            party=did_of(entry.predecessor),
-                        )
-                        for item in entry.evidence
-                    )
-                )
-            )
+            found.append(claim.with_(evidence=_pinned_evidence(entry)))
         return tuple(found)
 
     def _lineage(self, publication: str) -> Lineage:
@@ -1049,13 +1148,40 @@ class Resolver:
         self._handles[actor] = did
         return did
 
-    def _granted(self, index: str, url: str, name: str, who: str) -> str:
-        """The package an atproto index grants a name to."""
+    def _grant(
+        self, index: str, url: str, name: str, who: str, collection: str
+    ) -> LockedGrant:
+        """An atproto index's grant of a name, read once or from the lockfile.
+
+        Parameters
+        ----------
+        index : str
+            The index's name in the dependent's manifest.
+        url : str
+            Its URL.
+        name : str
+            The name.
+        who : str
+            The dependent, as refusals name it.
+        collection : str
+            The collection of the record the name must be granted to.
+
+        Returns
+        -------
+        LockedGrant
+            The grant.
+
+        Raises
+        ------
+        ResolutionError
+            If the index grants no such record the name, or a strict replay
+            has no pin of the grant.
+        """
         key = (url, name)
         grant = self._grants.get(key)
         if grant is None and self.locked is not None:
             grant = self.locked.grant(url, name)
-        if grant is None:
+        if grant is None or collection_of(grant.subject) != collection:
             if self.strict_pins:
                 raise ResolutionError(
                     f"qvr.lock has no grant for {name} from {url}. Run qvr lock online."
@@ -1065,16 +1191,139 @@ class Resolver:
                 opened = AtprotoIndex.open(index, url)
                 self._atproto_indexes[url] = opened
             try:
-                found = opened.grant(name)
+                found = (
+                    package_grant(opened, name)
+                    if collection == PACKAGE_COLLECTION
+                    else opened.workspace_grant(name)
+                )
             except PackageIndexError as error:
                 raise ResolutionError(
                     f"{who} depends on {name}, but {error}"
                 ) from error
             grant = LockedGrant(
-                index=url, name=name, package=found.subject, status=found.status
+                index=url, name=name, subject=found.subject, status=found.status
             )
         self._grants[key] = grant
-        return grant.package
+        return grant
+
+    def _granted(self, index: str, url: str, name: PackageName, who: str) -> str:
+        """The package an atproto index makes official under a name.
+
+        Parameters
+        ----------
+        index : str
+            The index's name in the dependent's manifest.
+        url : str
+            Its URL.
+        name : PackageName
+            The package's name.
+        who : str
+            The dependent, as refusals name it.
+
+        Returns
+        -------
+        str
+            The package's AT-URI: the granted one for a package of no
+            workspace, else the member of the granted workspace.
+
+        Raises
+        ------
+        ResolutionError
+            If the index grants no such package or workspace, or no release
+            of the workspace lists the member.
+        """
+        if not name.workspace:
+            return self._grant(index, url, name.member, who, PACKAGE_COLLECTION).subject
+        head = self._workspace_head(
+            self._grant(index, url, name.workspace, who, WORKSPACE_COLLECTION)
+        )
+        did, workspace = split_workspace_uri(head)
+        package = package_uri(did, name.with_(workspace=workspace))
+        if package not in self._listings:
+            self._listings[package] = self._listing(package, name.render(), who)
+        return package
+
+    def _listing(self, package: str, name: str, who: str) -> LockedListing:
+        """The workspace release that makes a member official.
+
+        Parameters
+        ----------
+        package : str
+            The member's AT-URI.
+        name : str
+            The name a dependent gives it.
+        who : str
+            The dependent, as refusals name it.
+
+        Returns
+        -------
+        LockedListing
+            The one the lockfile pins; for a fresh lock, the one the replaced
+            lockfile pins while it is live and lists the member, else the
+            newest release that lists it.
+
+        Raises
+        ------
+        ResolutionError
+            If no release lists the member, or a strict replay has no pin of
+            the listing.
+        """
+        pinned = self.locked.listing(package) if self.locked is not None else None
+        if pinned is not None:
+            return pinned
+        if self.strict_pins:
+            raise ResolutionError(
+                f"qvr.lock has no workspace release listing {package}. Run qvr lock "
+                "online."
+            )
+        did, identity = split_package_uri(package)
+        publisher = self._workspace_publisher(did)
+        kept = self.prior.listing(package) if self.prior is not None else None
+        try:
+            release = next(
+                (
+                    item
+                    for item in publisher.listings(identity.workspace, identity.member)
+                    if kept is not None
+                    and (item.uri, item.cid) == (kept.release, kept.record)
+                ),
+                None,
+            ) or official_listing(publisher, identity.workspace, identity.member)
+        except PackageIndexError as error:
+            raise ResolutionError(f"{who} depends on {name}, but {error}") from error
+        return LockedListing(package=package, release=release.uri, record=release.cid)
+
+    def _workspace_head(self, grant: LockedGrant) -> str:
+        """The publication of a granted workspace, its successions followed.
+
+        The successions followed from a grant the lockfile pins are those the
+        lockfile records, so a workspace that moves after a build was locked
+        does not move the build.
+
+        Parameters
+        ----------
+        grant : LockedGrant
+            The grant of the workspace's name.
+
+        Returns
+        -------
+        str
+            The workspace's AT-URI.
+        """
+        current = grant.subject
+        if self.locked is not None and grant in self.locked.grants:
+            steps = {
+                entry.predecessor: _pinned_succession(entry)
+                for entry in self.locked.successions
+            }
+        else:
+            steps = {
+                step.predecessor: step for step in self._lineage(current).successions
+            }
+        while (step := steps.pop(current, None)) is not None:
+            self._workspace_steps[step.claim.uri] = step
+            current = step.successor
+        return current
 
     def _git_commit(self, name: str, url: str, rev: str) -> str:
         key = (url, rev)
@@ -1146,20 +1395,19 @@ class Resolver:
                         self._granted(
                             source.index,
                             url,
-                            dependency.name,
+                            dependency.identity(),
                             _who_text(dependent, manifest),
                         )
                     )
                 else:
                     self._index(source.index, url)
-                    origin = Origin(kind="index", location=url)
+                    origin = Origin(
+                        kind="index", location=url, workspace=source.workspace
+                    )
                 minimum = source.minimum
             elif isinstance(source, PackageSource):
                 origin = self._atproto_origin(
-                    package_uri(
-                        self._did(source.publisher),
-                        PackageName(member=dependency.name, workspace=source.workspace),
-                    )
+                    package_uri(self._did(source.publisher), dependency.identity())
                 )
                 minimum = source.minimum
             else:
@@ -1180,24 +1428,77 @@ class Resolver:
                 self._workspace_requirement(
                     dependent,
                     workspace.name,
-                    workspace_uri(self._did(workspace.publisher), workspace.name),
+                    self._workspace_dependency(
+                        manifest, workspace, _who_text(dependent, manifest)
+                    ),
                     workspace.minimum,
                 )
             )
         if dependent is None or dependent.name != STANDARD_LIBRARY_NAME:
             if manifest.dependency(STANDARD_LIBRARY_NAME) is None:
-                origin = Origin(kind="builtin")
-                found.append(
-                    Requirement(
-                        dependent=dependent,
-                        name=STANDARD_LIBRARY_NAME,
-                        origin=origin,
-                        written=_requirement_text(
-                            STANDARD_LIBRARY_NAME, origin, None, self.sources.root
-                        ),
-                    )
-                )
+                found.append(self._standard_requirement(dependent))
         return found
+
+    def _standard_requirement(self, dependent: Node | None) -> Requirement:
+        """The requirement every package has on the standard library.
+
+        Parameters
+        ----------
+        dependent : Node | None
+            The package; ``None`` for the root.
+
+        Returns
+        -------
+        Requirement
+            The requirement.
+        """
+        origin = Origin(kind="builtin")
+        return Requirement(
+            dependent=dependent,
+            name=STANDARD_LIBRARY_NAME,
+            origin=origin,
+            written=_requirement_text(
+                STANDARD_LIBRARY_NAME, origin, None, self.sources.root
+            ),
+        )
+
+    def _workspace_dependency(
+        self, manifest: Manifest, workspace: WorkspaceDependency, who: str
+    ) -> str:
+        """The workspace a ``[workspaces]`` entry names.
+
+        Parameters
+        ----------
+        manifest : Manifest
+            The manifest stating it.
+        workspace : WorkspaceDependency
+            The entry.
+        who : str
+            The dependent, as refusals name it.
+
+        Returns
+        -------
+        str
+            The workspace's AT-URI in DID form.
+
+        Raises
+        ------
+        ResolutionError
+            If the entry names no publisher and its index is a git repository
+            or grants no workspace the name.
+        """
+        if workspace.publisher:
+            return workspace_uri(self._did(workspace.publisher), workspace.name)
+        url = manifest.index_url(workspace.index)
+        if not is_atproto_index(url):
+            raise ResolutionError(
+                f"{who} uses the workspace {workspace.name} from the git index {url}, "
+                "which lists packages and no workspace releases: name the workspace's "
+                f"publisher, @<handle-or-did>/{workspace.name}"
+            )
+        return self._workspace_head(
+            self._grant(workspace.index, url, workspace.name, who, WORKSPACE_COLLECTION)
+        )
 
     def _member_origin(self, dependency: Dependency) -> Origin | None:
         """The member directory that supplies a published dependency.
@@ -1211,18 +1512,29 @@ class Resolver:
         -------
         Origin | None
             The directory of the member of that name, when the dependency is
-            a published one and the member's version satisfies its minimum;
-            otherwise None, and the dependency keeps its own source.
+            a published one that names the member's workspace and, where it
+            names a publisher, the workspace's, and the member's version
+            satisfies its minimum; otherwise None, and the dependency keeps
+            its own source.
 
         Raises
         ------
         ManifestError
             If the member's manifest is malformed.
         """
-        directory = self.members.get(dependency.name)
+        sibling = self.members.get(dependency.name)
         source = dependency.source
-        if directory is None or not isinstance(source, IndexSource | PackageSource):
+        if (
+            sibling is None
+            or not isinstance(source, IndexSource | PackageSource)
+            or source.workspace != sibling.workspace
+            or (
+                isinstance(source, PackageSource)
+                and not self._published_by(sibling, source.publisher)
+            )
+        ):
             return None
+        directory = Path(sibling.directory)
         version = self.sources.directory(directory).version
         if (
             not source.minimum.compatible(version)
@@ -1230,6 +1542,29 @@ class Resolver:
         ):
             return None
         return Origin(kind="path", location=str(directory.resolve()))
+
+    def _published_by(self, sibling: SiblingPackage, publisher: str) -> bool:
+        """Whether a publisher is the one a sibling's workspace is published by.
+
+        Parameters
+        ----------
+        sibling : SiblingPackage
+            The sibling.
+        publisher : str
+            The handle or DID a dependency names.
+
+        Returns
+        -------
+        bool
+            Whether they are one account; true when the workspace's sources
+            name no publisher.
+        """
+        known = sibling.publishers
+        if not known or publisher in known:
+            return True
+        if is_did(publisher) and any(is_did(actor) for actor in known):
+            return False
+        return self._did(publisher) in {self._did(actor) for actor in known}
 
     def _workspace_requirement(
         self, dependent: Node | None, name: str, uri: str, minimum: Version
@@ -1270,7 +1605,7 @@ class Resolver:
             )
         by_node: dict[str, Requirement] = {}
         visited: list[tuple[Requirement, Node]] = []
-        pending = self._requirements(root.manifest, Path(root.directory), None)
+        pending = self._root_requirements(root)
         selective = False
         while True:
             while pending:
@@ -1296,6 +1631,105 @@ class Resolver:
         return self._materialize(root, selected, workspaces, visited).with_(
             selective=selective
         )
+
+    def _root_requirements(self, root: Package) -> list[Requirement]:
+        """The requirements of the root, from its record or its manifest.
+
+        Parameters
+        ----------
+        root : Package
+            The root package.
+
+        Returns
+        -------
+        list[Requirement]
+            The requirements.
+
+        Raises
+        ------
+        ResolutionError
+            If the record is another package's or version's, or names a
+            dependency without its publication.
+        """
+        entry = self.root_entry
+        if entry is None:
+            return self._requirements(root.manifest, Path(root.directory), None)
+        if (entry.name, entry.version) != (root.name, root.version):
+            raise ResolutionError(
+                f"the record of {entry.identity().render()} {entry.version.render()} "
+                f"is not of the package in {root.directory}, {root.name} "
+                f"{root.version.render()}"
+            )
+        for dependency in entry.dependencies:
+            if not dependency.package:
+                raise ResolutionError(
+                    f"the entry of {entry.identity().render()} "
+                    f"{entry.version.render()} names no publication of its dependency "
+                    f"{dependency.identity().render()}; only a version published as "
+                    "an atproto record resolves from its record"
+                )
+        return self._entry_requirements(
+            entry,
+            None,
+            lambda dependency: self._atproto_origin(dependency.package),
+            f"{entry.identity().render()} {entry.version.render()}",
+        )
+
+    def _entry_requirements(
+        self,
+        entry: IndexEntry,
+        dependent: Node | None,
+        origin_of: Callable[[IndexRequirement], Origin],
+        who: str,
+    ) -> list[Requirement]:
+        """The requirements a published version's entry states.
+
+        Parameters
+        ----------
+        entry : IndexEntry
+            The entry.
+        dependent : Node | None
+            The version; ``None`` when it is the root.
+        origin_of : Callable[[IndexRequirement], Origin]
+            Where each dependency comes from.
+        who : str
+            The version, as refusals name it.
+
+        Returns
+        -------
+        list[Requirement]
+            The requirements, the standard library's included.
+
+        Raises
+        ------
+        ResolutionError
+            If the version's dependencies omit a member of a workspace it
+            uses.
+        """
+        found: list[Requirement] = []
+        for dependency in entry.dependencies:
+            origin = origin_of(dependency)
+            found.append(
+                Requirement(
+                    dependent=dependent,
+                    name=dependency.name,
+                    origin=origin,
+                    minimum=dependency.minimum,
+                    written=_requirement_text(
+                        dependency.name, origin, dependency.minimum, self.sources.root
+                    ),
+                )
+            )
+        for workspace in entry.workspaces:
+            self._check_expansion(who, entry.dependencies, workspace)
+            found.append(
+                self._workspace_requirement(
+                    dependent, workspace.name, workspace.workspace, workspace.minimum
+                )
+            )
+        if entry.name != STANDARD_LIBRARY_NAME:
+            found.append(self._standard_requirement(dependent))
+        return found
 
     def _replace_yanked(
         self,
@@ -1355,7 +1789,7 @@ class Resolver:
                 versions = self._lineage_available(node.origin.lineage)
             else:
                 versions = self._indexes[node.origin.location].versions(
-                    PackageName(member=node.name)
+                    node.origin.identity(node.name)
                 )
             candidates = [
                 version
@@ -1369,7 +1803,7 @@ class Resolver:
         if (
             (self.refresh or self.preserve or self.locked.selective)
             and pinned is not None
-            and self._same_origin(pinned.source, pinned.location, node.origin)
+            and self._same_origin(pinned, node.origin)
             and (self.keep is None or node.name in self.keep)
             and minimum.compatible(pinned.version)
             and minimum.key() < pinned.version.key()
@@ -1441,7 +1875,7 @@ class Resolver:
                         + (
                             f"(it has {published})"
                             if published
-                            else "(it publishes no version)"
+                            else self._no_version(origin.location)
                         ),
                         by_node,
                         self.sources.root_package().name,
@@ -1451,26 +1885,49 @@ class Resolver:
             node = Node(name=entry.name, version=entry.version, origin=origin)
             return node, _entry_manifest(entry), None
         index = self._indexes[origin.location]
-        versions = index.versions(PackageName(member=requirement.name))
+        identity = origin.identity(requirement.name)
+        versions = index.versions(identity)
         if minimum not in versions:
             published = ", ".join(version.render() for version in versions)
             raise UnlistedVersion(
                 origin.location,
                 explain_missing(
                     requirement,
-                    f"index {index.name} has no {requirement.name} {minimum.render()} "
+                    f"index {index.name} has no {identity.render()} {minimum.render()} "
                     + (
                         f"(it has {published})"
                         if published
-                        else f"(it lists no version of {requirement.name})"
+                        else f"(it lists no version of {identity.render()})"
                     ),
                     by_node,
                     self.sources.root_package().name,
                 ),
             )
-        entry = index.entry(PackageName(member=requirement.name), minimum)
+        entry = index.entry(identity, minimum)
         node = Node(name=entry.name, version=entry.version, origin=origin)
         return node, _entry_manifest(entry), None
+
+    def _no_version(self, publication: str) -> str:
+        """What an explanation says of a publication without versions.
+
+        Parameters
+        ----------
+        publication : str
+            The package's AT-URI.
+
+        Returns
+        -------
+        str
+            A parenthesis, naming what else its account publishes that the
+            reference may mean.
+        """
+        did, name = split_package_uri(publication)
+        other = other_publications(self._publisher(did), name)
+        return (
+            f"(it publishes no version; {other})"
+            if other
+            else ("(it publishes no version)")
+        )
 
     def _check_name(
         self, requirement: Requirement, found: str, by_node: Mapping[str, Requirement]
@@ -1512,64 +1969,52 @@ class Resolver:
                 ).release.entry
             else:
                 entry = self._indexes[node.origin.location].entry(
-                    PackageName(member=node.name), node.version
+                    node.origin.identity(node.name), node.version
                 )
-            found: list[Requirement] = []
-            for dependency in entry.dependencies:
-                origin = (
+            return self._entry_requirements(
+                entry,
+                node,
+                lambda dependency: (
                     self._atproto_origin(dependency.package)
                     if node.origin.kind == "atproto"
-                    else Origin(kind="index", location=node.origin.location)
-                )
-                found.append(
-                    Requirement(
-                        dependent=node,
-                        name=dependency.name,
-                        origin=origin,
-                        minimum=dependency.minimum,
-                        written=_requirement_text(
-                            dependency.name,
-                            origin,
-                            dependency.minimum,
-                            self.sources.root,
-                        ),
+                    else Origin(
+                        kind="index",
+                        location=node.origin.location,
+                        workspace=dependency.workspace,
                     )
-                )
-            for workspace in entry.workspaces:
-                self._check_expansion(node, entry.dependencies, workspace)
-                found.append(
-                    self._workspace_requirement(
-                        node, workspace.name, workspace.workspace, workspace.minimum
-                    )
-                )
-            if node.name != STANDARD_LIBRARY_NAME:
-                origin = Origin(kind="builtin")
-                found.append(
-                    Requirement(
-                        dependent=node,
-                        name=STANDARD_LIBRARY_NAME,
-                        origin=origin,
-                        written=_requirement_text(
-                            STANDARD_LIBRARY_NAME, origin, None, self.sources.root
-                        ),
-                    )
-                )
-            return found
+                ),
+                f"{node.describe()} ({node.origin.location})",
+            )
         assert manifest is not None
         return self._requirements(manifest, directory, node)
 
     def _check_expansion(
         self,
-        node: Node,
+        who: str,
         dependencies: tuple[IndexRequirement, ...],
         workspace: IndexWorkspace,
     ) -> None:
-        """Refuse a published version whose dependencies omit a workspace member."""
+        """Refuse a published version whose dependencies omit a workspace member.
+
+        Parameters
+        ----------
+        who : str
+            The version, as the refusal names it.
+        dependencies : tuple[IndexRequirement, ...]
+            Its dependencies.
+        workspace : IndexWorkspace
+            A workspace it uses.
+
+        Raises
+        ------
+        ResolutionError
+            If a member the workspace release pins is not among them.
+        """
         release = self._workspace_release(workspace.workspace, workspace.minimum)
         missing = expansion_gaps(dependencies, release)
         if missing:
             raise ResolutionError(
-                f"{node.describe()} ({node.origin.location}) uses workspace "
+                f"{who} uses workspace "
                 f"{workspace.name} {workspace.minimum.render()} but its dependencies "
                 "omit "
                 + "; ".join(missing)
@@ -1715,20 +2160,35 @@ class Resolver:
             pinned is not None
             and name != self.refresh
             and pinned.version == version
-            and self._same_origin(pinned.source, pinned.location, origin)
+            and self._same_origin(pinned, origin)
         )
 
-    def _same_origin(self, source: str, location: str, origin: Origin) -> bool:
-        """Whether a locked source and location are a requirement's origin.
+    def _same_origin(self, pinned: LockedPackage, origin: Origin) -> bool:
+        """Whether a locked package comes from a requirement's origin.
 
         A locked atproto location is the publication of the release used,
         which is the origin when it belongs to the origin's lineage.
+
+        Parameters
+        ----------
+        pinned : LockedPackage
+            The locked package.
+        origin : Origin
+            The requirement's origin.
+
+        Returns
+        -------
+        bool
+            Whether they agree.
         """
-        if source != origin.kind:
+        if pinned.source != origin.kind:
             return False
-        if source == "atproto":
-            return self._same_lineage(location, origin.lineage)
-        return location == origin.location
+        if pinned.source == "atproto":
+            return self._same_lineage(pinned.location, origin.lineage)
+        return (pinned.location, pinned.workspace) == (
+            origin.location,
+            origin.workspace,
+        )
 
     def _materialize(
         self,
@@ -1759,10 +2219,7 @@ class Resolver:
             if self.strict_pins and (
                 pinned is None
                 or pinned.version != version
-                or (
-                    origin.kind != "path"
-                    and not self._same_origin(pinned.source, pinned.location, origin)
-                )
+                or (origin.kind != "path" and not self._same_origin(pinned, origin))
                 or origin.kind != pinned.source
             ):
                 raise ResolutionError(
@@ -1828,7 +2285,7 @@ class Resolver:
                 )
             else:
                 index = self._indexes[origin.location]
-                entry = index.entry(PackageName(member=name), version)
+                entry = index.entry(origin.identity(name), version)
                 check_runtime(entry)
                 if (
                     self.strict_pins
@@ -1849,6 +2306,7 @@ class Resolver:
                     )
                 package = package.with_(
                     location=origin.location,
+                    workspace=origin.workspace,
                     published=entry.modules,
                     published_data=entry.data,
                     language=entry.language or package.language,
@@ -1897,6 +2355,7 @@ class Resolver:
             ),
             indexes=indexes,
             grants=grants,
+            listings=tuple(self._listings[key] for key in sorted(self._listings)),
             handles=handles,
             workspaces=tuple(releases[key] for key in sorted(releases)),
             successions=self._relied_successions(reached),
@@ -1906,9 +2365,10 @@ class Resolver:
         """The successions of each lineage the build crosses.
 
         A build relies on a lineage when its requirements name, or its
-        selected release comes from, two or more of its publications.
+        selected release comes from, two or more of its publications, or when
+        it reached a member through a granted workspace that moved.
         """
-        found: dict[str, Succession] = {}
+        found = dict(self._workspace_steps)
         for head, publication in used.items():
             spanned = self._named.get(head, set()) | {publication}
             if len(spanned) < 2:
@@ -1956,6 +2416,51 @@ def expansion_gaps(
     return gaps
 
 
+def _pinned_succession(entry: LockedSuccession) -> Succession:
+    """A succession a lockfile pins, as its publications and evidence.
+
+    Parameters
+    ----------
+    entry : LockedSuccession
+        The lockfile's entry.
+
+    Returns
+    -------
+    Succession
+        The succession, without the releases its claim carries.
+    """
+    return Succession(
+        claim=StrongRef(uri=entry.claim, cid=entry.record),
+        predecessor=entry.predecessor,
+        successor=entry.successor,
+        evidence=_pinned_evidence(entry),
+    )
+
+
+def _pinned_evidence(entry: LockedSuccession) -> tuple[Evidence, ...]:
+    """The evidence a lockfile pins for a succession.
+
+    Parameters
+    ----------
+    entry : LockedSuccession
+        The lockfile's entry.
+
+    Returns
+    -------
+    tuple[Evidence, ...]
+        The evidence, each standing for the predecessor's account.
+    """
+    return tuple(
+        Evidence(
+            kind="endorsement" if item.kind == "endorsement" else "attestation",
+            uri=item.uri,
+            cid=item.record,
+            party=did_of(entry.predecessor),
+        )
+        for item in entry.evidence
+    )
+
+
 def _origin_text(origin: Origin) -> str:
     if origin.kind == "index":
         return f"index {origin.location}"
@@ -1963,15 +2468,29 @@ def _origin_text(origin: Origin) -> str:
 
 
 def _two_origins(name: str, left: Origin, right: Origin) -> str:
-    """Why two unpinned requirements on one name cannot share a version."""
-    if left.kind == right.kind == "atproto":
-        return (
-            f"{name} resolves to two packages, {left.location} and "
-            f"{right.location}, and no established succession joins them; a "
-            f"build has one package named {name}"
-        )
+    """Why two unpinned requirements on one member name cannot share a version.
+
+    Parameters
+    ----------
+    name : str
+        The member name.
+    left, right : Origin
+        Where the two requirements say the package comes from.
+
+    Returns
+    -------
+    str
+        The reason, giving the whole name of each package.
+    """
+    joined = (
+        ", and no established succession joins them"
+        if left.kind == right.kind == "atproto"
+        else ""
+    )
     return (
-        f"{name} cannot come from both {_origin_text(left)} and {_origin_text(right)}"
+        f"{name} resolves to two packages, {left.identity(name).render()} "
+        f"({_origin_text(left)}) and {right.identity(name).render()} "
+        f"({_origin_text(right)}){joined}; a build has one package named {name}"
     )
 
 
@@ -1992,6 +2511,7 @@ __all__ = [
     "ResolutionError",
     "NetworkSuccessions",
     "Resolver",
+    "SiblingPackage",
     "SuccessionReader",
     "expansion_gaps",
     "explain_conflict",

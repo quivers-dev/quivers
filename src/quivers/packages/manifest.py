@@ -21,7 +21,8 @@ A package is a directory with a ``qvr.toml`` manifest::
     worlds = { path = "../worlds" }
     lexicon = { git = "https://example.org/lexicon.git", rev = "v2.0.0" }
     grammar = { version = "1.4.0", index = "main" }
-    logic = { version = "1.0.0", package = "@alice.example/logic" }
+    modal = { version = "1.0.0", index = "main", package = "logics/modal" }
+    logic = { version = "1.0.0", package = "@alice.example/logics/logic" }
 
     [indexes]
     main = "https://example.org/qvr-index.git"
@@ -46,10 +47,13 @@ modules; a manifest that sets either requires `CATALOG_RELEASE` or later in
 directory (``path``), a git repository (``git``, at ``rev``: a commit, a tag,
 or a branch), a package index (``version``, the minimum version the
 package was built against, looked up in one of ``indexes``), or an atproto
-publisher (``version`` and ``package``, a reference
-``@<handle-or-did>/<name>`` to the package its publisher's repository
-holds; see `quivers.packages.atindex`). An index is a git repository, or an
-atproto account ``at://<handle-or-did>`` that grants names to packages.
+publisher (``version`` and ``package``, whose reference begins with
+``@<handle-or-did>/``; see `quivers.packages.atindex`). A package of a
+workspace is named by ``package`` with its workspace, as
+``<workspace>/<member>`` alone or after its publisher; the key of the entry is
+always the member name, by which modules import it. An index is a git
+repository, or an atproto account ``at://<handle-or-did>`` that grants names to
+packages and workspaces.
 
 ``data`` lists the data the package ships beside its code. An entry with
 only ``path`` is a file inside the package. An entry with ``layers`` is a
@@ -66,17 +70,24 @@ workspace by minimal version selection and expands it into one requirement
 per member, the member's pinned version being its minimum, so the package
 depends on every member.
 
+``workspace`` may also be a name alone, which the entry's ``index`` (chosen as
+for a dependency) grants to a workspace.
+
 A directory holding several packages may have a workspace manifest,
-``qvr-workspace.toml``, listing them::
+``qvr-workspace.toml``, naming the workspace and listing them::
 
     [workspace]
+    name = "grammars"
     members = ["packages/grammar", "packages/ccg"]
 
     [workspaces]
     recordings = { version = "0.1.0", workspace = "@quivers.dev/recordings" }
 
-Its ``[workspaces]`` table applies to every member, as if each member's
-manifest declared it (`read_member_manifest`).
+``name`` is the first part of the members' published names, so a member
+``ccg`` of this workspace is published as ``grammars/ccg``. A workspace
+manifest that leaves it out builds and locks, and publishes nothing. Its
+``[workspaces]`` table applies to every member, as if each member's manifest
+declared it (`read_member_manifest`).
 """
 
 from __future__ import annotations
@@ -93,8 +104,11 @@ import didactic.api as dx
 from quivers.dsl.modules.identity import parse_module_path
 from quivers.packages._runtime import constraint, excludes_before
 from quivers.packages.atnames import (
+    NAME_RULE,
     SCHEME,
+    PackageName,
     is_actor,
+    is_name,
     parse_package_reference,
     parse_workspace_reference,
 )
@@ -115,7 +129,6 @@ LOCKFILE_NAME = "qvr.lock"
 WORKSPACE_MANIFEST_NAME = "qvr-workspace.toml"
 """The workspace manifest's file name, in the directory above its members."""
 
-_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _RECORD_URI = re.compile(
     r"at://did:[a-z]+:[A-Za-z0-9._:%-]+"
     r"/[a-zA-Z][a-zA-Z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9-]*){2,}"
@@ -196,10 +209,14 @@ class IndexSource(DependencySource):
     minimum : Version
         The version the dependent was built against; any later version on
         its compatibility line satisfies it.
+    workspace : str
+        The workspace the package belongs to; empty for a package of no
+        workspace.
     """
 
     index: str
     minimum: Version
+    workspace: str = ""
     kind: Literal["index"] = "index"
 
 
@@ -231,13 +248,28 @@ class Dependency(dx.Model):
     Attributes
     ----------
     name : str
-        The depended-on package's name.
+        The depended-on package's member name, by which modules import it.
     source : DependencySource
         Where it comes from.
     """
 
     name: str
     source: DependencySource
+
+    def identity(self) -> PackageName:
+        """The depended-on package's name, with the workspace the source names.
+
+        Returns
+        -------
+        PackageName
+            The name; without a workspace for a directory or a git
+            repository, whose package is identified by its place.
+        """
+        source = self.source
+        workspace = (
+            source.workspace if isinstance(source, IndexSource | PackageSource) else ""
+        )
+        return PackageName(member=self.name, workspace=workspace)
 
 
 class HoleSpec(dx.Model):
@@ -350,18 +382,24 @@ class WorkspaceDependency(dx.Model):
         manifest (a workspace may share its name with one of its members).
     publisher : str
         The workspace publisher's DID or handle; ``qvr lock`` resolves a
-        handle to a DID once and records the DID.
+        handle to a DID once and records the DID. Empty when the entry names
+        the workspace alone, and ``index`` then grants the name.
     name : str
         The workspace's name, the record key of its workspace record.
     minimum : Version
         The workspace release the dependent was built against; any later
         release on its compatibility line satisfies it.
+    index : str
+        For an entry without a publisher, the index's name in the depending
+        package's ``[indexes]``; empty in a workspace manifest that leaves
+        the choice to each member.
     """
 
     label: str
     publisher: str
     name: str
     minimum: Version
+    index: str = ""
 
     def reference(self) -> str:
         """The workspace as a reference.
@@ -369,9 +407,10 @@ class WorkspaceDependency(dx.Model):
         Returns
         -------
         str
-            ``@<publisher>/<name>``.
+            ``@<publisher>/<name>``, or ``<name>`` for a name an index
+            grants.
         """
-        return f"@{self.publisher}/{self.name}"
+        return f"@{self.publisher}/{self.name}" if self.publisher else self.name
 
 
 class Feature(dx.Model):
@@ -720,11 +759,8 @@ def _module_path(text: str, where: str) -> str:
 
 def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
     here = f"{where}: dependencies.{name}"
-    if not _NAME.fullmatch(name):
-        raise ManifestError(
-            f"{here}: a package name is a lowercase identifier (letters, digits, "
-            "underscores)"
-        )
+    if not is_name(name):
+        raise ManifestError(f"{here}: {name!r} is not a package name: {NAME_RULE}")
     if isinstance(value, str):
         value = {"version": value}
     if not isinstance(value, dict):
@@ -754,41 +790,42 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
         minimum = parse_requirement(_string(value, "version", here))
     except VersionError as error:
         raise ManifestError(f"{here}: {error}") from error
+    workspace = ""
     if "package" in value:
-        if "index" in value:
-            raise ManifestError(
-                f"{here} gives both index and package: a versioned dependency is "
-                "looked up in an index or named by its publisher, not both"
-            )
         try:
             publisher, named = parse_package_reference(_string(value, "package", here))
         except ValueError as error:
             raise ManifestError(f"{here}.package: {error}") from error
-        if not publisher:
+        if publisher and "index" in value:
             raise ManifestError(
-                f"{here}.package: {named.render()} names no publisher: write "
-                f"@<handle-or-did>/{named.render()}"
+                f"{here} gives both an index and a publisher: a package is looked up "
+                f"in an index as {named.render()} or named by its publisher, not both"
             )
         if named.member != name:
             raise ManifestError(
                 f"{here}.package names the package {named.render()}; a dependency is named "
                 "by its package's own name, the first segment of its module paths"
             )
-        return Dependency(
-            name=name,
-            source=PackageSource(
-                publisher=publisher, minimum=minimum, workspace=named.workspace
-            ),
-        )
+        workspace = named.workspace
+        if publisher:
+            return Dependency(
+                name=name,
+                source=PackageSource(
+                    publisher=publisher, minimum=minimum, workspace=workspace
+                ),
+            )
     index = _string(value, "index", here) if "index" in value else ""
-    return Dependency(name=name, source=IndexSource(index=index, minimum=minimum))
+    return Dependency(
+        name=name,
+        source=IndexSource(index=index, minimum=minimum, workspace=workspace),
+    )
 
 
 def _workspace_dependency(
     label: str, value: TomlValue, where: str
 ) -> WorkspaceDependency:
     here = f"{where}: workspaces.{label}"
-    if not _NAME.fullmatch(label):
+    if not is_name(label):
         raise ManifestError(
             f"{here}: a workspace label is a lowercase identifier (letters, digits, "
             "underscores)"
@@ -798,7 +835,7 @@ def _workspace_dependency(
             f"{here} must be a table naming a workspace and its minimum release, "
             'e.g. { version = "0.1.0", workspace = "@quivers.dev/grammars" }'
         )
-    _refuse_unknown(value, ("version", "workspace"), here)
+    _refuse_unknown(value, ("version", "index", "workspace"), here)
     for key in ("version", "workspace"):
         if key not in value:
             raise ManifestError(f"{here} must give {key}")
@@ -810,13 +847,14 @@ def _workspace_dependency(
         publisher, name = parse_workspace_reference(_string(value, "workspace", here))
     except ValueError as error:
         raise ManifestError(f"{here}.workspace: {error}") from error
-    if not publisher:
+    if publisher and "index" in value:
         raise ManifestError(
-            f"{here}.workspace: {name} names no publisher: write "
-            f"@<handle-or-did>/{name}"
+            f"{here} gives both an index and a publisher: a workspace is looked up in "
+            f"an index as {name} or named by its publisher, not both"
         )
+    index = _string(value, "index", here) if "index" in value else ""
     return WorkspaceDependency(
-        label=label, publisher=publisher, name=name, minimum=minimum
+        label=label, publisher=publisher, name=name, minimum=minimum, index=index
     )
 
 
@@ -829,6 +867,72 @@ def _workspace_dependencies(
     )
 
 
+def _declared_index(index: str, indexes: Sequence[IndexSpec], *, where: str) -> str:
+    """The index a reference without a publisher is looked up in.
+
+    Parameters
+    ----------
+    index : str
+        The index the reference names, or empty for the manifest's own choice.
+    indexes : Sequence[IndexSpec]
+        The indexes the manifest declares.
+    where : str
+        The entry diagnostics name.
+
+    Returns
+    -------
+    str
+        The index's name.
+
+    Raises
+    ------
+    ManifestError
+        If the named index is not declared, or none is named and the manifest
+        declares several.
+    """
+    declared = tuple(item.name for item in indexes)
+    if not index:
+        return implicit_index(declared, where=where)
+    if index not in (*declared, DEFAULT_INDEX_NAME):
+        raise ManifestError(
+            f"{where} names the index {index!r}, which [indexes] does not declare"
+        )
+    return index
+
+
+def _indexed_workspace(
+    workspace: WorkspaceDependency, indexes: Sequence[IndexSpec], where: str
+) -> WorkspaceDependency:
+    """A workspace dependency with the index that grants its name settled.
+
+    Parameters
+    ----------
+    workspace : WorkspaceDependency
+        The dependency as its table writes it.
+    indexes : Sequence[IndexSpec]
+        The indexes the package's manifest declares.
+    where : str
+        The file diagnostics name.
+
+    Returns
+    -------
+    WorkspaceDependency
+        The dependency, unchanged when it names its publisher.
+
+    Raises
+    ------
+    ManifestError
+        If the index is undeclared or ambiguous.
+    """
+    if workspace.publisher:
+        return workspace
+    return workspace.with_(
+        index=_declared_index(
+            workspace.index, indexes, where=f"{where}: workspaces.{workspace.label}"
+        )
+    )
+
+
 def _inside(path: str, where: str) -> str:
     if not path or Path(path).is_absolute() or ".." in Path(path).parts:
         raise ManifestError(f"{where}: {path!r} must be a path inside the package")
@@ -837,7 +941,7 @@ def _inside(path: str, where: str) -> str:
 
 def _data(name: str, value: TomlValue, where: str) -> DataSpec:
     here = f"{where}: data.{name}"
-    if not _NAME.fullmatch(name):
+    if not is_name(name):
         raise ManifestError(
             f"{here}: a data name is a lowercase identifier (letters, digits, "
             "underscores)"
@@ -924,7 +1028,7 @@ def _features(
     parsed: list[Feature] = []
     for name, value in sorted(features.items()):
         here = f"{where}: features.{name}"
-        if not _NAME.fullmatch(name):
+        if not is_name(name):
             raise ManifestError(f"{here}: a feature name is a lowercase identifier")
         if isinstance(value, list):
             value = {"dependencies": value}
@@ -1017,7 +1121,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         raise ManifestError(f"{where}: package.quivers: {error}") from error
     description, examples = _catalog(package, quivers, f"{where}: package")
     name = _string(package, "name", f"{where}: package")
-    if not _NAME.fullmatch(name):
+    if not is_name(name):
         raise ManifestError(
             f"{where}: package.name {name!r} is not a package name: a lowercase "
             "identifier, the first segment of every module path the package "
@@ -1090,17 +1194,10 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
             raise ManifestError(f"{where}: package {name} cannot depend on itself")
         origin = dependency.source
         if isinstance(origin, IndexSource):
-            declared = tuple(index.name for index in indexes)
-            if not origin.index:
-                index = implicit_index(
-                    declared, where=f"{where}: dependencies.{dependency_name}"
-                )
-                dependency = dependency.with_(source=origin.with_(index=index))
-            elif origin.index not in (*declared, DEFAULT_INDEX_NAME):
-                raise ManifestError(
-                    f"{where}: dependencies.{dependency_name} names the index "
-                    f"{origin.index!r}, which [indexes] does not declare"
-                )
+            index = _declared_index(
+                origin.index, indexes, where=f"{where}: dependencies.{dependency_name}"
+            )
+            dependency = dependency.with_(source=origin.with_(index=index))
         dependencies.append(dependency)
     data = tuple(
         _data(data_name, value, where)
@@ -1124,7 +1221,10 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         dependencies=tuple(dependencies),
         indexes=tuple(indexes),
         data=data,
-        workspaces=_workspace_dependencies(document, where),
+        workspaces=tuple(
+            _indexed_workspace(workspace, tuple(indexes), where)
+            for workspace in _workspace_dependencies(document, where)
+        ),
         features=_features(
             _table(document, "features", where),
             name,
@@ -1190,6 +1290,9 @@ class WorkspaceManifest(dx.Model):
 
     Attributes
     ----------
+    name : str
+        The workspace's name, the first part of its members' published names;
+        empty for a workspace that publishes nothing.
     members : tuple[str, ...]
         The member package directories, relative to the workspace's
         directory, as written.
@@ -1199,6 +1302,7 @@ class WorkspaceManifest(dx.Model):
 
     members: tuple[str, ...]
     workspaces: tuple[WorkspaceDependency, ...] = ()
+    name: str = ""
 
 
 def parse_workspace_manifest(
@@ -1221,9 +1325,9 @@ def parse_workspace_manifest(
     Raises
     ------
     ManifestError
-        If the text is not TOML, a key is unknown, ``members`` is not a
-        nonempty list of directories, or a ``[workspaces]`` entry is
-        malformed.
+        If the text is not TOML, a key is unknown, ``name`` is not a name,
+        ``members`` is not a nonempty list of directories, or a
+        ``[workspaces]`` entry is malformed.
     """
     try:
         document: dict[str, TomlValue] = tomllib.loads(text)
@@ -1231,7 +1335,12 @@ def parse_workspace_manifest(
         raise ManifestError(f"{where}: {error}") from error
     _refuse_unknown(document, ("workspace", "workspaces"), where)
     table = _table(document, "workspace", where)
-    _refuse_unknown(table, ("members",), f"{where}: workspace")
+    _refuse_unknown(table, ("name", "members"), f"{where}: workspace")
+    name = _string(table, "name", f"{where}: workspace") if "name" in table else ""
+    if "name" in table and not is_name(name):
+        raise ManifestError(
+            f"{where}: workspace.name {name!r} is not a workspace name: {NAME_RULE}"
+        )
     members = table.get("members")
     if (
         not isinstance(members, list)
@@ -1242,6 +1351,7 @@ def parse_workspace_manifest(
             f"{where}: workspace.members must be a nonempty list of directories"
         )
     return WorkspaceManifest(
+        name=name,
         members=tuple(str(member) for member in members),
         workspaces=_workspace_dependencies(document, where),
     )
@@ -1328,6 +1438,23 @@ def member_workspace_root(directory: Path) -> Path | None:
     )
 
 
+def _granted_reference(workspace: WorkspaceDependency) -> str:
+    """A workspace dependency's reference, with the index that grants its name.
+
+    Parameters
+    ----------
+    workspace : WorkspaceDependency
+        The dependency.
+
+    Returns
+    -------
+    str
+        ``@<publisher>/<name>``, or ``<name> (index <index>)``.
+    """
+    reference = workspace.reference()
+    return f"{reference} (index {workspace.index})" if workspace.index else reference
+
+
 def inherit_workspaces(
     manifest: Manifest, inherited: tuple[WorkspaceDependency, ...], *, where: str
 ) -> Manifest:
@@ -1358,16 +1485,17 @@ def inherit_workspaces(
         compatibility lines.
     """
     merged = {workspace.label: workspace for workspace in manifest.workspaces}
-    for workspace in inherited:
+    for entry in inherited:
+        workspace = _indexed_workspace(entry, manifest.indexes, where)
         own = merged.get(workspace.label)
         if own is None:
             merged[workspace.label] = workspace
             continue
         here = f"{where}: workspaces.{workspace.label}"
-        if own.reference() != workspace.reference():
+        if (own.reference(), own.index) != (workspace.reference(), workspace.index):
             raise ManifestError(
-                f"{here} names {workspace.reference()}, but package {manifest.name} "
-                f"gives the label to {own.reference()}"
+                f"{here} names {_granted_reference(workspace)}, but package "
+                f"{manifest.name} gives the label to {_granted_reference(own)}"
             )
         if not own.minimum.compatible(workspace.minimum):
             raise ManifestError(

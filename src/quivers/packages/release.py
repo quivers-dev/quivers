@@ -36,14 +36,13 @@ from quivers.packages.atnames import (
     SCHEME,
     GrantStatus,
     COLLECTION,
-    is_did,
     PackageName,
     package_uri,
     parse_package_reference,
     split_package_uri,
 )
 from quivers.packages.atrepo import RecordRepository, is_atproto_index
-from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
+from quivers.packages.atworkspace import WorkspacePublisher, split_workspace_uri
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
 from quivers.packages.data import DataError, pin_data
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
@@ -1001,7 +1000,7 @@ def _built_entry(
                 name=dependency.name,
                 minimum=source.minimum,
                 package=package,
-                workspace=_workspace_of(package),
+                workspace=_workspace_of(package) or resolved.workspace,
             )
         )
     used, requirements = _expand_workspaces(
@@ -1075,16 +1074,11 @@ def _expand_workspaces(
         If an explicit dependency on a member names another compatibility
         line than the workspace pins, or a member is not in the build.
     """
-    handles = {handle.handle: handle.did for handle in resolution.handles}
     listed = {requirement.name: requirement for requirement in requirements}
     used: list[IndexWorkspace] = []
     for workspace in manifest.workspaces:
-        did = (
-            workspace.publisher
-            if is_did(workspace.publisher)
-            else handles[workspace.publisher]
-        )
-        uri = workspace_uri(did, workspace.name)
+        uri = resolution.workspace_of(manifest, workspace)
+        did, _name = split_workspace_uri(uri)
         used.append(
             IndexWorkspace(
                 workspace=uri, name=workspace.name, minimum=workspace.minimum

@@ -51,6 +51,7 @@ from quivers.packages.atnames import (
     parse_package_name,
     parse_package_reference,
     parse_workspace_reference,
+    split_release_reference,
 )
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.atrepo import IDENTIFIER_VARIABLE, is_atproto_index
@@ -61,6 +62,7 @@ from quivers.packages.manifest import (
     DEFAULT_INDEX_NAME,
     DEFAULT_INDEX_URL,
     ManifestError,
+    PackageSource,
     find_package_root,
     implicit_index,
     read_manifest,
@@ -76,13 +78,18 @@ from quivers.packages.release import (
     publish,
     publish_record,
 )
-from quivers.packages.atworkspace import WorkspacePublisher, split_workspace_uri
+from quivers.packages.atworkspace import split_workspace_uri
 from quivers.packages.atlineage import ProvenanceView, successions, trust_set
 from quivers.packages.atrepo import actor_of
 from quivers.packages.lineage import did_of, lineage_of, lineages
 from quivers.packages.project import dependency_edit, scaffold, workspace_edit
 from quivers.packages.projects import find_workspace_root, workspace_members
-from quivers.packages.registry import registry_entry, registry_info, search
+from quivers.packages.registry import (
+    newest_workspace_release,
+    registry_entry,
+    registry_info,
+    search,
+)
 from quivers.packages.resolve import ResolutionError
 from quivers.packages.surface import require_released_surface
 from quivers.packages.versions import Version, VersionError
@@ -146,10 +153,88 @@ def _registry_url(directory: Path, explicit: str | None) -> str:
 
 
 def _reference(text: str) -> tuple[str, Version | None]:
-    name, at, version = text.rpartition("@")
-    if at and name:
-        return name, Version.parse(version)
-    return text, None
+    """Split a command's ``REFERENCE[@VERSION]`` argument.
+
+    Parameters
+    ----------
+    text : str
+        The argument.
+
+    Returns
+    -------
+    tuple[str, Version | None]
+        The reference and the version, ``None`` when it names none.
+
+    Raises
+    ------
+    VersionError
+        If what follows the reference is not a version.
+    """
+    try:
+        reference, version = split_release_reference(text)
+    except ValueError as error:
+        raise VersionError(str(error)) from error
+    return reference, Version.parse(version) if version else None
+
+
+def _import_name(
+    text: str, found: PackageName | None, publisher: str, place: str
+) -> str:
+    """The import name of a dependency a command names.
+
+    Parameters
+    ----------
+    text : str
+        The argument: the import name, or the package's reference.
+    found : PackageName | None
+        The package of that import name in the manifest or the lockfile.
+    publisher : str
+        The publisher it is named by there; empty for none.
+    place : str
+        The file, for the refusal.
+
+    Returns
+    -------
+    str
+        The import name.
+
+    Raises
+    ------
+    ManifestError
+        If the file has no such package, or has another one of the same
+        import name.
+    """
+    actor, name = _package_reference(text)
+    if found is None:
+        raise ManifestError(f"{place} names no dependency {name.member}")
+    if (name.workspace or actor) and (name, actor or publisher) != (found, publisher):
+        held = f"@{publisher}/{found.render()}" if publisher else found.render()
+        raise ManifestError(f"{place} takes {name.member} from {held}, not {text}")
+    return name.member
+
+
+def _package_reference(text: str) -> tuple[str, PackageName]:
+    """Read a package reference a command is given.
+
+    Parameters
+    ----------
+    text : str
+        The argument.
+
+    Returns
+    -------
+    tuple[str, PackageName]
+        The publisher, empty for none, and the package.
+
+    Raises
+    ------
+    ManifestError
+        If the text is no package reference.
+    """
+    try:
+        return parse_package_reference(text)
+    except ValueError as error:
+        raise ManifestError(str(error)) from error
 
 
 def _cache(directory: Path) -> GitCache:
@@ -176,23 +261,23 @@ def _add_workspace(args: argparse.Namespace) -> int:
     reference, version = _reference(args.workspace)
     try:
         publisher, name = parse_workspace_reference(reference)
-        if not publisher:
-            raise ValueError(f"{reference!r} names no publisher")
     except ValueError as error:
         raise ManifestError(
             f"--workspace {args.workspace!r} is not a workspace reference: write "
-            "@<handle>/<name> or @<did>/<name>, optionally followed by @<version>"
+            "<name>, @<handle>/<name>, or @<did>/<name>, optionally followed by "
+            f"@<version> ({error})"
         ) from error
+    if publisher and args.index:
+        raise ManifestError("a publisher-qualified workspace already names its source")
     label = args.label or name
     if version is None:
-        releases = WorkspacePublisher(Publisher.open(publisher).repository).versions(
-            name
-        )
-        if not releases:
-            raise PackageIndexError(f"{reference} has no published release")
-        version = releases[-1]
+        url = "" if publisher else _registry_url(workspace.root, args.index)
+        _uri, version = newest_workspace_release(url, reference)
     path = workspace.root / "qvr.toml"
-    fields = {"version": version.render(), "workspace": reference}
+    fields = {"version": version.render()}
+    if args.index:
+        fields["index"] = args.index
+    fields["workspace"] = reference
     lock = workspace.edit_dependencies(
         lambda text: workspace_edit(text, label, fields, where=str(path)),
         relock=not args.no_lock,
@@ -213,20 +298,13 @@ def _add_main(args: argparse.Namespace) -> int:
     if args.dependency is None:
         raise ManifestError("qvr add needs NAME[@VERSION] or --workspace")
     workspace = _workspace(args)
-    name, version = _reference(args.dependency)
+    text, version = _reference(args.dependency)
     manifest = read_manifest(workspace.root)
-    publisher = args.publisher
-    package = ""
-    if name.startswith("@"):
-        if any((args.index, args.git, args.path, publisher)):
-            raise ManifestError(
-                "a publisher-qualified dependency already names its source"
-            )
-        try:
-            publisher, named = parse_package_reference(name)
-        except ValueError as error:
-            raise ManifestError(str(error)) from error
-        name, package = named.member, named.render()
+    publisher, named = _package_reference(text)
+    if publisher and any((args.index, args.git, args.path, args.publisher)):
+        raise ManifestError("a publisher-qualified dependency already names its source")
+    publisher = publisher or args.publisher or ""
+    name = named.member
     if name == STANDARD_LIBRARY_NAME:
         raise ManifestError(f"{name} ships with Quivers and is already available")
     if manifest.dependency(name) is not None:
@@ -238,6 +316,10 @@ def _add_main(args: argparse.Namespace) -> int:
     if args.path or args.git:
         if version is not None:
             raise ManifestError("omit @VERSION when adding a path or git dependency")
+        if named.workspace:
+            raise ManifestError(
+                f"a path or git dependency is identified by its place: name it {name}"
+            )
         if args.path:
             relative = os.path.relpath(Path(args.path).absolute(), workspace.root)
             fields = {"path": Path(relative).as_posix()}
@@ -246,18 +328,16 @@ def _add_main(args: argparse.Namespace) -> int:
         if args.rev:
             fields["rev"] = args.rev
     else:
-        reference = f"@{publisher}/{package or name}" if publisher else name
-        url = manifest.index_url(args.index) if args.index else ""
+        reference = f"@{publisher}/{named.render()}" if publisher else named.render()
         if version is None:
-            if not (url or publisher):
-                url = _registry_url(workspace.root, None)
+            url = "" if publisher else _registry_url(workspace.root, args.index)
             version = registry_entry(
                 url, reference, workspace.cache, for_build=True
             ).version
         fields = {"version": version.render()}
         if args.index:
             fields["index"] = args.index
-        if publisher:
+        if publisher or named.workspace:
             fields["package"] = reference
     path = workspace.root / "qvr.toml"
     lock = workspace.edit_dependencies(
@@ -266,7 +346,7 @@ def _add_main(args: argparse.Namespace) -> int:
         adding=True,
         jobs=_lock_jobs(args),
     )
-    print(f"added {name} to {path}")
+    print(f"added {named.render()} to {path}")
     if lock is not None:
         print(f"wrote {workspace.root / 'qvr.lock'}")
     return 0
@@ -286,8 +366,18 @@ def _remove_main(args: argparse.Namespace) -> int:
         )
         print(f"removed workspace {label} from {path}")
     else:
+        _actor, named = _package_reference(args.name)
+        held = read_manifest(workspace.root).dependency(named.member)
+        name = _import_name(
+            args.name,
+            held.identity() if held is not None else None,
+            held.source.publisher
+            if held is not None and isinstance(held.source, PackageSource)
+            else "",
+            str(path),
+        )
         lock = workspace.edit_dependencies(
-            lambda text: dependency_edit(text, args.name, where=str(path)),
+            lambda text: dependency_edit(text, name, where=str(path)),
             relock=not args.no_lock,
             jobs=_lock_jobs(args),
         )
@@ -300,11 +390,25 @@ def _remove_main(args: argparse.Namespace) -> int:
 def _update_main(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
     old = read_lockfile(workspace.root)
-    lock = workspace.update(args.name, dry_run=args.dry_run, jobs=_lock_jobs(args))
+    _actor, named = _package_reference(args.name)
+    held = old.package(named.member) if old is not None else None
+    name = (
+        _import_name(
+            args.name,
+            held.identity() if held is not None else None,
+            did_of(held.location)
+            if held is not None and held.source == "atproto"
+            else "",
+            str(workspace.root / "qvr.lock"),
+        )
+        if old is not None
+        else named.member
+    )
+    lock = workspace.update(name, dry_run=args.dry_run, jobs=_lock_jobs(args))
     if args.dry_run and old is not None:
         _print_update(old, lock)
         return 0
-    pin = lock.package(args.name)
+    pin = lock.package(name)
     assert pin is not None
     print(f"locked {pin.name} {pin.version.render()} in {workspace.root / 'qvr.lock'}")
     for line in _succession_lines(_newly_crossed(old, lock), pin.location):
@@ -614,7 +718,12 @@ def _print_lock(workspace: Workspace, locked: Lockfile) -> None:
     for granted in locked.grants:
         note = "" if granted.status == "active" else f" ({granted.status})"
         print(
-            f"locked grant {granted.name} by {granted.index}: {granted.package}{note}"
+            f"locked grant {granted.name} by {granted.index}: {granted.subject}{note}"
+        )
+    for listing in locked.listings:
+        print(
+            f"locked listing of {listing.package} in {listing.release} (record "
+            f"{listing.record})"
         )
     for handle in locked.handles:
         print(f"locked handle {handle.handle}: {handle.did}")
