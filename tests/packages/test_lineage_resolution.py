@@ -614,9 +614,8 @@ def test_a_requirement_through_a_moved_publication_names_it(
     # models names alice's publication: its origin keeps that location, while
     # its lineage (bob's head) is what decides that the two are different.
     carol_tc = f"at://{CAROL}/{PACKAGE}/timecourse"
-    assert f"two packages, {carol_tc} and {ALICE_TC}" in message or (
-        f"two packages, {ALICE_TC} and {carol_tc}" in message
-    )
+    named = {f"timecourse ({carol_tc})", f"timecourse ({ALICE_TC})"}
+    assert all(item in message for item in named)
     assert BOB_TC not in message.split("resolves to two packages", 1)[1].split(";")[0]
 
 

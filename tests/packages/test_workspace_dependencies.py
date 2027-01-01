@@ -374,7 +374,7 @@ def test_workspace_dependency_expands_to_members(
         _app(
             tmp_path,
             workspaces="",
-            dependencies='alpha = { version = "0.1.0", package = "@alice.test/alpha" }\n',
+            dependencies='alpha = { version = "0.1.0", package = "@alice.test/kit/alpha" }\n',
             name="plain",
             run=USES_BOTH,
         )
@@ -387,7 +387,7 @@ def test_workspace_members_are_minima(network: FakeNetwork, tmp_path: Path) -> N
     kit = _kit(network, tmp_path)
     kit.commit({"alpha": ("0.1.1", ALPHA_WIDER), "beta": ("0.1.0", BETA)}, "v0.1.1")
     kit.publish_member("alpha", "v0.1.1")
-    later = 'alpha = { version = "0.1.1", package = "@alice.test/alpha" }\n'
+    later = 'alpha = { version = "0.1.1", package = "@alice.test/kit/alpha" }\n'
     lock = Workspace(_app(tmp_path, dependencies=later)).lock()
     alpha = next(pin for pin in lock.packages if pin.name == "alpha")
     assert alpha.version == Version.parse("0.1.1")
@@ -529,11 +529,11 @@ def test_a_member_conflict_explains_through_the_workspace(
     kit = _kit(network, tmp_path)
     kit.commit({"alpha": ("0.2.0", ALPHA), "beta": ("0.1.0", BETA)}, "v0.2.0")
     kit.publish_member("alpha", "v0.2.0")
-    newer = 'alpha = { version = "0.2.0", package = "@alice.test/alpha" }\n'
+    newer = 'alpha = { version = "0.2.0", package = "@alice.test/kit/alpha" }\n'
     with pytest.raises(ResolutionError) as raised:
         Workspace(_app(tmp_path, dependencies=newer)).lock()
     message = str(raised.value)
-    assert "workspace kit 0.1.0 pins alpha 0.1.x from 0.1.0" in message
+    assert "workspace kit 0.1.0 pins kit/alpha 0.1.x from 0.1.0" in message
     assert "app uses workspace kit 0.1.x from 0.1.0" in message
 
 

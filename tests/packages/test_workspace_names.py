@@ -33,6 +33,7 @@ from quivers.packages.atnames import (  # noqa: E402
 )
 from quivers.packages.atrepo import JsonValue  # noqa: E402
 from quivers.packages.atworkspace import workspace_uri  # noqa: E402
+from quivers.packages.git import GitCache  # noqa: E402
 from quivers.packages.index import (  # noqa: E402
     IndexEntry,
     IndexRequirement,
@@ -50,6 +51,7 @@ from quivers.packages.lockfile import (  # noqa: E402
 )
 from quivers.packages.manifest import read_manifest  # noqa: E402
 from quivers.packages.registry import registry_entry, registry_info, search  # noqa: E402
+from quivers.packages.release import content_entry, record_pin  # noqa: E402
 from quivers.packages.resolve import Resolution, ResolutionError, Resolver  # noqa: E402
 from quivers.packages.sources import PackageSources  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
@@ -114,8 +116,12 @@ class Kit:
         *,
         needs: tuple[PackageName, ...] = (),
         alone: bool = False,
+        checked: GitCache | None = None,
     ) -> IndexEntry:
-        """Commit a package and write its version record."""
+        """Commit a package and write its version record.
+
+        With ``checked``, a cache, the record pins the package's modules.
+        """
         written = version.render()
         dependencies = "".join(
             f'{name.member} = {{ version = "0.1.0", '
@@ -150,6 +156,9 @@ class Kit:
                 for name in needs
             ),
         )
+        if checked is not None:
+            content = content_entry(self.url, commit, member, checked, pin=record_pin)
+            entry = entry.with_(modules=content.modules)
         Publisher(self.network.repository(self.did)).publish(entry)
         return entry
 
@@ -644,7 +653,10 @@ def test_remove_takes_the_import_name_or_the_whole_name(
 def test_a_member_is_locked_and_built_from_its_listing(
     network: FakeNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _kit(network, tmp_path)
+    kit = Kit(network, tmp_path)
+    kit.publish("alpha", checked=cache_at(tmp_path))
+    kit.release("0.1.0", alpha=ONE)
+    _grant(network, "kit", KIT_URI)
     root = _app(tmp_path, OFFICIAL)
     workspace = Workspace(root)
     lock = workspace.lock()
@@ -652,6 +664,8 @@ def test_a_member_is_locked_and_built_from_its_listing(
     assert parse_lockfile((root / "qvr.lock").read_text()) == lock
     assert _command(monkeypatch, root, "update", "tools/alpha", "--dry-run") != 0
     assert _command(monkeypatch, root, "update", "kit/alpha", "--dry-run") == 0
+    assert _command(monkeypatch, root, "fetch") == 0
+    assert _command(monkeypatch, root, "build", "--offline") == 0
     unlisted = lock.with_(listings=())
     (root / "qvr.lock").write_text(render_lockfile(unlisted))
     assert _command(monkeypatch, root, "build", "--offline") != 0
