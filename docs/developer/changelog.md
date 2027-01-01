@@ -4,6 +4,14 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.99.1] - 2027-01-01
+
+### Fixed
+
+- **packages**: `qvr publish` and `qvr ci publish` compute the public interface of a package with a signature that includes a theory, or with a view of a theory into a signature. Such a package stopped with `flat line N precedes every file`, so a workspace that contained one could not be published.
+- **packages**: `qvr publish`, `qvr ci publish`, and `qvr bump` compute the interface of a package that exports a handler. A handler is compared by the effect it handles, its clauses' resumption grades, its parameters, its types, and the effects it introduces.
+- **packages**: Computing the interface of a package with a functor takes time linear in the functor's declarations. A family of a dozen constructors in a functor kept `qvr publish` from finishing.
+
 ## [0.99.0] - 2026-12-30
 
 This release has four themes. First, the codomain of a program names the value the program returns, so a finite codomain holds elements of its set. Second, a parameter of a draw is matched to the draw's axes by the objects they range over, which corrects several values that 0.98.0 returned without an error. Third, the chart of a deduction is settled by one indexed query in every semiring, and a certificate search takes a search order. Fourth, QVR computations can call structural judgments. Migrate sources with `qvr migrate` before loading them with 0.99.0.
