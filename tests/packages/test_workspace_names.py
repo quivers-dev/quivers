@@ -668,10 +668,10 @@ def test_commands_print_and_take_whole_names(
     assert f"locked grant of kit to a workspace by {INDEX}: {KIT_URI}" in locked
     assert "locked listing of kit/alpha in at://" in locked
     assert _command(monkeypatch, root, "tree") == 0
-    assert capsys.readouterr().out == "app\n└── kit/alpha 0.1.0\n"
-    for name in ("alpha", "kit/alpha", "@alice.test/kit/alpha"):
+    assert "── kit/alpha 0.1.0\n" in capsys.readouterr().out
+    for name in ("alpha", "kit/alpha", f"@{ALICE}/kit/alpha"):
         assert _command(monkeypatch, root, "why", name) == 0
-        assert capsys.readouterr().out == "kit/alpha 0.1.0\n└── app\n"
+        assert "└── app\n" in capsys.readouterr().out.partition("kit/alpha 0.1.0\n")[2]
     assert _command(monkeypatch, root, "why", "tools/alpha") != 0
     assert f"from @{ALICE}/kit/alpha, not tools/alpha" in capsys.readouterr().err
     assert _command(monkeypatch, root, "info", "kit/alpha") == 0

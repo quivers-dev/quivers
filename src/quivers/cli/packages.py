@@ -897,6 +897,9 @@ def _fetch_main(args: argparse.Namespace) -> int:
 def _locked_name(text: str | None, lock: Lockfile, own: str, place: str) -> str:
     """The import name of the package a graph command starts at.
 
+    The lockfile names publishers by DID, so a handle it did not resolve is
+    refused with the DID to write in its place.
+
     Parameters
     ----------
     text : str | None
@@ -922,10 +925,11 @@ def _locked_name(text: str | None, lock: Lockfile, own: str, place: str) -> str:
     """
     if text is None or text in (lock.root, own):
         return lock.root
-    _publisher, named = _package_reference(text)
+    publisher, named = _package_reference(text)
     pin = lock.package(named.member)
+    did = lock.did(publisher)
     return _import_name(
-        text,
+        text if did is None else f"@{did}/{named.render()}",
         pin.identity() if pin is not None else None,
         did_of(pin.location) if pin is not None and pin.source == "atproto" else "",
         place,

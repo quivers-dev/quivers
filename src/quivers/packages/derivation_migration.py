@@ -836,7 +836,9 @@ class DerivationMigrator:
         edit, text = self.edit, self.edited_text
         if left & set(edit.removed):
             # A module an import rewrite could not reach stays on its sources.
-            edit = edit.with_(removed=tuple(sorted(set(edit.removed) - left)))
+            edit = edit.with_(
+                removed=tuple(name for name in edit.removed if name not in left)
+            )
             text = edit.apply(self.manifest_text, where=str(self.manifest_path))
         return DerivationMigration(
             claims=self.composed.claims,
