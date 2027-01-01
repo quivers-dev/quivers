@@ -3199,3 +3199,17 @@ apart = 1.2e-10
 spread = 1.2e-09
 machine = "AMD EPYC 9V74 80-Core Processor, mkl"
 reason = "Eight inputs lie within one length scale, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 8e6, by which rounding in the factor is magnified."
+
+[[uncompared]]
+cause = "failed: Truncated found no base draw inside its interval"
+reason = "The program truncates a gamma law to an interval that holds less than 1e-430 of its mass, so no draw from the law lies inside it. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/qiec/test_formula_shape_models_line_352_0.qvr model",
+]
+
+[[uncompared]]
+cause = "failed: cholesky: a leading minor of the matrix is not positive definite"
+reason = "The program factors the product of the negative of a normal draw and a matrix from its data, which is positive definite only for a negative draw and a positive definite matrix. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_release_values_line_1820_40.qvr p",
+]
