@@ -25,7 +25,7 @@ Metropolis–Hastings, Gibbs updates, and two VI–MCMC hybrids.
 | Hierarchical with a funnel | NUTS, or VI on the non-centered parameterization. |
 | More than 1000 continuous latents | VI, unless the compute budget is large. |
 | Mixed discrete and continuous, small discrete support | VI with a `marginalize` block ([chapter 4](04-marginalize.md)), or HMC on the continuous remainder. |
-| Unknown | `AutoNormalGuide` with `ELBO`, which is cheap and whose failures are informative. |
+| Unknown | `AutoNormalGuide` with `ELBO`, which is fast to fit and whose failures are informative. |
 
 VI turns inference into optimization and can scale to many latent variables [@blei2017variational]. HMC and NUTS are asymptotically exact under regularity conditions, but a finite run has Monte Carlo error and needs convergence diagnostics. Run times depend on the model and the hardware, so benchmark the alternatives on the model at hand.
 
@@ -51,7 +51,7 @@ flowchart TD
 
 | Guide | Family | When |
 |---|---|---|
-| `AutoNormalGuide` | [Mean-field](https://en.wikipedia.org/wiki/Variational_Bayesian_methods) Normal | Default: cheap, scales, often adequate. |
+| `AutoNormalGuide` | [Mean-field](https://en.wikipedia.org/wiki/Variational_Bayesian_methods) Normal | Default. It is fast to fit, scales to many latent variables, and is often adequate. |
 | `AutoDeltaGuide` | A point mass at the [maximum a posteriori](https://en.wikipedia.org/wiki/Maximum_a_posteriori_estimation) (MAP) estimate | A MAP estimate with no posterior uncertainty. |
 | `AutoMultivariateNormalGuide` | Full-covariance Normal, parameterized by a [Cholesky factor](https://en.wikipedia.org/wiki/Cholesky_decomposition) | Strong posterior correlations, with few enough latent dimensions $D$ for a dense $D \times D$ factor. Memory and cost per step grow as $O(D^2)$. |
 | `AutoLowRankMultivariateNormalGuide` | Low-rank plus diagonal covariance | Hierarchical models with local correlations. `rank` defaults to 5. |

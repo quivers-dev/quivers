@@ -42,7 +42,7 @@ compares these forms across the language.
 
 ## 2. Fold without a shape check
 
-A sum over a real vector:
+The fold below sums a real vector:
 
 <!-- compile: qiec -->
 ```qvr
@@ -65,7 +65,7 @@ No branch tests whether the tail is empty, and no runtime counter is decremented
 
 ## 3. Build a vector
 
-A constructor application names the family it builds:
+A constructor application states the family it builds:
 
 <!-- compile: qiec -->
 ```qvr
@@ -93,7 +93,7 @@ qvr run docs/tutorials/qvr/source/indexed-vectors.qvr --list
 qvr run docs/tutorials/qvr/source/indexed-vectors.qvr summarize 1.5 2.0 3.5 --json
 ```
 
-The same entry point from Python:
+The same entry point runs from Python:
 
 ```python
 from quivers.dsl import load
@@ -108,7 +108,7 @@ print(run.value)
 
 ## 5. Transfer the pattern to statistical data
 
-Length is one useful index among several. An index can record whether a measurement is observed or missing (the [type reference](../../reference/qvr/types-and-indexed-families.md) uses a family `Measurement` indexed by `Observed` and `Missing`), whether a value is exact or censored on the left, on the right, or to an interval, or whether a covariance parameter is raw, a Cholesky factor, or positive definite. An index earns its place when a constructor establishes an invariant that later case analysis uses.
+Length is one useful index among several. An index can record whether a measurement is observed or missing (the [type reference](../../reference/qvr/types-and-indexed-families.md) uses a family `Measurement` indexed by `Observed` and `Missing`), whether a value is exact or censored on the left, on the right, or to an interval, or whether a covariance parameter is raw, a Cholesky factor, or positive definite. An index is worth declaring when a constructor establishes an invariant that later case analysis uses.
 
 A potential worry is that the index only moves validation into more syntax. Data from an untyped source still needs a check where it enters. But once that check has built the indexed value, every later computation receives the refined type, so the invariant is checked once and not at each use.
 

@@ -100,7 +100,7 @@ several threads each slow one another down.
 Tests marked `perf` time a QVR program against the same computation written
 directly in PyTorch or SciPy, as a competent user writes it (vectorized calls,
 `torch.distributions` with `validate_args=False`, a hand-written loop only
-where the recursion has no closed form). They live in `tests/benchmarks/parity/`, one
+where the recursion has no closed form). They are in `tests/benchmarks/parity/`, one
 `test_<feature family>.py` file per family, cover every compiled surface
 (`log_joint` and its gradient, sampling, potentials and leapfrog trajectories,
 SVI steps, marginalized chains, folds and scans, kernel builtins, constrained
@@ -342,7 +342,7 @@ expression refers to. Elaboration rewrites every executable declaration into exp
 [Quivers Indexed Effect Core](qiec.md) (QIEC), the typed core language, and checks their types
 and effects. Compilation builds the PyTorch objects that run the model.
 
-For instance, `observe y <- Normal(loc=mu, scale=sigma)` names a distribution and an observation. Its QIEC
+For instance, `observe y <- Normal(loc=mu, scale=sigma)` specifies a distribution and an observation. Its QIEC
 term evaluates the density at `y` and asks the `score` instance to add the log weight. The
 [reference machine](qiec.md#reference-evaluator) (the library's interpreter for QIEC), the
 [compiled runtime](../guides/dsl-overview.md#compilation-pipeline) (its PyTorch implementation),
@@ -541,13 +541,13 @@ is a module of its own, `<!-- compile: qiec -->` lowers a block through QIEC as 
 `<!-- python: skip -->` excludes a Python block. A QVR block that cannot be any of these is
 marked `<!-- compile: false, because REASON -->`, and the gate refuses the marker without a
 reason. The ```` ```qvr example ```` fences of a `.qvr.md` page run as its tests. A diagnostic
-names the document's line. A change to a documented behavior thus changes its documentation in
+reports the document's line. A change to a documented behavior thus changes its documentation in
 the same commit.
 
 ## Commits and pull requests
 
 Commit messages follow the conventional form `type(scope): summary`. The type is one of `feat`,
-`fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `build`, or `ci`, and the scope names a module
+`fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `build`, or `ci`, and the scope is the name of a module
 or package (`inference`, `continuous`, `transpile`, `dsl`). Work on a branch and open a pull
 request against `main`.
 

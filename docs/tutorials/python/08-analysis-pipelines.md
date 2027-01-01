@@ -13,7 +13,7 @@ ordinal, categorical, and mixture regressions. Their fitted draws are
 used first to compare predictions by PSIS-LOO and then to run a
 posterior predictive check.
 
-The main objects:
+The main objects are these:
 
 - `fit` parses the formula against a dataframe, compiles it to a [`MonadicProgram`](../../api/continuous/programs.md), and runs the No-U-Turn Sampler (NUTS), Hamiltonian Monte Carlo (HMC), or stochastic variational inference (SVI). It returns a [`BayesianFit`](../../api/formulas/fit.md).
 - The posterior of a fit is an `MCMCResult` for NUTS and HMC, whose samples have shape `(chain, draw)` for each site, or a fitted [`Guide`](../../api/inference/guide.md) for SVI.
@@ -73,7 +73,7 @@ A [`BayesianFit`](../../api/formulas/fit.md) has these fields:
 | `.posterior` | An `MCMCResult` (NUTS or HMC) or a [`Guide`](../../api/inference/guide.md) (SVI). |
 | `.observations` | The observations dict used for inference: response values, [data inputs](../../guides/inference-foundations.md#host-data-per-row-covariates-and-index-arrays), and group indices. |
 
-The QVR program that the formula compiled to:
+Print the QVR program that the formula compiled to:
 
 ```python
 print(result.qvr_source)
@@ -138,21 +138,21 @@ future_response = result.posterior_predict(new_data=future, num_samples=20, seed
 assert future_mean.shape == future_response.shape == (1, 20, 3)
 ```
 
-The first result contains expected responses; the second adds response noise.
-`posterior_linpred` instead exposes the linear predictor, with
-`transform=True` for its inverse-link value. New rows reuse fitted transforms
+The first result contains expected responses, and the second adds response noise.
+`posterior_linpred` returns the linear predictor instead, or its inverse-link
+value with `transform=True`. New rows reuse the fitted transforms
 and contrasts. Grouped models accept fitted group levels in any row order.
 New or missing group identities require `allow_new_levels=True`;
 `sample_new_levels` selects joint donor or fitted Gaussian/LKJ effects.
 `re_formula="~0"` excludes varying effects by setting them to zero.
-Responses and likelihood weights are unnecessary; offsets, exposures,
-auxiliary predictors, and per-row trials still require
+The new frame needs no response or likelihood-weight column, but offsets,
+exposures, auxiliary predictors, and per-row trials still require
 their columns. The [new-row guide](../../guides/analysis-data-and-formulas.md#predictions-on-new-rows)
 gives a grouped distributional example and the neural-input contract.
 
 ## Random effects: hierarchical model under SVI
 
-Eight groups, each with its own intercept offset, and twelve rows per group:
+Simulate eight groups, each with its own intercept offset, and twelve rows per group:
 
 ```python
 torch.manual_seed(0)
@@ -229,13 +229,13 @@ sigma_g_Intercept    (true 0.60): 0.653 ± 0.040
 sigma                (true 0.40): 0.418 ± 0.032
 ```
 
-The intercept is about 0.5 above its true value, far more than its reported spread of 0.04. The eight simulated offsets `alpha` have mean 0.53, and the data identify only the sum of the intercept and the mean offset, $1.5 + 0.53 \approx 2.03$, which is what the fit recovers. The spread of 0.04 may still be too small, since a mean-field guide ignores the posterior correlation between the intercept and the offsets and tends to understate uncertainty [@blei2017variational]. For a richer approximation pass `guide=AutoMultivariateNormalGuide`, and for sampling use `method="nuts"` and check its diagnostics.
+The intercept is about 0.5 above its true value, far more than its reported spread of 0.04. The eight simulated offsets `alpha` have mean 0.53, and the data identify only the sum of the intercept and the mean offset, $1.5 + 0.53 \approx 2.03$, which the fit recovers. The spread of 0.04 may still be too small, since a mean-field guide ignores the posterior correlation between the intercept and the offsets and tends to understate uncertainty [@blei2017variational]. For a richer approximation pass `guide=AutoMultivariateNormalGuide`, and for sampling use `method="nuts"` and check its diagnostics.
 
 ### Options: `method`, `guide`, `reparameterize`
 
-- **`method="nuts" | "hmc" | "svi"`**. The default, `"nuts"`, samples the posterior with the No-U-Turn Sampler and returns an `MCMCResult`. `"svi"` fits a [`Guide`](../../api/inference/guide.md) by optimization, which can be faster on large models. Both need diagnostics.
-- **`guide=Cls`** (SVI only). The default is [`AutoNormalGuide`](../../api/inference/guide.md), a mean-field Normal. The alternatives include `AutoMultivariateNormalGuide` (full covariance), `AutoLowRankMultivariateNormalGuide` (memory $O(D \cdot \mathit{rank})$), `AutoLaplaceApproximation` (a Normal at the MAP), and `AutoIAFGuide` (an inverse autoregressive flow), described in [QVR chapter 6](../qvr/06-inference-zoo.md#step-2-which-variational-guide). Pass the class, not an instance: `fit(..., guide=AutoMultivariateNormalGuide)`.
-- **`reparameterize="noncentered" | "centered"`**. [`fit`](../../api/formulas/fit.md) and [`formula_to_qvr`](../../api/formulas/compile.md) pass it to the formula compiler, and `result.qvr_source` shows the program it produced.
+- `method="nuts" | "hmc" | "svi"`: the default, `"nuts"`, samples the posterior with the No-U-Turn Sampler and returns an `MCMCResult`. `"svi"` fits a [`Guide`](../../api/inference/guide.md) by optimization, which can be faster on large models. Both need diagnostics.
+- `guide=Cls` (SVI only): the default is [`AutoNormalGuide`](../../api/inference/guide.md), a mean-field Normal. The alternatives include `AutoMultivariateNormalGuide` (full covariance), `AutoLowRankMultivariateNormalGuide` (memory $O(D \cdot \mathit{rank})$), `AutoLaplaceApproximation` (a Normal at the MAP), and `AutoIAFGuide` (an inverse autoregressive flow), described in [QVR chapter 6](../qvr/06-inference-zoo.md#step-2-which-variational-guide). Pass the class, not an instance: `fit(..., guide=AutoMultivariateNormalGuide)`.
+- `reparameterize="noncentered" | "centered"`: [`fit`](../../api/formulas/fit.md) and [`formula_to_qvr`](../../api/formulas/compile.md) pass it to the formula compiler, and `result.qvr_source` shows the program it produced.
 
 ## Ordinal responses with thresholds for each rater
 
@@ -291,7 +291,7 @@ The optimizer updates the module's parameters together with the program's and th
 
 ## Unordered choices with varying effects
 
-Encode the alternatives of an unordered response as consecutive integers starting at zero. Three choices with an intercept for each participant:
+Encode the alternatives of an unordered response as consecutive integers starting at zero. The example has three choices and an intercept for each participant:
 
 ```python
 rng = np.random.default_rng(4)

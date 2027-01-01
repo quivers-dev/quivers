@@ -62,7 +62,7 @@ export deduction signature English
 ```
 
 A *deduction signature* declares atoms and rules, but no lexicon and no header, so it is a core
-other deductions extend, not a grammar that parses. `C.Categorial`, which `C.Application`
+that other deductions extend and does not parse by itself. `C.Categorial`, which `C.Application`
 extends, declares the sentence category `S`, the slashes, and the chart item: categories are
 written result first, so `Fwd(X, Y)` is $X/Y$, which takes a `Y` on its right, and `Bwd(X, Y)` is
 $X\backslash Y$, which takes a `Y` on its left, and an item `span(i, j, X)` says that the words
@@ -101,7 +101,7 @@ export lexicon Verbal for English
 A `lexicon L for S` module holds entries whose categories are built from the atoms of `S`: each
 entry is a word, its category, and its meaning, an atom the module's `atoms` line declares. The
 determiner *the* is $NP/N$, and the transitive verb *sees* is $(S\backslash NP)/NP$, so it takes
-its object on the right and then its subject on the left. A lexicon names its signature, so an
+its object on the right and then its subject on the left. A lexicon declares its signature, so an
 entry whose category uses an atom `English` lacks is refused, and a grammar may take a lexicon
 only if it extends the lexicon's signature. Each lexicon module is thus written apart from the
 grammars that use it, and one grammar may take several.
@@ -193,7 +193,7 @@ test "generic code reads the items of both grammars" =
     expect both_grammars_read()
 ```
 
-Each deduction states its parts on its body lines: `extends` names the signatures whose atoms and
+Each deduction states its parts on its body lines: `extends` lists the signatures whose atoms and
 rules it takes, and `lexicon Nominal, Verbal` the lexicon modules whose entries it takes. `Small`
 is the core with the two lexicons, and parses by application alone. `Grammar` also extends
 `C.HarmonicComposition`, whose rules are *schemata*: a schema is a family of rules indexed by
@@ -212,7 +212,7 @@ coordinates two constituents of one category into one of the same category. One 
 entries, and every instance reads the one meaning `and_c`
 ([polymorphic entries](../../reference/qvr/lexical-entries.md#polymorphic-entries)).
 
-A deduction made of parts is interpreted away before anything runs: the reference machine, the
+The composition of a deduction from parts is resolved before anything runs: the reference machine, the
 compiled runtime, and the transpile targets run the one deduction whose atoms, rules, and entries
 are those of its parts, in order. Parts are identified by where they are declared, so `English`,
 reached by both deductions and by both lexicons, contributes its atoms and rules once, and two
@@ -245,8 +245,8 @@ The tests of `fragment/grammar.qvr` state the counts exactly. The first three co
 two derivations each, though each has one reading. In *Kim sleeps and Sandy sleeps*, *and* may coordinate
 the two sentences, or *and Sandy sleeps*, an $S\backslash S$, may compose by $B_<$ with *sleeps*
 into an $S\backslash NP$ that then takes *Kim*; both derivations give one meaning. This is the
-*spurious ambiguity* of a grammar with composition [@eisner1996efficient], and counting
-derivations is how a test catches it. *Kim sees the dog and Sandy* has one derivation, since the
+*spurious ambiguity* of a grammar with composition [@eisner1996efficient], and a test
+catches it by counting derivations. *Kim sees the dog and Sandy* has one derivation, since the
 derivation through $B_>$ builds the verb phrase *sees the dog* before *and Sandy* could join
 *the dog*. Run the tests from the package's directory:
 

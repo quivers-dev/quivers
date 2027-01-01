@@ -16,7 +16,7 @@ $\mathbb Q \cup \{-\infty, +\infty\}$. `Int` and
 
 The machine's rules do not mention the domain: every rule that computes a number does so by a
 tensor operation. Write $\llbracket e \rrbracket_D$ for the value a computation $e$ returns in
-domain $D$. For each tensor operation $f$ the exact domain does one of two things:
+domain $D$. For each tensor operation $f$ the exact domain has two cases:
 
 - when defined, the following operations act on rational entries without rounding:
   the field operations, negation and absolute value, comparisons, `floor`, `ceil`, `trunc` and
@@ -90,7 +90,7 @@ expressions evaluated on the host:
   whose binding states no type cannot be read this way, and the term errs.
 
 Name resolution is by scope: a binding shadows a constructor of the same name. Checking an argument
-against its parameter type is what gives a type to the terms that carry none: an integer passed to
+against its parameter type gives a type to the terms that carry none: an integer passed to
 a `Real` is that real, and a constructor of a family with parameters takes the instance its
 parameter expects. A constructor of a parameterized family with no expected type is an error.
 
@@ -175,7 +175,7 @@ A mutant is the module with one change to its code
 ([`mutants_of`][quivers.testing.mutation.mutants_of]): a deduction rule or top-level rule removed,
 a lexical entry removed or given another entry's category, or a literal replaced. Its tests are
 unchanged. The tests *kill* a mutant when one of them fails or errs on it, and the mutant is
-*invalid* when the compiler rejects it. A surviving mutant shows one of two things: the suite
+*invalid* when the compiler rejects it. A surviving mutant has one of two explanations: the suite
 accepts a module that differs from the original in a rule, entry, or constant, so it does not pin
 that part's behavior, or the mutant is equivalent to the original, which is undecidable in general
 and is left to the reader of the report. A suite with no survivors over a module's rule set rejects

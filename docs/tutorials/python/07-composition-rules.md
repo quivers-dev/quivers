@@ -71,7 +71,7 @@ Every built-in instance is an `Algebra`, and the semirings among them are also o
 
 ## Rules below `Algebra` {#building-a-semigroupoid}
 
-`material_implication()` returns a `CustomMagmoid` whose $\otimes$ is the Reichenbach implication $a \to b = 1 - a + ab$ [@baczynski2008fuzzy] and whose $\oplus$ is the product. This $\otimes$ has the left identity 1, since $1 \to b = b$, but no two-sided identity, which is why the rule is not an `Algebra`. It is also not associative: with $a = b = c = 0.5$, $(a \to b) \to c = 0.625$ and $a \to (b \to c) = 0.875$. It is thus a `Magmoid`, and composites under it must keep their bracketing.
+`material_implication()` returns a `CustomMagmoid` whose $\otimes$ is the Reichenbach implication $a \to b = 1 - a + ab$ [@baczynski2008fuzzy] and whose $\oplus$ is the product. This $\otimes$ has the left identity 1, since $1 \to b = b$, but no two-sided identity, so the rule is not an `Algebra`. It is also not associative: with $a = b = c = 0.5$, $(a \to b) \to c = 0.625$ and $a \to (b \to c) = 0.875$. It is thus a `Magmoid`, and composites under it must keep their bracketing.
 
 ```python
 import torch

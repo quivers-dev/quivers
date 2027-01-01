@@ -120,7 +120,7 @@ $$
 (r \boxtimes s)((x_1, x_2), (y_1, y_2)) = r(x_1, y_1) \otimes s(x_2, y_2).
 $$
 
-Given the semiring laws, commutativity of $\otimes$ is what makes $\boxtimes$ a functor, that is, what makes
+Given the semiring laws, commutativity of $\otimes$ makes $\boxtimes$ a functor, that is, it gives
 $(r ; r') \boxtimes (s ; s') = (r \boxtimes s) ; (r' \boxtimes s')$.
 
 If $\mathcal V$ is not a semiring, the formula above still defines a composite, and the runtime
@@ -187,7 +187,7 @@ A subprobability kernel has $k(s, T) \le 1$ for every $s$.
 
 Staton shows that s-finite kernels compose by the same integral as Markov kernels, that this
 composition is associative, and that iterated integrals against s-finite kernels may be taken in
-either order [@staton2017commutative]. The last fact is what makes two independent `sample` or
+either order [@staton2017commutative]. The last fact makes two independent `sample` or
 `score` steps of a program commute. Kernels whose weight $\exp(w)$ comes from an unbounded
 `score` expression $w$ are s-finite but in general not finite, which is why the finite kernels
 alone do not suffice [@staton2017commutative]. Staton conjectures that s-finite kernels are not

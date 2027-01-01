@@ -629,7 +629,7 @@ The walk of the IR, the use of `FAMILY_META`, and the dispatch on predicates are
 4. **The same interface for every target.** Every renderer reads the same `FAMILY_META`, the same output of
    `Lower`, and the same helpers of `RendererBase`.
 5. **Unsupported constructs.** If a target cannot represent a construct, the
-   renderer raises `UnsupportedConstruct` and names the construct's kind.
+   renderer raises `UnsupportedConstruct` and reports the construct's kind.
 
 A renderer that breaks one of these either produces a schema that the structural tests reject, fails the
 `Renderer` protocol, or raises `UnsupportedConstruct`.

@@ -18,7 +18,7 @@ This is [Siegel's repeated-median regression](https://doi.org/10.1093/biomet/69.
 
 ## Axis arguments
 
-An axis is a named static argument, `axis=k`, whose value is an integer literal or a static `Nat` binder. A negative `k` counts from the last axis, so on a tensor of rank $r$ the axes $k$ and $k - r$ are the same axis. The checker stores the negative form in the checked term, which keeps the axis in place when the compiled runtime adds leading axes for runs or positions, and it makes `sum(x, axis=0)` and `sum(x, axis=-3)` one term with one content hash on a rank-3 `x`. Without `axis`, a builtin acts on the last axis; a call that names no axis keeps the term it has always had, so the reductions and scans that existed before keep their content hashes.
+An axis is a named static argument, `axis=k`, whose value is an integer literal or a static `Nat` binder. A negative `k` counts from the last axis, so on a tensor of rank $r$ the axes $k$ and $k - r$ are the same axis. The checker stores the negative form in the checked term, which keeps the axis in place when the compiled runtime adds leading axes for runs or positions, and it makes `sum(x, axis=0)` and `sum(x, axis=-3)` one term with one content hash on a rank-3 `x`. Without `axis`, a builtin acts on the last axis; a call that gives no axis checks to the builtin's own term, which has no axis argument, and so has that term's content hash.
 
 An axis outside the operand's rank is refused when the module is checked, with the code `kernel:<builtin>:axis`.
 
@@ -196,4 +196,4 @@ A target renders a builtin only if its library computes the same value on batche
 
 ## Extending the catalogue
 
-The axis builtins are the catalogue module `quivers.qiec.kernels.axis`, read through the registry ([`TENSOR_KERNELS`][quivers.qiec.kernels.TENSOR_KERNELS]) like the [dense linear-algebra builtins](linear-algebra.md#extending-the-catalogue). A builtin that already had a term of its own (`sum`, `cumsum`, `sort`, `softmax` and the rest) reaches its axis form through an internal kernel of the same family, named `<builtin>_axis`, which the checker selects when the call names an axis.
+The axis builtins are the catalogue module `quivers.qiec.kernels.axis`, read through the registry ([`TENSOR_KERNELS`][quivers.qiec.kernels.TENSOR_KERNELS]) like the [dense linear-algebra builtins](linear-algebra.md#extending-the-catalogue). A builtin that has a term of its own (`sum`, `cumsum`, `sort`, `softmax` and the rest) reaches its axis form through an internal kernel of the same family, named `<builtin>_axis`, which the checker selects when the call gives an axis.

@@ -12,7 +12,7 @@ target spellings of qualified names are injective. The
 A hole $h$ with signature $S_h$ is a module identity of its own, written $?h$. A module $m$ that
 imports $h$ resolves $h.x$ to the symbol $(?h, x)$ exactly as it resolves a functor parameter's
 items, through the interface of $S_h$. Unlike a functor parameter, $?h$ belongs to no functor:
-every module of the graph that imports $h$ names the same identity, so a value of $h$'s abstract
+every module of the graph that imports $h$ refers to the same identity, so a value of $h$'s abstract
 family that one module produces is the value another module expects.
 
 The *needs* of a module are the least sets with

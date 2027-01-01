@@ -49,9 +49,9 @@ closed productions. Productions of one level must chain the same way. A quotatio
 reading of the sort it is checked at:
 
 - with no reading, the reader reads again with every pair of unrelated levels nestable; a reading
-  found then nests two productions with no precedence relation, and the refusal names both, with
+  found then nests two productions with no precedence relation, and the refusal reports both, with
   their notations and their modules;
-- with two readings, the refusal names the productions at the outermost point where they differ.
+- with two readings, the refusal reports the productions at the outermost point where they differ.
 
 ## 3. Hygiene by sets of scopes
 

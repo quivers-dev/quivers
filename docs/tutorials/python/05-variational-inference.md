@@ -58,7 +58,7 @@ from quivers.inference import (
 
 ## Building a model
 
-A latent `z` with a Normal prior and an observation `y` with a Normal likelihood given `z`:
+The model has a latent `z` with a Normal prior and an observation `y` with a Normal likelihood given `z`:
 
 ```python
 Unit = FinSet(name="Unit", cardinality=1)

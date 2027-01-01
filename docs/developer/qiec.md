@@ -44,8 +44,8 @@ and the result is held to the deterministic serialization contract of the Python
 ### Parameter stages
 
 Program and computation headers share a static telescope and a runtime value
-telescope. For programs, object and morphism parameters live in `[...]`, while
-typed external tensors and scalar hyperparameters live in `(...)`. Elaboration
+telescope. For programs, object and morphism parameters are written in `[...]`, while
+typed external tensors and scalar hyperparameters are written in `(...)`. Elaboration
 places the former in the static context and the latter in the entry's checked
 value parameters, using the same core representation as `define`.
 
@@ -146,7 +146,7 @@ The core checks every structure declaration with its module:
 - identities are distinct and derive from the declaring module, the kind, the
   name, and the occurrence;
 - exports are numbered in order from zero, and only exports carry an order;
-- every reference names a structure declaration of the module;
+- every reference refers to a structure declaration of the module;
 - a record's field labels are distinct, a mapping's keys are distinct and
   sorted, reals are finite, and every name is a single non-blank token.
 
@@ -364,7 +364,7 @@ Every digest is domain-separated by the hash format
 [`CONTENT_HASH_FORMAT`][quivers.qiec.content_hash.CONTENT_HASH_FORMAT] and the
 ABI identifier [`QIEC_ABI`][quivers.qiec.identifiers.QIEC_ABI], never by the
 source grammar. A change of surface syntax that elaborates to the same core
-thus keeps every hash, which is what lets the migration hash gate require
+thus keeps every hash, so the migration hash gate can require
 every syntactic hop to preserve the hash of every declaration it rewrites. A
 change to the core's ABI changes every hash at once; it also changes
 the ABI identifier. A stored artifact is read only by the core identified
@@ -466,7 +466,7 @@ runtime can be checked. Here and below, the *compiled runtime* is the PyTorch im
 module (`Program`, `MonadicProgram`), used for gradients, stochastic variational inference (SVI), and Markov chain Monte Carlo (MCMC).
 
 The LKJ parameters leave the draw's size open. The reference backend takes it from
-the constructed type's event extents. A `Transformed` chain names its transforms in
+the constructed type's event extents. A `Transformed` chain lists its transforms in
 a comma-separated string over `exp`, `log`,
 `sigmoid`, `logit`, `softplus`, `tanh`, and `neg`, applied from left to right.
 
@@ -594,46 +594,46 @@ of them records a new graph, and a graph never sees a layout it was not recorded
 
 Recording keeps the meaning of the eager run as follows:
 
-- **Reads become guards.** Every time Python reads a tensor's data (a `bool`, an `item`, a
+- Reads become guards. Every time Python reads a tensor's data (a `bool`, an `item`, a
   validator's `all()`), the recorded answer becomes a check of the replay. A key keeps one graph
   per path its runs take through these reads. When a check fails, the run takes another path:
   the generator states and the grad mode are restored, and the graph of that path is replayed, or
   recorded when the key has none. A key keeps at most four paths; a fifth replaces the one run
   least recently, so a recorded run is never run eagerly. A branch on data thus takes the path
   the values choose.
-- **Errors are the run's own.** When a replayed call raises, every read the run made before
+- Errors are the run's own. When a replayed call raises, every read the run made before
   that call is compared with the recorded one. If all agree, the run reaches the call with the
   same values, and its error is raised as it is, in the grad mode the call began in. If one
   differs, the run takes another path, as above.
-- **Updates of outside memory come last.** The checks run before the first update of memory the
+- Updates of outside memory come last. The checks run before the first update of memory the
   graph did not make, such as an argument or a module's buffer, so a run on another path stops
   before making it. A function that reads tensor data after such an update is not recorded.
-- **Draws stay effects.** A call that consumes random numbers is always replayed, against the
+- Draws stay effects. A call that consumes random numbers is always replayed, against the
   generator it used when recorded, and is never folded or reused.
-- **Constants are held by reference.** A tensor the function reads but does not receive, such as a
+- Constants are held by reference. A tensor the function reads but does not receive, such as a
   module's buffer, is read at replay time. Calls whose operands are all constants are folded once,
   and an in-place update of a folded constant is replayed rather than kept stale.
-- **Unchanged arguments keep their lines.** A line that depends only on arguments that carry no
+- Unchanged arguments keep their lines. A line that depends only on arguments that carry no
   gradient and that the function never writes, and on folded constants, is recomputed only when
   such an argument is a different tensor or its version counter has moved. A covariance's Cholesky
   factor, for instance, is computed once while the covariance stays the same tensor. A buffer such
   lines allocate and fill in place, such as a family's packed parameters, is reused with them when
   no other line updates it or reads it before its last update.
-- **Exact identities read their operand.** Subtracting a positive zero, and multiplying or
+- Exact identities read their operand. Subtracting a positive zero, and multiplying or
   dividing by one, return the other operand exactly, negative zero and NaN included, so the
   replay reads the operand instead, unless a later update writes either. Adding zero is kept:
   `-0.0 + 0.0` is `+0.0`. A view, reshape, expansion, or permutation to the operand's own shape,
   strides, and offset is an identity too, and graphs of the operations beneath transforms drop
   these identities in the same way.
-- **Repeated calls are made once.** A call without effects that the run makes again on the same
+- Repeated calls are made once. A call without effects that the run makes again on the same
   values reads the first result. An update of memory the run did not make, or a change of autograd
   state, ends the sharing for every call; an update of memory the run made ends it for the calls
   that read that memory. Returned results are never shared, so the replay returns distinct
   tensors wherever the run did.
-- **Settled checks are not repeated.** A constraint check whose answer the recorded calls already
+- Settled checks are not repeated. A constraint check whose answer the recorded calls already
   imply, such as the lower-triangular check of a Cholesky factor that the factorization produced,
   is recorded as settled rather than replayed.
-- **Opaque calls stay whole.** A custom `torch.autograd.Function`, and any call wrapped in
+- Opaque calls stay whole. A custom `torch.autograd.Function`, and any call wrapped in
   `opaque_call`, is recorded as one call, so its backward is the one it defines.
 
 The replay performs the same operations as the eager run in the same order, so the log joint and its
@@ -646,7 +646,7 @@ that converts tensors to NumPy, holds tensors inside a tuple subclass, or runs u
 Many positions are scored by replaying the plan once on values that carry a position axis. The axis
 is part of a value's type rather than of its shape: the replay runs under `torch.func.vmap`, so every
 layout rule of a step, a plate, or a distribution reads one run's shape, and two axes of equal length
-are never confused. `quivers._positions` states the three things a computation may do that have no
+are never confused. `quivers._positions` states the three operations a computation may perform that have no
 meaning for many positions at once. A check that refuses a position goes through `reject_unless`, or
 `demand` when a failure is a defect, and marks the failing positions. An iteration or a branch over a
 whole array asks `everywhere`, `anywhere`, or `largest`. A routine that selects entries by value is
@@ -657,7 +657,7 @@ Torch's own validators and factorizations are read per position through a
 [`TorchFunctionMode`](https://docs.pytorch.org/docs/stable/torch.overrides.html), which depends on
 how torch asks their questions. Once per process the module checks that on positions of which some
 are refused and some are not, and a torch that asks differently raises an `UnreadRefusalError` that
-names its version. The same error stops an evaluation that torch refuses as a whole when no value the
+reports its version. The same error stops an evaluation that torch refuses as a whole when no value the
 positions share accounts for it, so one refused position never decides for another.
 
 #### Calls between programs
@@ -932,7 +932,7 @@ arguments to the observation rows and sums the weights back into the groups. A p
 is its [row-major](https://en.wikipedia.org/wiki/Row-_and_column-major_order) flattening, with the
 last factor varying fastest.
 
-A nested block's group must be one of two things. It may be the enclosing group's extent,
+A nested block's group takes one of two forms. It may be the enclosing group's extent,
 identified with it position by position. Or it may be a product with the enclosing axis as a
 factor. In that case the marginals at each position are summed by segment onto the enclosing
 positions, and the arguments shaped by the enclosing group are gathered by that projection.
@@ -1010,7 +1010,7 @@ A head may also be a learned scalar of its own (a `GP`'s length scale and amplit
 inputs `<m>_param_<parameter>` with the role `weight`) or the conditioning value itself (a `GP`'s
 locations). A family whose required parameters are integer or boolean structure, such as the
 coordinates of `GaussianMarkov` or `SarSeries`, has no learned kernel: a bare `~ GaussianMarkov`
-kernel is refused with a diagnostic naming the structure, which the draw supplies as arguments.
+kernel is refused with a diagnostic that reports the structure, which the draw supplies as arguments.
 A kernel over a product of finite objects reads one table row per tuple of elements, in
 row-major order.
 
@@ -1024,7 +1024,7 @@ and tables stay inputs of the caller under the callee's name and role.
 #### Scans
 
 A [`scan`](../reference/qvr/probabilistic-programs.md#scans) in a chain,
-`let h <- sample tok_embed >> scan(cell)`, expands to two things. The first is a step program
+`let h <- sample tok_embed >> scan(cell)`, expands to two parts. The first is a step program
 `<cell>.scan_step(x_t, h_prev)`, which draws the chain's elements before the scan at one
 position's entry and applies the cell to the result and the previous state. The second is
 `let h = scan(<step>, xs)` over the chain's input. The scanned input is a sequence with one entry

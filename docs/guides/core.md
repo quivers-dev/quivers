@@ -185,7 +185,7 @@ The [Łukasiewicz t-norm](https://en.wikipedia.org/wiki/T-norm) is
 $a \otimes b = \max(a + b - 1, 0)$, so two weak premises can combine to a score of
 zero. The reduction is the bounded sum $\min(1, \sum_i x_i)$, $\bigwedge$ is the
 minimum, and $\neg a = 1 - a$. With these operations $[0, 1]$ is the standard
-[MV-algebra](https://en.wikipedia.org/wiki/MV-algebra), which names the class. The t-norm does not
+[MV-algebra](https://en.wikipedia.org/wiki/MV-algebra), which gives the class its name. The t-norm does not
 distribute over the bounded sum, so composition under this instance is not associative in general.
 
 ### GodelAlgebra

@@ -137,8 +137,8 @@ content gives it, so moving data into the package's `[data]` table keeps every c
 a clause whose entry the manifest does not declare, that `qvr.lock` does not pin as the manifest
 declares it, or whose `qvr.lock` pin differs from the one `qvr.experiments.lock` records; after
 `qvr lock` pins changed data, `qvr experiment lock --update` accepts the new pin. Running refuses
-content that no longer has its pin. A run's record names the entry beside the data's location, its
-portable inputs pin the files the content is read from, and an exported crate carries the content.
+content that no longer has its pin. A run's record gives the entry beside the data's location, its
+portable inputs pin the files the content is read from, and an exported crate contains the content.
 
 ### Layers snapshots
 
@@ -220,7 +220,7 @@ region and computes Tenure at that token.
 
 An experiment's `let` bindings can read its `data`, `fix`, and `sweep` inputs and
 any earlier `let` bindings. Use `=` for a value expression and `<-` to bind the
-result of a computation. A binding that names a parameter of the entry must
+result of a computation. A binding with the name of a parameter of the entry must
 have that parameter's type. A computation in a binding must have an empty
 residual effect row.
 
@@ -322,13 +322,13 @@ and so are experiments that read one another.
 
 An upstream may be an experiment of another module. `data recordings <- experiment
 Study.recordings` reads the experiment `recordings` of the module the reader imports as `Study`,
-and with `import studies.example.study` and no alias, `studies.example.study.recordings` names
+and with `import studies.example.study` and no alias, `studies.example.study.recordings` refers to
 the same experiment. The upstream is planned at its own file, exactly as `qvr experiment run
 studies/example/study.qvr:recordings` plans it: its points have the same hashes, so the reader
 reads the records that run stored; its data clauses, including `dependency` clauses, resolve
 against its own file and package; and `qvr experiment lock` writes its pins to its own module's
 lockfile. An experiment is identified by its module and its name, so the reader may declare an
-experiment `recordings` of its own. A qualifier that names no import, an import of a hole (whose
+experiment `recordings` of its own. A qualifier that matches no import, an import of a hole (whose
 module a link chooses, and which declares no experiments), and a module without the experiment
 are refused at the clause.
 
@@ -362,7 +362,7 @@ experiment echoed
 Running an experiment reads its upstream's stored records, and runs the upstream first when a
 record is absent; `qvr experiment run` prints each upstream point it reads, with whether it was
 stored or computed. The upstream point's hash enters the reading point's hash, so a change
-anywhere upstream runs the reading point again, and its record names each upstream point and
+anywhere upstream runs the reading point again, and its record lists each upstream point and
 record it read, with the module that declares it.
 
 ## Inference methods
@@ -423,7 +423,7 @@ the gradient-mapping norm, and the number of exact zeros of each site; the
 [Proximal MAP page](../../api/inference/proximal.md) gives the algorithm.
 
 `abc`, `abc_smc`, and `synthetic_likelihood` never evaluate the likelihood. They simulate the
-program and compare simulated data with the data through *summaries*: `summary` names the
+program and compare simulated data with the data through *summaries*: `summary` lists the
 program's `report` bindings that compute them, separated by commas, as in
 `summary = "ybar, spread"`, and an empty or missing `summary` is refused. `distance` is one of
 `"euclidean"`, `"l1"`, `"scaled"`, and `"mahalanobis"`. The ABC records hold the tolerance,
@@ -486,7 +486,7 @@ reported under its label, an item of an unlabelled return under its name, and a 
 parameter under its own name is not reported again. Reports are selected as sites are: by
 `select=mean(gap)` in an upstream clause, and by `summary.gap.mean` or `quantile.gap.95` in a
 [literate document](#literate-documents). A reported value must be a number or a tensor of
-numbers, and a return label that names a site is refused. The reported names enter the point
+numbers, and a return label that is the name of a site is refused. The reported names enter the point
 hash.
 
 ## Sweeps
@@ -560,7 +560,7 @@ Each holds the log evidence of every point, the log Bayes factor of each model a
 and the posterior probabilities $p(m_k \mid y) \propto \pi_k\, p(y \mid m_k)$ for the prior
 probabilities `prior` (uniform by default, normalized when given).
 
-`units = U` names a second sweep whose arms are the units of a group study, subjects or
+`units = U` selects a second sweep whose arms are the units of a group study, subjects or
 sessions, each with its own data. With $L_{nk} = \log p(y_n \mid m_k)$, the fixed-effects group
 evidence of model $k$ is $\sum_n L_{nk}$, and the comparison adds random-effects Bayesian model
 selection: each unit's model is drawn from frequencies $r \sim \mathrm{Dirichlet}(\alpha_0)$, with
@@ -735,7 +735,7 @@ A `{qvr-result}` fence selects one observable of one immutable run. A
 request gives the experiment, all zero-based sweep coordinates (or `[]`
 for a singleton), the `run.record` digest from `qvr experiment run --json`,
 and a selector. Give the module path relative to the document when the
-experiment lives in another file. In a `.qvr.md` module, an omitted path
+experiment is in another file. In a `.qvr.md` module, an omitted path
 selects the document’s own experiment.
 
 ~~~markdown

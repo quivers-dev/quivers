@@ -2,7 +2,7 @@
 
 A morphism's algebra gives the operations used to compose it. Converting
 from $\mathcal V$ to $\mathcal W$ changes both its entries and the algebra
-under which it composes. The two conversion classes live in
+under which it composes. The two conversion classes are in
 [`quivers.core`](../../api/core/transformations.md).
 
 - A `CarrierMap` applies $\varphi : \mathcal V \to \mathcal W$ to each
@@ -42,7 +42,7 @@ from quivers.core.morphism_transformations import (
 )
 ```
 
-Entrywise maps that take no arguments:
+The entrywise maps below take no arguments:
 
 | Name | `.source` | `.target` | What `apply` does to each entry |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Entrywise maps that take no arguments:
 | `COUNTING_FROM_REAL` | `Real` | `Counting` | Clamps below at zero and rounds down. |
 | `COUNTING_TO_REAL` | `Counting` | `Real` | Converts it to a float. |
 
-Morphism transformations, each built from one argument:
+Each morphism transformation below is built from one argument:
 
 | Constructor | Argument | `.source` | `.target` |
 |---|---|---|---|

@@ -10,7 +10,7 @@ A computation's *effect row* identifies the instances it can request.
 ## Declare an interface
 
 `left` and `right` below are two integer state cells. Both accept the requests `get` and `put`,
-but a request names its instance, so the row of `exchange` records two separate state
+but a request specifies its instance, so the row of `exchange` records two separate state
 dependencies:
 
 <!-- compile: qiec -->
@@ -30,8 +30,8 @@ define exchange(next : Int) : Int !{left, right} =
 
 Square brackets bind static parameters of the interface or of an operation. An operation's
 argument types precede `->`. An operation with no arguments may be written `Unit -> T` or in the
-nullary form the grammar admits. A request always names its instance, as in
-`perform left.get()`, and this is what keeps `left` and `right` apart in the row.
+nullary form the grammar admits. A request always specifies its instance, as in
+`perform left.get()`, which keeps `left` and `right` apart in the row.
 
 The static arguments select an applied interface, while the operation's value
 arguments are given when a request runs. Programs, computations, and
@@ -276,7 +276,7 @@ though the inner name shadows the outer.
 
 A `scoped_operation` is a scoped operation in the sense of hefty algebras
 [@poulsen2023hefty]: a computation argument and an elaboration into an algebraic
-handler. It names a checked authored handler, the effect instance
+handler. It specifies a checked authored handler, the effect instance
 it handles, and the closed row of its inline computation argument. At a use,
 brackets list the local scalar values the body may read, and parentheses pass
 values to the handler. The result row retains the other declared instances.
@@ -492,7 +492,7 @@ module is not edited. A module can install a handler only for an instance it can
 cannot intercept another module's instance that module does not export.
 
 Instances are named apart from a module's other declarations. Where a `handle`, a row entry, or a
-`perform` names an instance, the name is read only among instances: a module that exports a
+`perform` refers to an instance, the name is read only among instances: a module that exports a
 computation called `score` still handles, performs on, and lists in its rows the `score` instance
 its programs score on, and so does every module that imports it.
 
@@ -599,7 +599,7 @@ never as checked, and `qvr check` and `qvr test` report it with its location and
 compile time by the same rule with the finite method, and an `assumed` interchange is reported as a
 `note[assumed-effect-interchange]`. The
 marker never weakens a check: a law the method decides is decided whether or not it is marked, and
-refused when an installed handler refutes it. The refusal of an unmarked law names the remedy.
+refused when an installed handler refutes it. The refusal of an unmarked law states the remedy.
 
 A handler generic in its static parameters, `handler reading[A : Type, B : Type] for Reader[A] :
 B -> B`, is held to a law at the instantiation every installation for the instance runs. Its
@@ -636,7 +636,7 @@ computation, and a clause that resumes once per entry of a tensor becomes the te
 Where the branches of an `if` change a handler's parameters, the changed values become conditional
 values.
 
-A computation keeps its handlers, and the diagnostic names the handler and the clause, when
+A computation keeps its handlers, and the diagnostic reports the handler and the clause, when
 
 - it installs a foreign handler;
 - it makes a request that every handler of the instance forwards and no outer handler of the

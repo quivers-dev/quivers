@@ -52,7 +52,7 @@ test runner:
 | `f[S, ...](args)` | the same, with `f`'s static binders instantiated in order: a computation's or program's, or for a constructor its family's parameters and then its own binders |
 | `r.field`, `sum(xs)`, any other pure form | the value a definition body gives it: the module's checker types it and the reference machine runs it in the test's number domain |
 
-A form the table does not list, such as a record projection `r.left` or `r.inner.left`, or a builtin call `sum(q)`, is read as a definition body reads it. The module's checker types it, reading each name in scope at the type its binding states, and the reference machine runs it in the test's number domain, so `sum` over exact rationals is exact. A property's variable has its declared type. A `let` bound to a call of a computation has that computation's result type, a data value has its family's type, and a literal, a list or a tuple of typed parts has the type it writes. A wrong field or a wrong arity is refused with the checker's own message. An entry `xs[i]` has the type of the entries of `xs`. A form that reads a name whose binding states no type, such as the list `[1, true]` of two types, is refused as not supported in a property, and the message names the form.
+A form the table does not list, such as a record projection `r.left` or `r.inner.left`, or a builtin call `sum(q)`, is read as a definition body reads it. The module's checker types it, reading each name in scope at the type its binding states, and the reference machine runs it in the test's number domain, so `sum` over exact rationals is exact. A property's variable has its declared type. A `let` bound to a call of a computation has that computation's result type, a data value has its family's type, and a literal, a list or a tuple of typed parts has the type it writes. A wrong field or a wrong arity is refused with the checker's own message. An entry `xs[i]` has the type of the entries of `xs`. A form that reads a name whose binding states no type, such as the list `[1, true]` of two types, is refused as not supported in a property, and the message reports the form.
 
 A call runs the named computation of the module on the reference machine. Arguments are positional
 or named by the parameter (`prior=1/4`); a named argument whose name is a static binder of the
@@ -110,7 +110,7 @@ the file declares or applies, which is named by its path, as in `Suite.Laws: ref
 application is the module and its arguments, so a second name for the same application repeats
 nothing. The applications an imported file declares are tested by `qvr test` on that file. When an
 application gives a property's variable a type with no generated values, such as a function type,
-`qvr test` refuses the application and names the type. A module that no file applies runs none of its
+`qvr test` refuses the application and reports the type. A module that no file applies runs none of its
 tests.
 
 ## Exact and floating tests
@@ -152,7 +152,7 @@ a computation, as `qvr run` does. Every run draws with the test's `seed`: a `def
 generator afresh, so a seeded test is reproducible. No test-only program is needed to check a
 sampler, so a module that tests its own sampler this way stays importable. Any other instance a
 computation's row leaves to the caller has no handler around a test's call: a `define` with the
-row `!{score}` is refused with `qiec-run-unhandled`, naming the request, the instance, and the
+row `!{score}` is refused with `qiec-run-unhandled`, which reports the request, the instance, and the
 row. Call it from a computation that handles the instance.
 
 ## Properties

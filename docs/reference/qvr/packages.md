@@ -149,7 +149,7 @@ directly.
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
 `discourse.score` is `src/discourse/score.qvr` or `src/discourse/score.qvr.md`. An unknown key, a mistyped value, a module outside
-the namespace, a dependency that names two sources, and a version range are refused, each naming
+the namespace, a dependency that gives two sources, and a version range are refused, each with
 the key:
 
 ```text
@@ -187,7 +187,7 @@ parser_tools = { version = "0.1.0", workspace = "@alice.example/parser_tools" }
 ```
 
 The release is a node of [minimal version selection](#resolution-and-the-lockfile)
-like a package version: every requirement on one workspace names a release on
+like a package version: every requirement on one workspace gives a release on
 one compatibility line, and the largest such release is selected. The
 selected release requires each member at the version it pins, as a minimum,
 so a member that another requirement needs at a later version on its line is
@@ -203,7 +203,7 @@ So, because app uses workspace parser_tools 0.1.x from 0.1.0, version solving fa
 ```
 
 A `[workspaces]` table in `qvr-workspace.toml` applies to every member it
-lists. When a member's own manifest names the same label, both must name one
+lists. When a member's own manifest uses the same label, both must refer to one
 workspace on one compatibility line, and the larger minimum stands.
 
 A version published with a `[workspaces]` table records each workspace by its
@@ -265,7 +265,7 @@ experiment's `.layers.json` reader decodes.
 entry and its pin without reading the data. An experiment binds an entry by name with
 `data x <- dependency "NAME"` (see [package data](experiments.md#package-data)).
 
-A published version carries its data pins in its [index entry](#package-indexes). They travel with
+A published version has its data pins in its [index entry](#package-indexes). They travel with
 the version but never constrain a dependent: two packages may pin different contents of the same
 collection, since data is keyed by content, not by name. On the package
 page, open **Dependencies and source** to see the files and Layers
@@ -275,7 +275,7 @@ collections pinned by the selected version.
 
 Two versions are *compatible* when they share a compatibility line, the components up to the
 leftmost nonzero one: `1.4.2` is on line `1.x`, `0.3.7` on `0.3.x`, and `0.0.4` only on itself. An
-indexed dependency names the version it was built against, and any later version on that line
+indexed dependency gives the version it was built against, and any later version on that line
 satisfies it.
 
 ### The standard library
@@ -541,7 +541,7 @@ use the same build for files in the package namespace, including
 `.qvr.md` examples in subdirectories. Explicit `roots` override package
 resolution. A file outside a package defaults to its own directory.
 
-A build enforces the package boundary at every import, naming the import:
+A build enforces the package boundary at every import, and a refusal reports the import:
 
 | Code | Refuses |
 | --- | --- |
@@ -639,7 +639,7 @@ publisher's repository alone. Only the publisher writes under its DID, and two p
 publish a `worlds`.
 
 An index is any atproto account that grants names to packages: one `dev.quivers.index.entry`
-record per name, keyed by the name, naming the package's AT-URI and a status. A grant gives a
+record per name, keyed by the name, giving the package's AT-URI and a status. A grant gives a
 package its own name, since a package's name is the first segment of its module paths. Whether an
 index grants names on request or reviews each one is the index's policy. A manifest reaches an
 atproto package through an index, or names it directly by its publisher's handle or DID:
@@ -709,7 +709,7 @@ The trusted indexes are the atproto indexes in the root manifest's
 `[indexes]`, and the Quivers registry when a dependency uses it.
 
 A requirement on any publication of a lineage reaches its versions, whether
-it names the publication directly, through a grant, or in a version record
+it refers to the publication directly, through a grant, or in a version record
 published before the move, so two requirements through the old and the new
 publication select one version. A version both publications publish is
 *paired* when the succession records the new publisher's republished release
@@ -779,7 +779,7 @@ lineage of the publisher's publication, so a successor's first version is
 checked against the predecessor's, and refuses a version number the lineage
 already has. Republish a carried version as the successor's side of a pair
 with `qvr publish --republish @<old publisher>/<name>@<version>`, which
-refuses a release whose content differs. A version record names a dependency
+refuses a release whose content differs. A version record refers to a dependency
 reached through a lineage by its head publication.
 
 ### Splitting and merging packages { #splits-and-merges }
@@ -858,20 +858,20 @@ session of `qvr login` or the `QVR_ATPROTO_*` variables. Each write creates
 one record under a fresh TID key, and no command edits or deletes a record:
 a correction is a new claim plus a revocation of the old one. Every command
 takes `--json`; every command that writes takes `--dry-run`, which runs every
-check and writes nothing; `--trust at://INDEX` (repeatable) names the indexes
+check and writes nothing; `--trust at://INDEX` (repeatable) lists the indexes
 whose attestations count, the Quivers index by default; and `--cache DIR`
-names the git cache releases are built through.
+sets the git cache releases are built through.
 
 | Command | What it does |
 | --- | --- |
 | `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/OTHER`) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
-| `derive [--from REL]... [--from-file GIT@COMMIT:PATH]... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. Each `--from-file` names a file at a commit and is recorded under `fileSources` with its git blob id; with a single file source, every target export no pair uses is drafted under `fromFiles` as derived from it. A claim needs at least one `--from` or `--from-file`. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
+| `derive [--from REL]... [--from-file GIT@COMMIT:PATH]... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. Each `--from-file` gives a file at a commit and is recorded under `fileSources` with its git blob id; with a single file source, every target export no pair uses is drafted under `fromFiles` as derived from it. A claim needs at least one `--from` or `--from-file`. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
 | `publish FILE` | Completes the draft's symbols from the built releases, checks it at source level (D1 to D8, against the established claims about the same sources), and publishes it. |
 | `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
 | `endorse URI [--note TEXT] [--source]` | Run as a party (an account whose releases the claim uses as sources). Prints the claim's state, checks it at record level, or at source level with `--source`, and endorses it, pinning its CID. |
 | `revoke URI --reason TEXT` | Withdraws a claim, endorsement, or attestation of the signed-in account. |
 | `attest URI --verdict attests\|disputes [--for DID]... [--reason R] [--check-content] [--index at://INDEX]` | Run as an index account. Records an attestation standing for each `--for` party, or a dispute. `--check-content` checks the claim at source level first and records `content` among its checks, and `continuity` when every lineage edge across repositories that it checked continues its history. |
-| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim naming a release. `--source` builds the releases, reads the blob of each file source at its commit, compares within-version pairs, and reports continuity; without it, a claim with file sources prints a warning that they were not checked. |
+| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim that refers to a release. `--source` builds the releases, reads the blob of each file source at its commit, compares within-version pairs, and reports continuity; without it, a claim with file sources prints a warning that they were not checked. |
 | `show REL\|@PUBLISHER/NAME [--components] [--format text\|json\|prov-json]` | Prints a package's lineage (publications, carried and paired versions, orphans, and the successions joining them) and its derivations in both directions with coverage. `--components` adds the component table, composite relations included; `prov-json` prints a [PROV-JSON](https://www.w3.org/submissions/prov-json/) document. |
 
 A move, run by the successor and endorsed by the predecessor:
@@ -1079,12 +1079,12 @@ qvr metadata worlds --tag semantics \
 ```
 
 Use an empty description or the option `--clear-tags` to clear the
-corresponding field. The catalog record lives in the publisher's
+corresponding field. The catalog record is in the publisher's
 repository beside the package record. Editing it leaves the package
 identity, version records, and lockfile pins intact.
 
-The package record names the repository the package was first published
-from, and each version record names its own. When the package's sources
+The package record gives the repository the package was first published
+from, and each version record gives its own. When the package's sources
 move to another repository, record the current one in the metadata record:
 
 ```bash
@@ -1150,7 +1150,7 @@ the same member directory, its published version can be reused. A member
 version published from another repository or directory is reused when its
 content is what the member directory at the workspace revision would
 publish: the same module pins, data pins, Quivers constraint, and
-dependencies by name, minimum, and lineage; otherwise the refusal names each
+dependencies by name, minimum, and lineage; otherwise the refusal lists each
 difference. [`qvr ci`](#check-and-release-a-repository-from-ci) reuses such a record by the same rule.
 `--exact-members` requires the member records to use the workspace commit
 itself. An explicit publisher allows a dry run without signing in.
@@ -1162,7 +1162,7 @@ added, or moved by a minor version, is a minor change; a member moved by a
 patch is a patch. The required version is the earlier release's version
 raised by the largest change, by the leftmost-nonzero rule of
 [versions](#versions-and-compatibility), and a version that understates it is
-refused, naming each member change:
+refused, with each member change listed:
 
 ```text
 workspace parser_tools 0.1.1 understates the change from 0.1.0: it is a major change, so the version must be at least 0.2.0:
@@ -1296,14 +1296,14 @@ root package is locked as itself rather than as the workspace's members, and it
 tests only the module files the package owns, those whose nearest `qvr.toml` is
 its own. Since a package directory may hold other packages (the root holds every
 member), each package whose module files lie below a checked package must be a
-source check too; otherwise `layout` refuses the repository and names the
+source check too; otherwise `layout` refuses the repository and reports the
 package to add. A package that holds no module files, such as a data package,
 needs no source check.
 
 | Mode | What it checks or does |
 | --- | --- |
-| `layout` | Each further package: a manifest that a build accepts, a name no other source check has, and no module file below it that belongs to a package no source check runs. Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Checks declaration files, their release versions, target members, and witness names. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
-| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each package pin's `path` names the pinned package and that each workspace pin's configuration releases the pinned workspace, and rewrites every dependency of every member, further package, and pinned package: a sibling becomes a path dependency and a pinned package a git dependency on its staged commit, and either's version must satisfy the declared minimum. Each `[workspaces]` entry becomes a git dependency on every member of its pinned workspace and is removed, with those of the staged `qvr-workspace.toml` files, so no build resolves a workspace from the network. Checks the form of the declarations before staging. A dependency with neither a sibling nor a pin, a workspace dependency with no workspace pin or on another publisher, a package that two pins (or a pin and the repository) provide, a pinned package that depends on a package of the repository or on itself through other pins, and a pin nothing reaches are refused. Then, in the package's directory: `qvr lock --package .`, `qvr fetch --package .`, `qvr build --offline --package .`, `qvr test --no-cache` over the module files the package owns, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. Every command sees `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, through which a check finds a sibling or a pinned package (a sibling's directory has its source as written, and a pinned package's is the one the build reads it from, [at the running language surface](#language-surface), without the modules a dependent cannot import; a member of a pinned workspace that nothing in the repository depends on is left out), and `QVR_CI_SOURCE_ROOT`, the checkout whose manifests were staged. With `--prepare`, `--prepared`, and `--share`, the check of one member is divided among jobs. |
+| `layout` | Each further package: a manifest that a build accepts, a name no other source check has, and no module file below it that belongs to a package no source check runs. Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency gives the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Checks declaration files, their release versions, target members, and witness names. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each package pin's `path` declares the pinned package and that each workspace pin's configuration releases the pinned workspace, and rewrites every dependency of every member, further package, and pinned package: a sibling becomes a path dependency and a pinned package a git dependency on its staged commit, and either's version must satisfy the declared minimum. Each `[workspaces]` entry becomes a git dependency on every member of its pinned workspace and is removed, with those of the staged `qvr-workspace.toml` files, so no build resolves a workspace from the network. Checks the form of the declarations before staging. A dependency with neither a sibling nor a pin, a workspace dependency with no workspace pin or on another publisher, a package that two pins (or a pin and the repository) provide, a pinned package that depends on a package of the repository or on itself through other pins, and a pin nothing reaches are refused. Then, in the package's directory: `qvr lock --package .`, `qvr fetch --package .`, `qvr build --offline --package .`, `qvr test --no-cache` over the module files the package owns, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. Every command sees `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, through which a check finds a sibling or a pinned package (a sibling's directory has its source as written, and a pinned package's is the one the build reads it from, [at the running language surface](#language-surface), without the modules a dependent cannot import; a member of a pinned workspace that nothing in the repository depends on is left out), and `QVR_CI_SOURCE_ROOT`, the checkout whose manifests were staged. With `--prepare`, `--prepared`, and `--share`, the check of one member is divided among jobs. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
 | `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, builds declared sources and local targets, checks package and workspace claims, includes the resolved bodies and evidence policies in the plan, and writes the plan with its SHA-256 as the `sha256` output. |
 | `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release, resolves and publishes the approved claims and their declared index attestations, then requests the remaining member grants. |
@@ -1331,7 +1331,7 @@ drafting use public records. Give publisher credentials only to the
 publish job. When the declaration requests index attestation, this
 account must also be the DID named in `[release].index`.
 
-[`CiError`][quivers.packages.ci.CiError] names the file, member, claim, or
+[`CiError`][quivers.packages.ci.CiError] reports the file, member, claim, or
 record at fault. [`quivers.packages.ci`][quivers.packages.ci] holds each
 mode as a function.
 
@@ -1348,7 +1348,7 @@ source metadata.
 
 A move between publishers uses a succession declaration. Give
 `"kind": "package_move"` and list the predecessor releases to carry in
-`sources`. The single `targets` entry names the member and version
+`sources`. The single `targets` entry gives the member and version
 being released. List each overlapping version in `republish`. CI checks
 its content against the existing or planned successor version record.
 For a workspace ownership move use `"kind": "workspace_move"`. Its
@@ -1368,7 +1368,7 @@ the predecessor's workspace versions.
 }
 ```
 
-A workspace declaration names its kind and source releases. Its target
+A workspace declaration gives its kind and source releases. Its target
 is the workspace named by `[release]`. For instance, to gather three
 packages under the same publisher, use the following file.
 
@@ -1456,7 +1456,7 @@ established public witness.
 After publishing, run `qvr request-grant worlds`. For a different index,
 add `--index at://index.example`. The command writes a public
 `dev.quivers.package.grantRequest` record to the signed-in publisher's
-repository. It names the index by DID and the package by AT-URI and CID.
+repository. It identifies the index by DID and the package by AT-URI and CID.
 One request covers the package across releases. Repeating the command
 reuses the record. The index maintainer decides whether to grant the name.
 
@@ -1602,7 +1602,7 @@ records and TXT records with the files.
 package and index records from Python.
 
 The provenance records are claims, and evidence about claims. Each record
-lives in the repository of the account that states it:
+is in the repository of the account that states it:
 
 | Record | Repository | States |
 | --- | --- | --- |
@@ -1640,7 +1640,7 @@ interfaces symbol by symbol, and prints every change with the version it require
 | a git revision, such as `v1.2.0` or `grammar/v0.3.0` | the package at that revision of the repository holding it: at its current place when the manifest there names it, and otherwise in the one directory whose manifest names it |
 
 The last rule lets a package that moved inside its repository (from the repository root into
-`packages/grammar`, say) compare against tags made before the move. A reference that names no
+`packages/grammar`, say) compare against tags made before the move. A reference that matches no
 such version is refused with a code: `bump-reference-malformed` (not
 `@<handle-or-did>/<name>@<version>`), `bump-version-unpublished` (the publisher has no release of
 that version), `bump-package-absent` (no manifest of the revision declares the package), or
@@ -1725,10 +1725,10 @@ Review any mentions in prose or example fences and run `qvr test` again.
 Every name that resolves to a renamed symbol is respelled, in imports, selection lists, qualified
 references, and patterns. A symbol that moved to another module of the dependency moves its
 imports with it: an import whose uses all moved to one module names that module, and an import
-whose uses now live in several modules is split into one import per module (the module with the
+whose uses are now in several modules is split into one import per module (the module with the
 most uses keeps the alias; the others take `<alias>_<module>`, unique in the module), as the
 migration guide shows; a run record's site table and site values are rewritten to the new
-program's sites, matched by identity. A place that names a symbol the new version removed has no
+program's sites, matched by identity. A place that refers to a symbol the new version removed has no
 lens and is listed with its location, and its file is left unchanged:
 
 ```text

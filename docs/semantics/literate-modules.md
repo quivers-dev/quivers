@@ -21,7 +21,7 @@ Three properties follow from the definition.
 1. *Order.* The module's declarations are those of its blocks in document order, as if the blocks
    were concatenated; empty lines between them are not syntax.
 2. *Locations.* A line of the tangle is the line of the document it came from, so every diagnostic
-   of the module, from parsing to checking, names the document's line.
+   of the module, from parsing to checking, reports the document's line.
 3. *Prose is metadata.* The tangle is invariant under every edit to a line outside the code blocks
    that keeps the number of lines, and an edit that adds or removes prose lines only moves
    declarations. [Content hashes](content-identity.md) are computed from the checked core, which
@@ -48,13 +48,13 @@ by the same rule that finds a broken name in code.
 
 ## Woven results
 
-An `{experiment} E` directive names an [experiment](experiments.md) of the module, and weaving
+An `{experiment} E` directive refers to an [experiment](experiments.md) of the module, and weaving
 writes into it the experiment's hash $h(E)$ together with the result of its runs. The hash
 determines the result: it covers the program's content hash, the data pins, the values, the method
 and options, and the seed. A woven result recording $h'$ is *current* when $h' = h(E)$ for the
 document as it stands, and *stale* otherwise. Checking a document recomputes $h(E)$ from its
 declarations and pins without running anything, and refuses every stale result, every unwoven
-directive, and every directive that names no experiment. A number in the document is therefore the
+directive, and every directive that refers to no experiment. A number in the document is thus the
 output of the program and data the document now declares, or the document does not check.
 
 ## References

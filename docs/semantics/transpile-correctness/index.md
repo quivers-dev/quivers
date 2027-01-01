@@ -68,7 +68,7 @@ over its values are different functions.
 
 Correctness is claimed only for supported programs. The front end calls `unsupported_for(...)`,
 lowering consults `FAMILY_META`, and a renderer raises `UnsupportedConstruct` for a construct its target
-lacks, with a diagnostic that names the unsupported family or construct. The matrices of
+lacks, with a diagnostic that reports the unsupported family or construct. The matrices of
 [supported families and constructs](../../transpile-support.md) give the combinations
 the renderer can emit. A target may implement a distribution without a QVR mapping,
 and a renderer may implement a family with an equivalent expression under a
@@ -112,7 +112,7 @@ log likelihoods of the rows of each group are summed, for each value of the late
 variable is summed out ([Programs as kernels §2.7](../programs.md#27-grouped-marginalize-with-multi-observe-fibration)).
 Summing out a value for each row would give each row its own latent variable.
 
-`via=` names an [index map](../programs.md#27-grouped-marginalize-with-multi-observe-fibration) from
+`via=` gives an [index map](../programs.md#27-grouped-marginalize-with-multi-observe-fibration) from
 observation rows to groups. Each observation must contribute once to the factor of its group, which
 `tests/transpile/test_via_index_map_numeric.py` checks on selected cases.
 
@@ -120,7 +120,7 @@ observation rows to groups. Each observation must contribute once to the factor 
 
 | Level | Tests | What they check |
 |---|---|---|
-| 1 | `test_structural.py`, `test_lens_laws.py` | the shape of the emitted schema, determinism, composition of the stages, re-emission |
+| 1 | `test_structural.py`, `test_lens_laws.py` | the structure of the emitted schema, determinism, composition of the stages, re-emission |
 | 2 | `test_external_syntax.py` | acceptance by the target's parser or compiler, when it is installed |
 | 3 | `test_numeric_equivalence.py` | equality of log densities, up to the constant owed, in the target's runtime |
 | 4 | `test_construct_matrix.py` | which constructs each target supports |

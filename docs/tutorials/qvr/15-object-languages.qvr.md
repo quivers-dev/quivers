@@ -168,7 +168,7 @@ The identity's type is `Arrow(A, A)` for an unknown `A`, printed with the number
 gave it; no rule fixes `A`, so the derivation leaves it open, which is the most general type of
 the identity. Applying `⋆` to `⋆` has no derivation: `application` asks for `⋆` to have an arrow
 type, and the only rule that types `⋆` gives it `One`. A
-[`JudgmentFailure`][quivers.structural.theories.judgments.JudgmentFailure] names the constraint
+[`JudgmentFailure`][quivers.structural.theories.judgments.JudgmentFailure] reports the constraint
 that the deepest attempt could not satisfy.
 
 ## 4. Notation and quotation
@@ -205,7 +205,7 @@ define swap(p : STLC.Term) : STLC.Term !{} =
 Each production line is a shape of quoted tokens and holes, then `=>` and the term the shape
 stands for. A hole the template uses as a term is an operand, and a hole the template binds, as
 `x` in `Lam(x. M)`, is a binder, so in `λx. M` the name written for `x` is bound in `M`. The
-precedence lines form a graph, not a numbered ladder: `app > lam` makes application bind tighter
+precedence lines form a graph of pairwise relations and assign no numeric levels: `app > lam` makes application bind tighter
 than abstraction, so `λx. f x` reads as `λx. (f x)`. `open notation Paper` makes the productions
 active in the rest of the module.
 

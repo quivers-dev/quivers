@@ -180,7 +180,7 @@ through those two instances, and `!{}` permits no unhandled request. A probabili
 `program`'s `sample` and `observe` steps request operations of the built-in `random`
 and `score` instances, and its `[effects=[...]]` option summarizes that row.
 
-An `effect` declaration names an interface and its operations, and an `instance`
+An `effect` declaration introduces an interface and its operations, and an `instance`
 declaration creates a named occurrence of it [@bauer2015programming]. Two instances
 of `State[Int]` are thus different row entries, like two different memory cells, and
 handling one leaves the other. A
@@ -255,7 +255,7 @@ export define judge(n : Int) : Bool !{} =
         D.truth(D.And(D.Fact(n), D.Not(D.Fact(n + 1))))
 ```
 
-Three properties make this safe and cheap.
+Three properties make this safe and efficient.
 
 - Generic code cannot handle an instance it was not given. A request that reaches it through an
   open row tunnels past the handlers it installs

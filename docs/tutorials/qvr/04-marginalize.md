@@ -76,7 +76,7 @@ Each observation comes from one of two Normal components, and the component is u
     }
     ```
 
-The option `[over=Component]` on `probs` makes the Dirichlet draw one point of the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability) on `Component`, whereas the annotation `mu_k : Component` draws one independent scalar for each component. `[over=Item]` on the `marginalize` header gives each item its own component assignment. `[via=item_idx]` names an *index map* from observation rows to those items, given as an integer array: here `item_idx = arange(500)`, the identity, since each row is its own item. The block computes the same sum as the Stan `log_sum_exp` loop.
+The option `[over=Component]` on `probs` makes the Dirichlet draw one point of the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability) on `Component`, whereas the annotation `mu_k : Component` draws one independent scalar for each component. `[over=Item]` on the `marginalize` header gives each item its own component assignment. `[via=item_idx]` specifies an *index map* from observation rows to those items, given as an integer array: here `item_idx = arange(500)`, the identity, since each row is its own item. The block computes the same sum as the Stan `log_sum_exp` loop.
 
 ## Fitting the mixture
 
@@ -132,7 +132,7 @@ The assignment `z` is summed out exactly at every SVI step, so the gradients wit
 
 ## Hierarchical mixtures with grouping
 
-Suppose each observation belongs to one of $G$ groups, and all observations in a group share one component. The likelihoods of a group's observations must then be multiplied within each component before the sum over components. `[over=Group]` on the `marginalize` header declares one assignment for each group, and `[via=group_idx]` on the observe statement names the index map from observation rows to groups.
+Suppose each observation belongs to one of $G$ groups, and all observations in a group share one component. The likelihoods of a group's observations must then be multiplied within each component before the sum over components. `[over=Group]` on the `marginalize` header declares one assignment for each group, and `[via=group_idx]` on the observe statement specifies the index map from observation rows to groups.
 
 ```qvr
 object Item : FinSet 1000
@@ -168,8 +168,8 @@ No fixed support size decides between them, so profile the full model. For large
 
 | Discrete support per row | Recommendation |
 |---|---|
-| Small finite `K` and cheap body | Start with `marginalize`. |
-| Larger finite `K` or expensive body | Profile marginalization against a sampled estimator. |
+| Small finite `K` and a body that is fast to evaluate | Start with `marginalize`. |
+| Larger finite `K` or a body that is slow to evaluate | Profile marginalization against a sampled estimator. |
 | Very large or unbounded support | Use a sampled estimator or an approximation designed for the model. |
 | Mixed continuous and discrete latents | `marginalize` the discrete part and reparameterize the continuous part. |
 

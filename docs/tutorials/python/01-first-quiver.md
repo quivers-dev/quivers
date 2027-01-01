@@ -9,7 +9,7 @@ would when building a construct or inspecting compiled code. The
 [QVR track](../qvr/01-first-model.md) starts with writing and fitting a
 statistical model in the language.
 
-An object names a finite set. A morphism `f : A -> B` stores one weight for
+An object represents a finite set. A morphism `f : A -> B` stores one weight for
 each input-output pair, in a matrix of shape `(|A|, |B|)`. To compose
 `f : X -> Y` with `g : Y -> Z`, combine their weights along each path with
 $\otimes$ and sum over the intermediate value with $\oplus$.

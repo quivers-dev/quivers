@@ -1,6 +1,6 @@
 # DSL Contractions
 
-A `contraction` declaration names the rule used in a
+A `contraction` declaration specifies the rule used in a
 [tensor contraction](https://en.wikipedia.org/wiki/Tensor_contraction) across several morphisms.
 The compiler can infer the
 [einsum wiring](https://numpy.org/doc/stable/reference/generated/numpy.einsum.html) from the
@@ -36,7 +36,7 @@ declaration, put a comma after each input, including the last.
 
 ## Inferring the wiring from the types {#type-driven-wiring-inference}
 
-An einsum string names each axis by a letter, lists the inputs' axes before the arrow
+An einsum string labels each axis with a letter, lists the inputs' axes before the arrow
 and the output's after it, and sums every letter missing from the output. For
 [matrix multiplication](stochastic.md#markovalgebra), `"ij,jk->ik"` keeps the row `i`
 and the column `k` and sums over the middle index `j`, so
@@ -124,7 +124,7 @@ export r
 
 ## Choosing the right composition rule
 
-`rule=` names a composition rule, built-in or declared in the module, which fixes the
+`rule=` selects a composition rule, built-in or declared in the module, which fixes the
 operations used on contracted axes ([Core Types](core.md#algebras-enrichment-algebras)
 gives each one's standard name):
 

@@ -13,7 +13,7 @@ hops. The [migration guide](../guides/migration.md) gives the user-facing
 A change is a *language change* when it changes any of:
 
 1. `grammars/qvr/grammar.js`;
-2. the shape of an AST node in `quivers.dsl.ast_nodes`;
+2. the structure of an AST node in `quivers.dsl.ast_nodes`;
 3. the meaning of source that parses today, including elaboration, defaults, and name resolution;
 4. the spelling of a generated name that source can mention (`G.Item`, `Σ.Term.normalize`);
 5. the set of reserved words.
@@ -40,7 +40,7 @@ under many features.
    node states why elaboration cannot express it.
 2. **Composition by [colimit](https://ncatlab.org/nlab/show/colimit), identity by origin.** Anything that combines theories, deductions,
    lexicons, signatures, or modules combines parts by the declarations that introduce them. Two
-   things never merge because their names coincide; a clash is refused with both sources named.
+   parts never merge because their names coincide; a clash is refused with both sources named.
 3. **Checks that reject.** A new check is validated by tests that show what it rejects. A check
    that cannot be decided in general (confluence, termination, a law of an infinite model) is
    sound and incomplete, and records what it could not prove as assumed, never as passed.
@@ -53,7 +53,7 @@ under many features.
 ## 3. Design before code
 
 The design is written down, in the pull request or as a draft of the semantics page, before
-`grammar.js` is edited. It names:
+`grammar.js` is edited. It states:
 
 * **The surface.** Every new form, with an example, and every released form whose meaning the
   change affects.
@@ -62,7 +62,7 @@ The design is written down, in the pull request or as a draft of the semantics p
   designed yet.
 * **The axes of variation.** A branch on a particular family, constructor, atom, or term name
   signals a missed abstraction: the design finds the declared property every member shares and
-  branches on that. A refusal follows from a declared property, and its message names the property.
+  branches on that. A refusal follows from a declared property, and its message states the property.
 * **No fallbacks.** Where a fallback is tempting, the code raises instead, and the design is
   revisited. A fallback usually hides a missing case of the grammar or of the abstraction.
 * **Reserved words.** For each new keyword, the corpus and the fenced doc blocks are parsed with
@@ -168,7 +168,7 @@ The tests of a language change prove what it accepts, what it rejects, and that 
 changed meaning.
 
 1. **Rejections first.** Every new check (coverage, typing, modes, confluence, ambiguity, matching
-   against a signature) has a test that it fails on bad input, asserting that the diagnostic names
+   against a signature) has a test that it fails on bad input, asserting that the diagnostic identifies
    the culprit.
 2. **Differential.** A feature that can also be written by hand in existing syntax is compared
    with that encoding, on the reference machine and on every target that supports both. A

@@ -171,7 +171,7 @@ quivers policy uses the formula defaults instead (`fixed_prior` for
 
 ## Sparse imputation models
 
-`index(id)` names the rows of an `mi()` response, and `mi(x, idx)` joins a
+`index(id)` gives identities to the rows of an `mi()` response, and `mi(x, idx)` joins a
 predictor to it by those identities, so the imputation model can have
 fewer rows than the model that uses it. Together with `subset()`, this
 expresses brms's sparse imputation models: `x | mi() + index(id) +

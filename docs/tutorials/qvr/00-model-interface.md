@@ -101,4 +101,4 @@ The [interactive tools guide](../../guides/repl-and-lsp.md#checked-parameters-in
 shows the same symbolic model in the editor, REPL, and Jupyter kernel. The
 [capability audit](../../developer/model-interface-roadmap.md) records the remaining
 brms and structured-executor requirements. [Chapter 1](01-first-model.md)
-then opens the fitting components to explain what inference computes.
+then builds the fit from its components to explain what inference computes.

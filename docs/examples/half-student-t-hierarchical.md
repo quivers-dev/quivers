@@ -87,7 +87,7 @@ gives the residual distribution heavier tails even at a fixed scale
 
 ## Walkthrough
 
-`object Group : FinSet 12` and `object Resp : FinSet 120` are the two plates: twelve groups and 120 responses, ten per group. `object Val : Real 1` is the value space of what the program returns, a real scalar, so the signature reads `Resp -> Val` rather than `Resp -> Resp`. The domain names the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over. The codomain names the space the returned value lives in.
+`object Group : FinSet 12` and `object Resp : FinSet 120` are the two plates: twelve groups and 120 responses, ten per group. `object Val : Real 1` is the value space of what the program returns, a real scalar, so the signature reads `Resp -> Val` rather than `Resp -> Resp`. The domain is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over. The codomain is the space that contains the returned value.
 
 `let sigma <- sample HalfStudentT(df=3.0, scale=1.0)` draws the residual scale under a half-Student-t with $\nu = 3$ degrees of freedom and unit scale. The small $\nu$ permits substantial prior mass on large scales. `let tau <- sample HalfStudentT(df=3.0, scale=1.0)` gives the between-group scale the same treatment. `let u : Group <- sample Normal(loc=0.0, scale=tau)` allocates one offset per group under that scale, and `let group_effect = u[group_idx]` gathers each row's offset through the exogenous `group_idx` design vector. `beta_0` and `beta_1` carry weakly informative Normal priors. `let mu = ...` binds the linear predictor. The `observe` clause scores the response under a Normal likelihood. `return sigma` exposes the residual scale.
 

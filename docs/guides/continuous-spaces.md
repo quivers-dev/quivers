@@ -32,7 +32,7 @@ length, area, or volume. The subclasses below specify the admissible points of e
 | `LowerTriangular` | $D \times D$ lower-triangular matrices |
 | `Diagonal` | $D \times D$ diagonal matrices, identified with $\mathbb R^D$ |
 
-An object declaration names a space by its constructor (`Real 3`, `Complex 2`, `Stiefel 5 2`); the
+An object declaration specifies a space by its constructor (`Real 3`, `Complex 2`, `Stiefel 5 2`); the
 constructors, their sizes and options, and the class each builds are the rows of the catalogue
 [`SPACES`][quivers.dsl.spaces.SPACES].
 
@@ -272,7 +272,7 @@ the transformations to approximate a posterior.
 An affine coupling layer [@dinh2017realnvp] splits the coordinates in two, leaves one
 part unchanged, and shifts and scales the other by amounts computed from the first
 part and the conditioning input, so its Jacobian is triangular and its determinant
-cheap:
+is the product of its diagonal entries:
 
 ```python
 import torch

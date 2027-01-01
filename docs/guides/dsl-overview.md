@@ -34,7 +34,7 @@ value, and `return` gives the program's output. Compared with probabilistic
 programming languages such as Stan and Pyro [@carpenter2017stan; @bingham2019pyro],
 QVR differs in three ways:
 
-- **Priors on weight matrices.** A learnable table takes a prior directly,
+- Priors on weight matrices. A learnable table takes a prior directly,
   `morphism W : A -> B [role=parameter] ~ Family(args)`, and a draw marks which axes
   form one joint event with the `[over=..., iid_over=...]` clause after its family.
   [Matrix-normal](https://en.wikipedia.org/wiki/Matrix_normal_distribution),
@@ -42,11 +42,11 @@ QVR differs in three ways:
   [@lewandowski2009lkj], [Gaussian-process](https://en.wikipedia.org/wiki/Gaussian_process),
   and horseshoe [@carvalho2010horseshoe] priors are written with their usual
   parameters ([Continuous Distribution Families](continuous-families.md)).
-- **[Marginalization](dsl-programs-and-lets.md#scoped-marginalize) as a block.**
+- [Marginalization](dsl-programs-and-lets.md#scoped-marginalize) as a block.
   `marginalize z : K <- F(...)` followed by an indented body sums `z` out of the
   body's likelihood, and the compiler emits the
   [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) over its values.
-- **Declared effects.** A program may declare which effects its body uses, as in
+- Declared effects. A program may declare which effects its body uses, as in
   `program p : A -> B [effects=[Sample, Score]]`, from `Pure`, `Sample`, `Score`, and
   `Marginal`. The compiler rejects a body that uses an effect the declaration omits,
   for instance a `sample` step in a program declared `[effects=[Pure]]`.

@@ -77,7 +77,7 @@ export reconstruct
 
 ## Understanding the model
 
-Generation runs left to right: draw a code from the prior, decode it to a Normal over observations, draw an observation. Inference runs the other way: from an observation, the encoder proposes a Normal over the codes that could have produced it. The ELBO rewards the decoder for explaining each observation from codes the encoder proposes for it, and penalizes the encoder for proposing codes the prior finds implausible. A VAE fitted this way can do three things the runnable blocks check: score new data, reconstruct an observation through `encoder >> decoder`, and capture curved structure that a linear latent model cannot.
+Generation runs left to right: draw a code from the prior, decode it to a Normal over observations, draw an observation. Inference runs the other way: from an observation, the encoder proposes a Normal over the codes that could have produced it. The ELBO rewards the decoder for explaining each observation from codes the encoder proposes for it, and penalizes the encoder for proposing codes the prior finds implausible. The runnable blocks check that a VAE fitted this way can score new data, reconstruct an observation through `encoder >> decoder`, and capture curved structure that a linear latent model cannot.
 
 The network weights are point estimates, not random variables. Only $z$ and $y$ are random, which is what distinguishes a VAE from a [Bayesian neural network](bnn.md).
 

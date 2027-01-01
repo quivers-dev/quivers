@@ -264,7 +264,7 @@ delegates PSIS to [`arviz.loo`](https://python.arviz.org/en/stable/api/generated
 with `pointwise=True`, its `elpd_i` and `pareto_k` arrays contain
 one value per observation without filtering nonfinite Pareto estimates. Every
 criterion refuses a log likelihood of `nan`, `inf` or `-inf` at a posterior
-draw and names the observations. An observation with zero likelihood at a draw
+draw and reports the observations. An observation with zero likelihood at a draw
 has an infinite importance ratio, so it has no importance weights; its exact
 term comes from a [refit without it](model-refits.md) through `reloo`.
 [`posterior_predictive_check`](../api/diagnostics/predictive_checks.md#quivers.diagnostics.predictive_checks.posterior_predictive_check)
@@ -722,9 +722,9 @@ vector under residual correlation, or the sum over the selected responses, and
 
 ## Evidence, effects, and predictive checks
 
-This section covers the brms functions that compare models by their marginal
+The brms functions that compare models by their marginal
 likelihood, average models, display conditional effects, and check
-predictions against data: `bridge_sampler`, `bayes_factor`, `post_prob`,
+predictions against data are `bridge_sampler`, `bayes_factor`, `post_prob`,
 `posterior_average`, `pp_average`, `conditional_effects`, `make_conditions`,
 `conditional_smooths`, `pp_check`, `mcmc_plot`, `plot`, and `pairs`
 [@burkner2017brms]. Each works on single-response fits and on joint

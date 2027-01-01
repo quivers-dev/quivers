@@ -104,12 +104,12 @@ Before sampling, `MCMC.run` scores each chain's initial position with
 [`PotentialFn.check_initial`](../api/inference/mcmc.md#quivers.inference.mcmc.PotentialFn.check_initial),
 which lets every error through. Observed values that are not finite or lie outside a
 likelihood's support, row counts that disagree, and errors in a custom score function
-raise there with a note naming the chain. A position that scores without error but
+raise there with a note that identifies the chain. A position that scores without error but
 with a non-finite log density is discarded, and the chain draws another from its own
 stream, up to 100 attempts, as Stan does for random initial values. The first accepted
 draw is unchanged for a model whose first position is finite. If no attempt is finite,
 or the start is deterministic (`init_strategy="zero"`, or named initial values that fix
-every coordinate), the error names the offending terms and the attempt count. During
+every coordinate), the error reports the offending terms and the attempt count. During
 sampling a position scores $-\infty$, and is
 rejected, only when it lies outside the model's support: a `torch.distributions`
 parameter or value validation error, recognized by the validator that raised it, or a
@@ -214,8 +214,8 @@ resume with the same mapping values as the original run.
 
 ### The NUTS transition
 
-`NUTSKernel` doubles a trajectory, forward or backward at random, until one of three
-things happens: it turns back, a step diverges, or it reaches `max_tree_depth`.
+`NUTSKernel` doubles a trajectory, forward or backward at random, until
+it turns back, a step diverges, or it reaches `max_tree_depth`.
 
 A trajectory turns back when moving either end further would bring the two ends
 closer together. With ends $z^-$ and $z^+$ and momenta $p^-$ and $p^+$, that is
@@ -310,8 +310,8 @@ averaging to settle, which is why `"single"` is the default.
 `MCMC` drives one kernel, and that kernel may be built from several. If
 each kernel leaves the posterior invariant, so does applying them in
 turn and so does choosing one at random with fixed probabilities
-[@tierney1994markov]. Thus a chain may interleave NUTS with cheap
-Metropolis-Hastings moves that cross between modes NUTS connects only
+[@tierney1994markov]. Thus a chain may interleave NUTS with
+Metropolis-Hastings moves that take little computation and cross between modes NUTS connects only
 slowly, or alternate Gibbs updates of discrete latents with NUTS on the
 continuous ones.
 
@@ -342,8 +342,8 @@ continuous ones.
   by element. Any other block takes an `update=` function
   ([`GibbsUpdate`](../api/inference/mcmc.md#quivers.inference.mcmc.GibbsUpdate))
   that draws from its full conditional, such as a conjugate update. Every
-  discrete latent must belong to a Gibbs block, and `MCMC.run` raises
-  naming any that does not. A block with an `update=` may also hold host
+  discrete latent must belong to a Gibbs block, and `MCMC.run` raises an error
+  that identifies any that does not. A block with an `update=` may also hold host
   data, names the program reads (in a `score` step, say) without
   declaring a distribution for them: `GibbsKernel(["z"], update=move,
   host=True)`. `MCMC` conditions the potential on host data as it does on
@@ -423,7 +423,7 @@ block may need an `update=` function that exploits its structure.
 
 ## Checkpoints, budgets, and sampler statistics
 
-A long run of an expensive target is exposed to crashes, preemption,
+A long run of a target that is slow to evaluate is exposed to crashes, preemption,
 and power loss. With an
 [`MCMCCheckpoint`](../api/inference/mcmc.md#quivers.inference.mcmc.MCMCCheckpoint),
 `MCMC.run` writes every chain's state to one file in a directory: the
@@ -441,7 +441,7 @@ reading it runs no code.
 continues the run, and its draws, statistics, and diagnostics are bit
 for bit those of an uninterrupted run with the same seed. It refuses a
 checkpoint written for a different model or data, kernel
-configuration, run settings, seed, or checkpoint format, naming which.
+configuration, run settings, seed, or checkpoint format, and reports which differs.
 
 `max_seconds` and `max_evaluations` cap each chain's wall-clock time
 and potential evaluations in one call. They are checked between
@@ -530,7 +530,7 @@ is thus refused before execution, so custom factor callbacks belong in typed
 `Score` steps. Ordinary `PotentialFn` scoring retains its exact fallback for
 overridden joints.
 
-Each step does four things.
+Each step does the following.
 
 1. It chooses the next temperature by bisection, as the largest
    $\beta' \le 1$ whose incremental weights $L(z_i)^{\beta' - \beta}$ keep
@@ -681,7 +681,7 @@ A distribution defined as a
 [`ContinuousMorphism`](../api/continuous/morphisms.md#quivers.continuous.morphisms.ContinuousMorphism)
 subclass declares the second on its class, with `mappable = True`. A program with a step that
 declares neither is refused with an
-[`UnbatchableProgramError`](../api/effects/batching.md) that names each such step, and nothing
+[`UnbatchableProgramError`](../api/effects/batching.md) that lists each such step, and nothing
 is evaluated to find out.
 
 <!-- python: run -->

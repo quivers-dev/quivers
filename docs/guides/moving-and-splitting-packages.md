@@ -1,9 +1,9 @@
 # Moving, splitting, and merging packages
 
 A published package record and its version records are never edited or deleted, so every
-lockfile that pins one keeps building. A package therefore changes hands, or is reorganized, by
-publishing new records that state how the old and new publications relate. This guide shows each
-case from the command line. The [packages reference](../reference/qvr/packages.md#moving-a-package)
+lockfile that pins one keeps building. A package thus changes hands, or is reorganized, by
+publishing new records that state how the old and new publications relate. Each
+case is carried out from the command line. The [packages reference](../reference/qvr/packages.md#moving-a-package)
 describes the records and [`qvr provenance`](../reference/qvr/packages.md#provenance-commands), and
 [package provenance](../semantics/provenance.md) defines the relations and their checks.
 
@@ -13,7 +13,7 @@ describes the records and [`qvr provenance`](../reference/qvr/packages.md#proven
 | a package is split into several | derivation | stay separate | the publisher of the targets claims, the publisher of the source endorses |
 | packages are merged into one | derivation | stay separate | as for a split, with every source publisher endorsing |
 | packages are gathered into a workspace | workspace derivation | continue unchanged | the workspace publisher claims |
-| a package moves to another repository under the same account | none | unchanged | the publisher names the new repository in the package's metadata |
+| a package moves to another repository under the same account | none | unchanged | the publisher records the new repository in the package's metadata |
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,7 @@ publishes it after the new package is available. The old account endorses the
 result, or the configured index attests to it if it also publishes the successor.
 Use the commands below for a move handled outside the release workflow.
 
-1. **Publish from the new account.** Sign in as the successor and publish the package as usual.
+1. Publish from the new account. Sign in as the successor and publish the package as usual.
    To carry a version across unchanged, publish the same version from any repository and commit
    whose module pins equal the predecessor's:
 
@@ -46,7 +46,7 @@ Use the commands below for a move handled outside the release workflow.
    qvr publish
    ```
 
-2. **Claim the succession.** Still signed in as the successor, name the predecessor. Each
+2. Claim the succession. Still signed in as the successor, name the predecessor. Each
    `--republish VERSION` pairs the successor's release of that version with the predecessor's,
    after checking pin by pin that the two have the same content:
 
@@ -58,7 +58,7 @@ Use the commands below for a move handled outside the release workflow.
    the predecessor runs. Until the predecessor endorses it, the claim is *claimed*: resolution
    ignores it, and the package index shows it as a claim only.
 
-3. **Endorse from the old account.** Sign in as the predecessor and endorse the claim by its URI:
+3. Endorse from the old account. Sign in as the predecessor and endorse the claim by its URI:
 
    ```bash
    qvr login alice.example
@@ -68,7 +68,7 @@ Use the commands below for a move handled outside the release workflow.
    The succession is now *established*. A fresh `qvr lock` treats both publications as one
    package, and a project that reaches `worlds` through either account gets one `worlds`.
 
-4. **Check it.** `verify` exits with 0 once the claim is established and with 3 while it waits
+4. Check it. `verify` exits with 0 once the claim is established and with 3 while it waits
    for an endorsement, so a CI job can tell "not yet endorsed" from "wrong":
 
    ```bash
@@ -110,9 +110,9 @@ with published targets.
 A split publishes the target packages, then a derivation claim that relates their exports to the
 source's exports.
 
-1. **Publish the targets** from the new account, each as its own package or as members of a
+1. Publish the targets from the new account, each as its own package or as members of a
    workspace.
-2. **Draft the claim.** `derive` builds every source and target release, records every
+2. Draft the claim. `derive` builds every source and target release, records every
    content-identical pair as `same` or `renamed`, and lists under `unaccounted` the source
    exports and target exports that no pair uses yet:
 
@@ -121,7 +121,7 @@ source's exports.
        --to @bob.example/core@0.1.0 --to @bob.example/noise@0.1.0 --draft split.json
    ```
 
-3. **Complete the draft.** For each path listed under `unaccounted`, decide and remove it from
+3. Complete the draft. For each path listed under `unaccounted`, decide and remove it from
    the list. Name each symbol by its release (its index in `sources` or `targets`) and its path;
    `publish` reads the rest from the build.
    - An export edited on its way to a target is an `adapted` pair with the change level that
@@ -145,14 +145,14 @@ source's exports.
 
    Leave the inferred pairs alone: a claim that omits a content-identical pair, or labels one
    `adapted`, is refused.
-4. **Publish the claim.** `publish` rebuilds the releases, checks every label and change level
+4. Publish the claim. `publish` rebuilds the releases, checks every label and change level
    against the interfaces, and writes the record:
 
    ```bash
    qvr provenance publish split.json
    ```
 
-5. **Endorse it**, signed in as the source's publisher, exactly as for a move. A split within one
+5. Endorse it, signed in as the source's publisher, exactly as for a move. A split within one
    account is established as soon as it is published.
 
 Once the derivation is established, dependents of the source migrate across it with
@@ -187,7 +187,7 @@ qvr provenance derive --from-file https://github.com/bob-example/notes@4c1e9a7:r
 
 `derive` resolves the commit, reads the file's git blob id there, and records it under
 `fileSources`. With one file source, every target export that no pair uses is drafted as derived
-from it under `fromFiles`; with several, add a `fromFiles` entry for each such export, naming the
+from it under `fromFiles`; with several, add a `fromFiles` entry for each such export, giving the
 file by its index and the export by its release and path:
 
 ```json
@@ -233,7 +233,7 @@ readers find current development:
 qvr metadata worlds --source https://github.com/bob-example/worlds
 ```
 
-Earlier version records keep naming the old repository and commit, so keep the old repository
+Earlier version records still refer to the old repository and commit, so keep the old repository
 fetchable (archive it rather than delete it). In a repository holding several packages, tag each
 member's releases `<package>/vMAJOR.MINOR.PATCH`; `qvr bump --against worlds/v1.2.0` then compares
 with that tag even if the package lived elsewhere in the repository at the time.

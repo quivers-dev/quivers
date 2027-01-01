@@ -151,7 +151,7 @@ posterior_kernel = condition(kern, hard)
 
 Each row with positive evidence mass becomes a distribution on $Y$ concentrated on the support of the evidence. A row with zero evidence mass has no conditional distribution, and the implementation, which clamps the denominator, leaves it all zeros.
 
-Conditioning the output does not update a distribution over the input $X$. With a prior $p(x)$, the posterior over the input is proportional to $p(x) \sum_y f(x, y)\, e(y)$, and the row normalization above discards exactly these row totals. [Bayes inversion](06-first-class-trans.md#bayes-inversion) in chapter 6 computes the posterior over the input from the original kernel and the prior.
+Conditioning the output does not update a distribution over the input $X$. With a prior $p(x)$, the posterior over the input is proportional to $p(x) \sum_y f(x, y)\, e(y)$, and the row normalization above discards these row totals. [Bayes inversion](06-first-class-trans.md#bayes-inversion) in chapter 6 computes the posterior over the input from the original kernel and the prior.
 
 ## Probabilities and expectations
 
@@ -163,7 +163,7 @@ y_idx = torch.tensor([3, 1, 0])
 print(prob(kern, x_idx, y_idx))  # shape [3]
 ```
 
-[`marginal_prob`](../../api/stochastic/queries.md) computes $p(y) = \frac{1}{|X|} \sum_x f(x, y)$, the marginal of the codomain under a **uniform** distribution on the domain, at the requested indices. It takes no prior argument. For another prior, compose a kernel from a set with one element that holds the prior with the kernel, and read the row of the composite.
+[`marginal_prob`](../../api/stochastic/queries.md) computes $p(y) = \frac{1}{|X|} \sum_x f(x, y)$, the marginal of the codomain under a uniform distribution on the domain, at the requested indices. It takes no prior argument. For another prior, compose a kernel from a set with one element that holds the prior with the kernel, and read the row of the composite.
 
 ```python
 y_idx = torch.tensor([0, 1, 2, 3])

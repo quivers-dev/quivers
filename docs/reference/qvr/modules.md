@@ -24,7 +24,7 @@ qvr run pkg.experiments.boolean:fit '[0.5]'
 qvr run pkg/experiments/boolean.qvr fit --root .
 ```
 
-A module provided by two roots is refused (`module-ambiguous-path`), and a path that names no
+A module provided by two roots is refused (`module-ambiguous-path`), and a path that matches no
 module is refused with the module paths it is close to (`module-unknown`).
 
 ## Imports
@@ -39,7 +39,7 @@ module is refused with the module paths it is close to (`module-unknown`).
 | `open L (Term)`, `open L hiding (shift)` | the listed names, or all but the listed names, unqualified |
 | `meta import tools.arith` | the public names, for the [meta phase](meta-and-deriving.md#meta-imports) only |
 
-`open` names an alias or the path of an import. Imports and opens come before the module's
+`open` takes an alias or the path of an import. Imports and opens come before the module's
 declarations. An unqualified name resolves to the innermost of: a local binder, a declaration of
 the module itself, and a name brought in by a selection list, an exclusion, or an `open`. Two
 such imports that bring in *different* declarations under one name make that name ambiguous: a
@@ -81,7 +81,7 @@ define helper(x : Real) : Real !{} =
 export D.Option
 ```
 
-An importer that names a private declaration is refused (`name-private`), and one that names a
+An importer that refers to a private declaration is refused (`name-private`), and one that refers to a
 name the module does not declare at all is refused with its near misses (`name-unknown`):
 
 ```text

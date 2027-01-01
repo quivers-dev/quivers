@@ -93,7 +93,7 @@ h = u + \mathrm{Attn}(\mathrm{LN}(u)), \qquad
 z_t = h_t + \mathrm{FF}(\mathrm{LN}(h_t)),
 $$
 
-and scores the token after position $t$ under $\mathrm{softmax}(W_o \mathrm{LN}(z_t) + b_o)$. In each of the two heads, position $i$ forms scores $q_i \cdot k_j / \sqrt{8}$ against the keys of positions $j \le i$, normalizes them by a softmax over those positions only, and takes the weighted sum of their values. The heads' outputs are laid end to end and projected. Because position $i$ reads nothing after it, the logits at position $i$ depend only on the tokens up to $i$, which is what makes it a language model: the next token is scored from its prefix.
+and scores the token after position $t$ under $\mathrm{softmax}(W_o \mathrm{LN}(z_t) + b_o)$. In each of the two heads, position $i$ forms scores $q_i \cdot k_j / \sqrt{8}$ against the keys of positions $j \le i$, normalizes them by a softmax over those positions only, and takes the weighted sum of their values. The heads' outputs are laid end to end and projected. Because position $i$ reads nothing after it, the logits at position $i$ depend only on the tokens up to $i$, which makes it a language model: the next token is scored from its prefix.
 
 Attention is the only stage that mixes positions. The embedding, the feed-forward block, and the readout act on each position separately, and the source runs them as [scans](../guides/dsl-declarations.md#scan-temporal-recurrence) whose cells ignore their state, `scan(..., outputs=all)`, which bind the whole sequence of per-position values. Each input row is one sequence of any length up to 32, the size of the position table.
 

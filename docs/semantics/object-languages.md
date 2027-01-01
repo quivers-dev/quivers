@@ -118,8 +118,8 @@ An `equations` block turns $T_\Sigma$ into the terms of an
 [equational theory](https://ncatlab.org/nlab/show/equational+theory): two terms are equal when the
 equations prove them equal. Its oriented rules `l ~> r` and laws `l = r` are second-order
 equations, whose metavariables may be applied to bound variables (`App(Lam(x. M[x]), N) ~> M[N]`)
-[@fiore2010algebraic]. The theory is decided by three procedures, each chosen by the shape of the
-equations it serves, never by constructor names ([equations](equations.md)):
+[@fiore2010algebraic]. The theory is decided by three procedures, each chosen by the form of the
+equations it applies to, never by constructor names ([equations](equations.md)):
 
 * **Rewriting** decides the oriented rules. A left side must be a Miller pattern
   [@miller1991logic], so matching has at most one solution and the rules form a higher-order
@@ -140,7 +140,7 @@ work of normalization. The `nodewise` strategy normalizes each node as it is bui
 normalized arguments, which suits a term assembled bottom up, such as the meaning of a derivation
 built on a chart: no unreduced meaning is ever stored.
 
-The status of each property is recorded, not presumed. Termination and confluence are
+The status of each property is recorded. Termination and confluence are
 [`Proved`][quivers.core.laws.Proved] when the checks establish them and
 [`Assumed`][quivers.core.laws.Assumed] when the block declares `assume terminating`; a
 non-terminating system declared terminating may then loop, and the host normalizer raises

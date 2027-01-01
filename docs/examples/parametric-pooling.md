@@ -93,7 +93,7 @@ A program template is a reusable local model. Calling it creates a set of random
 
 The three enclosing programs differ in their treatment of the spread. In `pooled` it is the latent `tau`, so its posterior, and with it the amount of pooling, is learned from how much the estimates vary beyond what their standard errors explain. In `pooled_tight` it is fixed at 2, smaller than every standard error in the example, so the school effects are pulled almost all the way to the common mean. In `pooled_loose` it is fixed at 20, larger than every standard error, so each school's effect stays close to its own estimate. These two bracket the adaptive model. Their posterior estimates answer the same school-effect questions under different pooling assumptions.
 
-The standard errors `se` are input data, as in Rubin's analysis, where each school's estimate comes with a standard error computed from its own experiment. They are not inferred, and that is what lets the model separate within-school noise from between-school variation.
+The standard errors `se` are input data, as in Rubin's analysis, where each school's estimate comes with a standard error computed from its own experiment. They are not inferred, which lets the model separate within-school noise from between-school variation.
 
 ## Walkthrough
 

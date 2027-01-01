@@ -31,7 +31,7 @@ appears in one of them.
    It is not part of the contract, so a name may move between the
    leaf modules of its package without a breaking change.
 
-2. **Every public module declares `__all__`.** The list names the
+2. **Every public module declares `__all__`.** The list gives the
    module's public interface, whether defined in the module or
    re-exported from elsewhere. A module that holds implementation only
    declares `__all__ = []`, which states that it contributes nothing to
@@ -152,7 +152,7 @@ entry.
 
 ## Building programs in Python
 
-Rule 6 is what makes the DSL optional. The
+Rule 6 makes the DSL optional. The
 [programs guide](../guides/programs.md#building-programs-in-python)
 shows one program assembled from the exported builders, using the same
 step records and inline distributions the compiler emits.

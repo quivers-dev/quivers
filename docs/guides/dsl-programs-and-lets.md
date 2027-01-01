@@ -265,7 +265,7 @@ Family arguments may index plate variables, as `theta[c]` below.
 out of the weight of the steps in the block: for each value of `c` in `K` it computes
 the block's likelihood, weights it by `F`'s probability of that value, and adds the
 results, in log space by [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp)
-[@pyroEnumeration; @stanFiniteMixtures]. The annotation `K` names the latent's values.
+[@pyroEnumeration; @stanFiniteMixtures]. The annotation `K` gives the latent's values.
 Without an `over` option there is one latent for the whole block, shared by every
 observation in it:
 
@@ -298,7 +298,7 @@ density, which is not a sum of one term per row, so the rows have a joint score 
 gives. With `by_verb = [0.2, -0.1, 0.5]` and `verb_of_item = [2, 0, 2]`,
 `by_verb[verb_of_item]` is `[0.5, 0.2, 0.5]`: items 0 and 2 share the realized effect of
 verb 2. Drawing an effect per item instead would be a different model, and the index
-array is what keeps the sharing. Formally, for values $v : A \to B$ of a plate over $A$
+array keeps the sharing. Formally, for values $v : A \to B$ of a plate over $A$
 and an [index map](programs-hierarchical.md#grouped-marginalization-fibred-discrete-latents)
 $\iota : N \to A$, the gather is the composite
 $v \circ \iota : N \to B$.
@@ -402,7 +402,7 @@ intercepts and grouped marginalization.
 ### Derived quantities of the posterior {#posterior-blocks}
 
 A program can compute a derived quantity from the latent variables of another program,
-like Stan's generated quantities [@carpenter2017stan]. `posterior_of=` in its option block names
+like Stan's generated quantities [@carpenter2017stan]. `posterior_of=` in its option block selects
 the model whose latents it reads, and its parameters name those latents. Its body must
 be pure (`effects=[Pure]`). Given data, its output is distributed as the pushforward of
 the model's posterior along it: draw the latents from the posterior given the data, then
@@ -421,7 +421,7 @@ program success_prob(logit : Real) : Item -> Out [effects=[Pure], posterior_of=s
     return prob
 ```
 
-The parameter `logit` names the model's latent and gives its type, and at run time each
+The parameter `logit` refers to the model's latent by name and gives its type, and at run time each
 posterior draw of the model's [trace](inference-foundations.md#trace-and-sample-sites)
 gives its value. An unannotated parameter inherits the type of the model's latent
 variable, including its vector dimensions.
@@ -432,8 +432,8 @@ A draw's axes are of two kinds [@pyroTensorShapes]. *Event* axes belong to one o
 of the family, and *batch* axes index independent outcomes. A probability vector over
 three topics is one Dirichlet outcome, so `Topic` is an event axis, and ten documents
 each with such a vector make `Doc` a batch axis: ten vectors, each summing to one,
-independent given their parameters. `over=Topic` names the event axis, and the plate
-annotation `: Doc` or `iid_over=Doc` names the batch axis. A family's number of event
+independent given their parameters. `over=Topic` specifies the event axis, and the plate
+annotation `: Doc` or `iid_over=Doc` specifies the batch axis. A family's number of event
 dimensions ([Continuous Distribution Families](continuous-families.md#event-rank-and-axis-role-syntax))
 fixes how many axes one outcome has. It is 0 for scalar families such as Normal, Beta,
 and Gamma, 1 for vector families such as
@@ -455,7 +455,7 @@ morphism NAME : A -> B [..., over=<axes>, iid_over=<axes>] ~ Family(args)
 let NAME : Plate <- sample Family(args) [over=<axes>, iid_over=<axes>]
 ```
 
-`over=<axes>` names the event axes, one name bare (`over=A`) and several in a list
+`over=<axes>` lists the event axes, one name bare (`over=A`) and several in a list
 (`over=[A, B]`). The order of the axes follows the family's event axes, so for
 `MatrixNormal` the first is the row axis and the second the column axis. On a
 `morphism` the number of axes must equal the family's number of event dimensions.
@@ -469,12 +469,12 @@ holds every listed axis in the order written, after the plate, so a body reads i
 `w[a, b, c]`, and the extra axes are batch axes as if listed in `iid_over`. A matrix
 family takes no such extra axes.
 
-`iid_over=<axes>` names the batch axes and is optional: every axis not in `over` is a
+`iid_over=<axes>` lists the batch axes and is optional: every axis not in `over` is a
 batch axis anyway, with independent draws along it. On a sample step, the plate
 annotation `: A` beside an `over` clause is the batch plate, so
 `let rows : Doc <- sample Dirichlet(concentration=1.0) [over=Topic]` draws one point of
 the `Topic` simplex per document. Without `over`, the annotation on a vector family
-names the family's own axis when nothing else fixes it
+is the family's own axis when nothing else fixes it
 (`let pi : K <- sample Dirichlet(concentration=1.0)` draws one `K`-simplex point) and the
 batch plate when an argument written as a tensor fixes the event, whatever its size
 (`let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])` draws one point of the
@@ -875,7 +875,7 @@ checked = program.run(
 ).log_joint
 ```
 
-A data input of another size is refused on both paths, with a message naming the input
+A data input of another size is refused on both paths, with a message that gives the input
 and the size the program reads it at. One input read at two sizes, or a tied argument
 whose size differs from the event axis it spans, is refused at the draw. A data input
 filling a vector parameter of a draw whose plate names event axes is instead one value
@@ -963,7 +963,7 @@ only at run time is listed in [Transpiler support](../transpile-support.md).
 ### Alternative parameterizations
 
 Several families accept more than one complete set of parameters, and the keywords a
-draw writes select one. A draw that names two, such as `Bernoulli(probs=p, logits=l)`,
+draw writes select one. A draw whose keywords select two, such as `Bernoulli(probs=p, logits=l)`,
 is refused.
 
 | Family | Keyword sets |

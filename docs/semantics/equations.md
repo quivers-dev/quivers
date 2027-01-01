@@ -107,7 +107,7 @@ critical pair joins [@mayr1998higher]. The check therefore records:
 - confluence as proved, when termination is proved and every critical pair joins;
 - confluence as assumed, when termination is assumed and every critical pair joins, since joinable
   critical pairs give only local confluence and Newman's lemma needs termination;
-- a refusal, when some critical pair does not join. The message names the two rules and prints the
+- a refusal, when some critical pair does not join. The message gives the two rules and prints the
   peak and the two normal forms, so a non-confluent rule set is reported with its witness.
 
 ## 5. Type-directed laws: normalization by evaluation
@@ -127,7 +127,7 @@ constructors as unknowns. A structure is used only when every one of its laws is
 normalizing with a missing law would identify terms the theory does not. The type former of each
 structure is read from the typing judgment the option `typing=J` names (see
 [Judgments](judgments.md)), and the types of a term's parts come from a derivation of the term in
-that judgment. A theory with type-directed laws and no `typing` option is refused, naming the laws.
+that judgment. A theory with type-directed laws and no `typing` option is refused, and the refusal lists the laws.
 
 ## 6. Laws by equality saturation
 

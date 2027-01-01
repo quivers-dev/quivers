@@ -133,7 +133,7 @@ or a sampled site, is read back as the element it is, in either form. An integer
 is the element itself and is refused outside `0` to `n - 1`.
 
 A family's form is read off its constructors, never its name, so a family of one's own with the
-shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
+form of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
 is a list of records, or a tensor of options (`(Option[Real])[Fin n]` with `null` where a value is
 missing). A value that does not read is refused with the argument's position, parameter, and
 checked type, then the path into it and the type expected there:
@@ -192,7 +192,7 @@ A command reads its engine identity from the files of Quivers and of the package
 while the code it runs was imported from them earlier or later. If one of these files changes after
 the command starts, the command stops using the cache: it finds no entry that depends on the
 engine, writes none, and computes each result again. It does so without an error or a warning. The
-`quivers._engine_files` logger names the file at debug level. Records that are named by their own
+`quivers._engine_files` logger reports the file at debug level. Records that are named by their own
 content, such as the record of an experiment's run, are kept as usual. The check compares the size
 and times of each file, so it misses an edit undone within the resolution of the file system's
 times.
@@ -222,7 +222,7 @@ by default `~/.config/quivers/cache-key`, made on first use and readable by its 
 entry is read only when its signature is that key's: an unsigned entry, or one signed with another
 key, such as a cache shipped inside someone else's project, is never loaded; it is removed and the
 module checked again. A key file that cannot be read or does not hold a key stops the run with
-`qiec-run-cache`, naming the file.
+`qiec-run-cache`, which reports the file.
 
 ### Reusing dependency checks
 

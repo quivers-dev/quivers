@@ -5,7 +5,7 @@ reports a composition of morphisms with different operations on their
 weights. QVR checks their objects and algebra, and `change_base` converts
 between algebras when a suitable map exists. In
 [category theory](https://ncatlab.org/nlab/show/category) terms, each
-module's finite morphisms live in a category of matrices, and a
+module's finite morphisms belong to a category of matrices, and a
 probabilistic program denotes a
 [Markov kernel](https://en.wikipedia.org/wiki/Markov_kernel).
 
@@ -21,11 +21,11 @@ The codomain of `f` must equal the domain of `g`, and two [`FinSet`](../../api/c
 
 The choice of $(\otimes, \oplus)$ fixes what composition computes. With AND and OR it says whether a path exists, with product and sum it adds the probabilities of mutually exclusive routes, and with $+$ and $\min$ it finds the cheapest route. When $(V, \oplus, \otimes)$ is a [semiring](https://en.wikipedia.org/wiki/Semiring), the $V$-valued matrices form a category, often written $\mathbf{Mat}(V)$, because distributivity makes the matrix product associative and the identity matrix is a unit [@mohri2002semiring; @hofmann2014monoidal]. When $V$ is a [quantale](https://ncatlab.org/nlab/show/quantale), a complete lattice with an associative product that distributes over arbitrary joins, the matrices form a [quantaloid](https://ncatlab.org/nlab/show/quantaloid) [@rosenthal1996quantaloids]. Without these laws, rebracketing a composite or inserting an identity may change the result, so check the laws of the chosen operations before simplifying a computation. The [semantics](../../semantics/setting.md#2-v-enriched-relations) states the construction in full.
 
-A $\mathcal V$-[enriched category](https://ncatlab.org/nlab/show/enriched+category) in Kelly's sense has, in place of each hom-set (the set of morphisms between two objects), a hom-object in a monoidal category $\mathcal V$ [@kelly1982basic]. The category of $V$-matrices is not enriched over $V$ in that sense: each of its hom-sets is a set of matrices. For a quantale $V$, each hom-set is itself a complete lattice and composition preserves joins in each argument, which is what makes the category a quantaloid, that is, a category enriched over complete lattices.
+A $\mathcal V$-[enriched category](https://ncatlab.org/nlab/show/enriched+category) in Kelly's sense has, in place of each hom-set (the set of morphisms between two objects), a hom-object in a monoidal category $\mathcal V$ [@kelly1982basic]. The category of $V$-matrices is not enriched over $V$ in that sense: each of its hom-sets is a set of matrices. For a quantale $V$, each hom-set is itself a complete lattice and composition preserves joins in each argument, which makes the category a quantaloid, that is, a category enriched over complete lattices.
 
 ## Typed errors
 
-Types and composition rules let the compiler reject two kinds of mistake before any tensor is evaluated. A program declared `Pure` whose body observes:
+Types and composition rules let the compiler reject two kinds of mistake before any tensor is evaluated. The first is a program declared `Pure` whose body observes:
 
 <!-- compile: refused "is declared as Pure but body uses effects ['Score']" -->
 ```qvr
@@ -40,7 +40,7 @@ export program p : Item -> Real 1 [effects=[Pure]]
 CompileError: line 3, col 7: program 'p' is declared as Pure but body uses effects ['Score']
 ```
 
-A composite of morphisms with different weights:
+The second is a composite of morphisms with different weights:
 
 <!-- compile: refused "incompatible algebras: ProductFuzzyAlgebra() and MarkovAlgebra()" -->
 ```qvr
@@ -65,7 +65,7 @@ CompileError: line 11, col 25: incompatible algebras: ProductFuzzyAlgebra() and 
 
 ## Composition rules and their laws
 
-An [`Algebra`](../../api/core/algebras.md) gives $\otimes$, $\oplus$ (the method `join`), the unit of $\otimes$, a zero, a meet, and a negation. The library checks none of the laws, so each instance below is named by the structure it is:
+An [`Algebra`](../../api/core/algebras.md) gives $\otimes$, $\oplus$ (the method `join`), the unit of $\otimes$, a zero, a meet, and a negation. The library checks none of the laws, so the table states which structure each instance is:
 
 | Name | $\otimes$ | $\oplus$ | Unit | Structure |
 |---|---|---|---|---|
@@ -107,7 +107,7 @@ The rule `material_impl` uses the Reichenbach implication $a \to b = 1 - a + ab$
 | `>>` | Composition in the operands' shared composition rule. |
 | `<<` | The same composite written right to left: `g << f` is `f >> g`. |
 
-`f >> g` fails when the operands' rules differ. No operator changes the rule silently. To compose across rules, apply [`change_base`](../../api/core/morphisms.md) to one operand first.
+`f >> g` fails when the operands' rules differ. No operator converts between rules implicitly. To compose across rules, apply [`change_base`](../../api/core/morphisms.md) to one operand first.
 
 ### Composing drawn tables
 
@@ -143,7 +143,8 @@ export program routes(
 `reach[i, j]` is $1 - \prod_k (1 - \text{first}[i,k] \, \text{second}[k,j])$,
 with the algebra's numerical convention at the boundary. `second << first`
 uses the draws in the same order as `first >> second`. With three or more
-tables, parenthesizing the composition can change the returned probabilities. [Local finite arrows](../../semantics/morphisms.md#local-finite-arrows)
+tables, parenthesizing the composition can change the returned probabilities. See [Local finite arrows](../../semantics/morphisms.md#local-finite-arrows)
+in the semantics.
 
 ## Change of base
 

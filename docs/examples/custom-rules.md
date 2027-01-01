@@ -47,10 +47,10 @@ and category variables in forward application must agree, giving
 `span(0, 2, NP)`. This agreement is unification: different occurrences of one
 variable receive one value within that rule firing.
 
-Application suffices for `the dog runs`. Composition earns its place when a
+Application suffices for `the dog runs`. Composition is needed when a
 constituent is missing an argument at its edge. In the object relative
 `the dog whom Mary saw runs`, the clause `Mary saw` lacks its object, and
-`whom : (N\N)/(S/NP)` asks for exactly such a clause. Forward composition
+`whom : (N\N)/(S/NP)` takes such a clause as its argument. Forward composition
 builds it: the type-raised subject `Mary : S/(S\NP)` composes with
 `saw : (S\NP)/NP` into `S/NP`. In the subject relative
 `the dog that runs today barks`, `that : (N\N)/(S\NP)` asks for a verb phrase,

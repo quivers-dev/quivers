@@ -2,7 +2,7 @@
 
 An experiment's [`null` clause](experiments.md#resampling-nulls) turns a statistic of the data
 into a test whose validity rests only on a symmetry of the data's distribution, not on a
-parametric model. This page states the tests it computes: the exact and Monte Carlo p-values, the
+parametric model. The tests it computes are the exact and Monte Carlo p-values, the
 max-statistic correction for many tests at once, and the cluster statistics of
 [`std.clusters`](../stdlib/clusters.qvr.md) that make a cluster-based permutation test of
 sensor-by-time data one `null` clause.

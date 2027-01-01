@@ -62,7 +62,7 @@ production and never captures a name the quotation's author writes.
 
 ## Precedence
 
-Precedence is a directed acyclic graph, not a ladder of numbers. `a > b` says production `a` binds
+Precedence is a directed acyclic graph, not a set of numeric levels. `a > b` says production `a` binds
 tighter than `b`; `a = b` puts them at one level; the order is the transitive closure. A production
 may name a production of another notation by qualifying it, `L.LambdaNotation.app`, so a notation
 can relate its productions to an imported one's.
@@ -80,7 +80,7 @@ parentheses. Productions at one level must associate the same way.
 open notation LambdaNotation
 ```
 
-`open notation X` activates notations for the rest of the module. `X` names a notation declared in
+`open notation X` activates notations for the rest of the module. `X` is a notation declared in
 the module, a notation of an imported module (`open notation L.LambdaNotation`, or bare when the
 import selects it), or an imported module, whose exported notations all become active:
 

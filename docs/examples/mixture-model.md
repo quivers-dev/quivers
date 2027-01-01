@@ -90,7 +90,7 @@ the fitted locations.
 
 The three `sample` steps draw the shared per-component parameters:
 
-- `let probs <- sample Dirichlet(concentration=alpha) [over=Component]` draws the mixing weights as a single point on the `Component` simplex. `over=Component` names the family's event axis (Dirichlet event-rank 1).
+- `let probs <- sample Dirichlet(concentration=alpha) [over=Component]` draws the mixing weights as a single point on the `Component` simplex. `over=Component` specifies the family's event axis (Dirichlet event-rank 1).
 - `let mu : Component <- sample Normal(loc=0.0, scale=5.0)` draws the $K$ component locations as [plate](https://en.wikipedia.org/wiki/Plate_notation)-bound continuous latents, one per component.
 - `let sigma : Component <- sample HalfNormal(scale=1.0)` draws the $K$ positive component scales the same way.
 

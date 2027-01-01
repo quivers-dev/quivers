@@ -247,7 +247,7 @@ assert kl_fitted < 0.05 and kl_fitted < 0.25 * kl_initial
 ```
 
 `cross_serial` agrees with brute-force enumeration over the vocabulary at
-length five, where the 161,051 candidate strings are still cheap enough to
+length five, where the 161,051 candidate strings are still few enough to
 parse. With 2,000 draws over
 28 outcomes, the sampling error of the maximum-likelihood fit is near
 $27 / (2 \cdot 2000) \approx 0.007$ nats, so a divergence below 0.05 indicates

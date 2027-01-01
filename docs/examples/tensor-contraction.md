@@ -81,7 +81,7 @@ quantity in a larger model.
 
 The three latent declarations introduce the two embedding maps and the interaction tensor as first-class arrows: `pred_embed` and `arg_embed` have tensors of shape `(4, 2)`, and `interaction`, whose domain is the product `PredDim * ArgDim`, has a tensor of shape `(2, 2, 3)`.
 
-The `contraction` declaration types each input wire and names the composition rule:
+The `contraction` declaration types each input wire and specifies the composition rule:
 
 <!-- compile: false, because it repeats the contraction declaration of the QVR source above, which compiles as a whole with the objects it names -->
 ```qvr
@@ -210,7 +210,7 @@ x_in = torch.zeros(1, 1)
 print("true scores:", true_score.round(decimals=2).tolist())
 ```
 
-The `mu` step is a deterministic `let`: it reads the three sampled tensors out of the trace environment, reshapes each back to its declared arrow shape, and returns the $4 \times 3$ contraction. Reshaping is what makes the step total, since a clamped site arrives flattened, and the third-order `interaction` is the one arrow whose shape a flat vector cannot be read off.
+The `mu` step is a deterministic `let`: it reads the three sampled tensors out of the trace environment, reshapes each back to its declared arrow shape, and returns the $4 \times 3$ contraction. Reshaping makes the step total, since a clamped site arrives flattened, and the third-order `interaction` is the one arrow whose shape a flat vector cannot be read off.
 
 ### Checking the joint density
 

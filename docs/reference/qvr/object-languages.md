@@ -54,7 +54,7 @@ Shifting the variables of that sort renumbers it, and substitution for a variabl
 leaves it as written, since the two are numbered apart
 ([Variables of several sorts](#variables-of-several-sorts)). A plain number that no binder
 renames, such as a position in a list, is an argument of a `data [type=Int]` sort: unlike an
-`index` argument it names no variable, so shifting, substitution and instantiation leave it as
+`index` argument it refers to no variable, so shifting, substitution and instantiation leave it as
 written.
 
 A `data` sort may also hold the values of any closed type in scope whose equality is decidable,
@@ -100,7 +100,7 @@ type of the skipped binder `y` is `Next(Base)`.
 [`std.syntax.typed_lambda`](../stdlib/syntax/typed_lambda.qvr.md) provides
 `define_named`, a declaration splice that resolves named binders before
 checking the term.
-Here is the same definition written with names and a locally declared index.
+The definition below is the same one written with names and a locally declared index.
 
 <!-- compile: qiec -->
 ```qvr
@@ -191,7 +191,7 @@ test "an operation moves the variables of the sort it names" =
     expect Proofs.Proof.eq(Proofs.Proof.shift.Hyp(open, 0, 1), At(Use(1), Proofs.Term.var(0)))
 ```
 
-In both proofs, `Use(0)` names the hypothesis and `Proofs.Term.var(0)` the term, whichever binder is
+In both proofs, `Use(0)` refers to the hypothesis and `Proofs.Term.var(0)` to the term, whichever binder is
 inside the other. [Stark, Schäfer and Kaiser (2019)](https://doi.org/10.1145/3293880.3294101) number
 the variables of each sort apart in the same way.
 
@@ -245,7 +245,7 @@ constructors into those sorts, and equations between their terms:
 
 | Refused, with code `syntax-extension` | Reason and remedy |
 | --- | --- |
-| a sort or constructor that the syntax already has from one it extends, or two extended syntaxes that each declare it | one name would denote two things; rename one of them, both of which the message locates |
+| a sort or constructor that the syntax already has from one it extends, or two extended syntaxes that each declare it | one name would denote two declarations; rename one of them, both of which the message locates |
 | a constructor that builds a term of an inherited sort | a function over the extended syntax covers its constructors, and would meet one it has no case for; declare the constructor in the extended syntax, or a sort of the extension that holds the inherited one |
 | a binder of an inherited object sort that no constructor of the extended syntaxes binds | terms of that sort have no variables; bind the sort where it is declared |
 | an equation between terms of an inherited sort | a type has one equality wherever its values are used; state the equation in the extended syntax |
@@ -313,7 +313,7 @@ equality may be coarser on embedded terms.
 | Refused, with code `syntax-extension` | Reason |
 | --- | --- |
 | two sorts that extend one sort | a copied argument of that sort would have two readings |
-| a sort that extends one of a mutually recursive group without the others | the terms of the group contain each other and have one fold; the message names the sorts to extend |
+| a sort that extends one of a mutually recursive group without the others | the terms of the group contain each other and have one fold; the message lists the sorts to extend |
 | a sort that extends a data or index sort, or a sort that is not inherited | there are no constructors to copy |
 | an added constructor with the name of an inherited one | one name would denote two constructors of the sort |
 
@@ -381,7 +381,7 @@ At compile time the rules are checked: their termination is proved by a recursiv
 assumed, every critical pair must join, and a law is routed to [normalization by evaluation](https://en.wikipedia.org/wiki/Normalisation_by_evaluation) or to
 equality saturation by its shape
 ([Equations and normalization](../../semantics/equations.md)). A failure is reported at the
-syntax or the equation, naming the rule and, for a critical pair, the peak and the two normal forms.
+syntax or the equation, with the rule and, for a critical pair, the peak and the two normal forms.
 
 The checked theory is `Program.theories[name]`, a
 [`SignatureTheory`][quivers.structural.theories.theory.SignatureTheory] with `normalize` and `equal_modulo`.
@@ -473,7 +473,7 @@ name:
 | --- | --- |
 | `Within(rule, premise, failure)` | the premise of the rule, counted from 0, fails for the reason inside |
 | `Concluding(rule, failure)` | the rule matches the inputs and its conclusion has another output |
-| `Unbound(index, size)` | a `lookup` in a context with `size` entries names no entry |
+| `Unbound(index, size)` | a `lookup` in a context with `size` entries finds no entry |
 | `Clash(left, right)` | the term a rule requires and the one it met have no common instance |
 | `Cyclic(unknown, part, left, right)` | an equation asks for a term that contains itself |
 | `NoRule(judgment, inputs)` | no rule concludes the judgment from the inputs |
@@ -521,6 +521,6 @@ Curry-style typing judgment in [`std.syntax.types`](../stdlib/syntax/types.qvr.m
 
 ## Deduction binders
 
-A deduction's `binders` line names the constructors of its logical forms that bind a variable in
+A deduction's `binders` line lists the constructors of its logical forms that bind a variable in
 their first argument, as in `Lam(x, App(bark, Var(x)))`. Each bound variable is renamed to the
 canonical name of its de Bruijn level, so alpha-equivalent logical forms are one chart item.

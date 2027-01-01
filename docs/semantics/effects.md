@@ -55,7 +55,7 @@ class. Beside each, [`quivers.monadic.theories`](../api/monadic/theories.md) has
 extends. The class's theory is the [colimit](https://ncatlab.org/nlab/show/colimit) of a diagram with
 one node per class it extends, directly or not, and one theory inclusion per extension, computed by
 panproto through the [theory engine](../api/gat/engine.md). A class shares its ancestors' symbols
-because the inclusions relate them, never because names coincide, and the colimit's provenance names
+because the inclusions relate them, never because names coincide, and the colimit's provenance records
 the class that declared each law. `ThMonadPlus`, for instance, is `ThMonad` and `ThAlternative` glued
 along `ThApplicative`. The laws are equations in one universe sort, stated with the combinators of
 `ThCombinators` (application `app`, `id`, curried composition `dot`, and the section `applyto`), so
@@ -350,7 +350,7 @@ equations besides:
   \mathsf{in}\ \mathcal{E}[\mathsf{return}\ y]$ for a request or a call $c$ that does not reach $h$, such
   as a request to an instance the computation does not handle.
 
-A call whose row names a handled instance is replaced by the body of its callee. A `case` on a constructor
+A call whose row includes a handled instance is replaced by the body of its callee. A `case` on a constructor
 application is its branch, and any other `case` is treated as a conditional. A conditional can
 share a value across its branches when the value is available at their join. A result that reads a
 pattern field or a local bound inside a branch is carried to the join as part of the conditional's
@@ -604,7 +604,7 @@ derivatives. The implemented exact
 scalar interpreters admit the listed rational primitives under their
 definedness conditions. They refuse an input-dependent comparison at
 equality when the chosen branch lacks a regularity certificate. A
-portable rational derivative declaration names its primal and actions.
+portable rational derivative declaration specifies its primal and actions.
 The checked interpreter verifies those actions throughout the primal
 rational domain before running them. [Scalar reference and checked rules](../api/qiec/effects.md#rational-derivative-rules)
 

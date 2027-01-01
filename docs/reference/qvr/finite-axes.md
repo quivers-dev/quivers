@@ -23,7 +23,7 @@ An axis is `Fin n`, an [index sort](types-and-indexed-families.md) whose constru
 arguments, a closed [family](types-and-indexed-families.md) whose constructors bind no statics of
 their own and carry finite fields, an enumerated object, `Bool`, `Unit`, a product `A * B`, or a
 closed [record or variant](records-variants-and-functions.qvr.md) of finite types. An axis over any other
-type is refused with `qiec-axis`, naming the property that fails: `Real` and `Int` have infinitely
+type is refused with `qiec-axis`, which reports the property that fails: `Real` and `Int` have infinitely
 many values, a recursive index sort has infinitely many elements, the elements of a recursive
 family are not enumerated, an indexed family's constructors depend on its indices, an open row has
 unknown fields. A family is recursive when a value of it holds another value of it, at any
@@ -84,7 +84,7 @@ one over another type of that size, so `Real[World]` is never passed where `Real
 expected. A list literal checked against a tensor over finite types, such as
 `let t : Real[Place] = [1.0, 2.0]`, lists one entry per element of the leading axis's type in that
 type's element order and has the type it is checked against; one of another length is refused,
-naming the type. An unannotated list literal is positional (`Real[Fin 2]`).
+and the refusal reports the type. An unannotated list literal is positional (`Real[Fin 2]`).
 `Fin n` is written only as an axis; the positions it ranges over are `Int` values.
 
 A family's constructor may carry a tensor over a record or over a family of nullary constructors,
@@ -367,7 +367,7 @@ An axis's name is the name it is written with (`Subject`, `World`), the spelling
 in place (`Bool * Bool`), or `Fin n`, and its coordinates are its elements' spellings (`Bo`, `{knows = true, linguist = false}`, `true`)
 or positions. The dimension names must be the axes of the type, and every axis must state each of
 its coordinates exactly once: a missing, unknown, or repeated coordinate fails the run with
-`qiec-run-data`, naming the axis and the coordinate. Labeled data is put in the canonical order the
+`qiec-run-data`, which reports the axis and the coordinate. Labeled data is put in the canonical order the
 type fixes, so the order of a table's rows changes neither the run nor the key a cached run is
 stored under ([`FitCache`][quivers.incremental.fits.FitCache]).
 [`align_value`][quivers.qiec.axis_data.align_value] performs the alignment for a Python caller.

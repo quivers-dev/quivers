@@ -15,7 +15,7 @@ No-U-Turn Sampler (NUTS), help locate those failures.
 
 ## Reading `CompileError`
 
-A compile failure raises a [`CompileError`](../../api/dsl/compiler.md) whose `line` and `col` give the source position and whose message names the problem. A program declared `Pure` that draws:
+A compile failure raises a [`CompileError`](../../api/dsl/compiler.md) whose `line` and `col` give the source position and whose message states the problem. For instance, compiling a program declared `Pure` that draws fails:
 
 ```python
 from quivers.dsl import CompileError, loads
@@ -38,7 +38,7 @@ except CompileError as e:
 line 3, col 0: program 'p' is declared as Pure but body uses effects ['Sample']
 ```
 
-The common kinds of error:
+The table lists the common kinds of error:
 
 | Kind | Example | Remedy |
 |---|---|---|
@@ -154,7 +154,7 @@ An `MCMCResult` has three diagnostic fields:
 - `result.ess[site]`: the bulk effective sample size of each site.
 - `result.total_divergences`: the number of divergent transitions over all chains.
 
-Their thresholds and remedies are in the [diagnostics table of QVR chapter 8](../qvr/08-diagnostics-and-comparison.md#convergence-diagnostics). One further symptom: when every chain stays at its starting point, change `init_strategy` (`"jitter"`, `"prior"`, `"zero"`, or `"guide"` with a fitted guide passed to `MCMC.run`, as in [QVR chapter 3](../qvr/03-hierarchical.md#initialization-and-mass-matrix)).
+Their thresholds and remedies are in the [diagnostics table of QVR chapter 8](../qvr/08-diagnostics-and-comparison.md#convergence-diagnostics). When every chain stays at its starting point, change `init_strategy` (`"jitter"`, `"prior"`, `"zero"`, or `"guide"` with a fitted guide passed to `MCMC.run`, as in [QVR chapter 3](../qvr/03-hierarchical.md#initialization-and-mass-matrix)).
 
 ## A debugging recipe
 

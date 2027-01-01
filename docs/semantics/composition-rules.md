@@ -143,7 +143,7 @@ $\mathbf 0 \otimes a = \mathbf 0$ on five values of $a$ in $[0, 1]$.
 
 A *contraction* composes several morphisms at once. It is written in
 [Einstein summation](https://en.wikipedia.org/wiki/Einstein_notation) (einsum) notation, a string
-such as `ab,bc,cd->ad` that names each axis by a letter and reduces every letter absent from the
+such as `ab,bc,cd->ad` that labels each axis with a letter and reduces every letter absent from the
 output [@vasilache2018tensor]. Under the module's rule, $\otimes$ replaces multiplication and
 $\bigoplus$ replaces the sum, so `ab,bc->ac` is the composite `>>`.
 
@@ -193,7 +193,7 @@ another. It is either an entrywise map of class `CarrierMap`
 `MorphismTransformation`, the library's class for maps that rewrite a whole matrix, such as a row
 normalization. Each transformation $t$ has a source rule and a target rule, and we write
 $t : \mathrm{Trans}[\mathcal V, \mathcal W]$ when its source is $\mathcal V$ and its target is
-$\mathcal W$. Transformations live in their own namespace, separate from morphisms. They may be
+$\mathcal W$. Transformations have their own namespace, separate from morphisms. They may be
 bound with `let`, composed with `>>>`, and passed to `change_base`.
 
 ### 5.1 Composition
@@ -251,7 +251,7 @@ $\llbracket f \rrbracket$. Bayesian inversion also swaps the domain and the codo
 
 The checker requires that the source of each step equal the target of the step before it, and
 that the source of $t$ equal the rule of $f$ in $f.\mathrm{change\_base}(t)$. A mismatch is a
-compile error that names the two rules, with the line and column of the expression.
+compile error that reports the two rules, with the line and column of the expression.
 
 ## 6. Relation to the rest of the language
 

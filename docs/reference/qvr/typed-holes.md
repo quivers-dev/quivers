@@ -145,7 +145,7 @@ assert int(done.value) == 11
 
 A filling is a core value checked against the goal of every hole of its name; it may mention the
 bindings the hole sees and may contain holes of its own, which a later resumption fills. A filling
-of another type, one that mentions a binding the hole cannot see, or one that names no hole is
+of another type, one that mentions a binding the hole cannot see, or one that matches no hole is
 refused with `qiec-hole-fill`. A stopped run resumes once.
 
 ## Export

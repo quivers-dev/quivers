@@ -95,7 +95,7 @@ deduction CG[S = std.semiring.LogProb] : Atom -> Atom [start=S, depth=4, toleran
     rule harm_comp : span(I, K, Fwd(X, Y)), span(K, J, Fwd(Y, Z)) |- span(I, J, Fwd(X, Z))
 ```
 
-The header's `[S = std.semiring.X]` names the
+The header's `[S = std.semiring.X]` selects the
 [semiring instance](../reference/qvr/semirings.md) the deduction runs in (the log
 semiring without one), and the option block sets the start category, a bound
 `depth` on the constructor depth of categories, an optional `tolerance`, the
@@ -182,7 +182,7 @@ which structures they identify: the non-associative calculus NL identifies none,
 exchange, L adds associativity, and LP has both. Rather than writing each identification as
 a rule, which would make it a weighted derivation step and close a cycle, a deduction can take its
 items modulo the equations of a [theory](../reference/qvr/theories.md). A view sends the
-theory's structure operation to an item template, and extending the view names the laws once:
+theory's structure operation to an item template, and extending the view states the laws once:
 
 ```text
 view plain_lp : LP -> Sequents
@@ -269,7 +269,7 @@ A rule, a view's template and the image of an equation read a label in the modul
 them, in this order: a variable of the view's operation, a symbol of the deduction's vocabulary
 (a signature's atoms included, wherever it is declared), a constructor the module declares, a
 constructor that one `open` brings into scope, and, in a rule, a pattern variable. With
-`import logic as P` and `open P (Conj)`, the rule `need(Conj(A, B)) |- need(A)` names the
+`import logic as P` and `open P (Conj)`, the rule `need(Conj(A, B)) |- need(A)` refers to the
 constructor `Conj` of `logic`, as `P.Conj` and `P.Formula.Conj` do. A bare label that two opens
 bring in as different constructors is ambiguous and refused with both named; a qualified spelling
 resolves it
@@ -656,7 +656,7 @@ within `tolerance`. Such a run raises
 [`ContractNotMet`](../api/qiec/contracts.md#quivers.qiec.contracts.ContractNotMet) by default.
 With `on_failure=FailurePolicy.RETURN_UNESTABLISHED`, `run_deduction` instead returns the last
 iterate as an [`Unestablished`](../api/qiec/contracts.md#quivers.qiec.contracts.Unestablished)
-value, whose report names the stop and its residual. A nonconvergent system raises an execution
+value, whose report gives the stop and its residual. A nonconvergent system raises an execution
 error when the caller's `fuel` budget is exhausted.
 
 ```python
@@ -711,7 +711,7 @@ a deduction or a parser built from rule schemata adds.
 
 ### Rule weights computed from matching fields
 
-In a checked `LogProb` deduction, `#[weight=operation]` names the computation of one rule
+In a checked `LogProb` deduction, `#[weight=operation]` specifies the computation of one rule
 application's log weight. The named `define` takes variables from the instantiated rule
 telescope, in order of first occurrence in the written premises. Position fields have type
 `Int`. Term fields have the deduction's own nominal item type. The operation returns
@@ -894,7 +894,7 @@ small as the mass grows.
 In a checked program, `let mass = parse_linear(Linear, sentence, 16)` selects
 the same span executor and returns a scalar `LogWeight`. With the weights
 above it gives $\log 0.5$. Its sentence is a rank-one token tensor that can
-come from program data or a checked local binding. If the deduction names
+come from program data or a checked local binding. If the deduction declares
 a start category, the result is the mass of that category over the full
 sentence. With no start category, it sums all full-span categories.
 
@@ -1003,7 +1003,7 @@ The declared `depth` belongs to the deduction rather than
 to the search: a conclusion deeper than the bound is not derivable, so a search
 that exhausts the bounded closure without the goal returns
 `D.WitnessResult.Refuted`, and a certificate with such a conclusion is invalid,
-with a reason that names the bound. A supplied certificate is checked
+with a reason that states the bound. A supplied certificate is checked
 independently of the item and work limits. The caller can inspect the
 successful certificate by matching on its rule and occurrence constructors,
 such as `D.Certificate.rule.finish`.
@@ -1082,7 +1082,7 @@ Grounding uses the indexed agenda to find the rule instances. The runtime
 grounds the forest again on each invocation.
 
 In a native checked trace, each completed built-in outcome fold emits
-`deduction.outcomes`. The event names the selector, the raw or normalized
+`deduction.outcomes`. The event records the selector, the raw or normalized
 mass mode, and the indexed packed-forest schedule. It reports the number
 of full-span goal items before grouping and positive-mass rows after
 grouping. Construction work counts indexed lookups, candidates examined,
@@ -1465,7 +1465,7 @@ The original proof indices are also in scope. `x0` and `x1` are the endpoints,
 and `x2` is the category. If the span carries a logical form, it is `x3`.
 The mapped index also has a positional name, `x3` for category-only spans
 and `x4` for spans with a form.
-Each `axiom` clause names a lexical production. A lexical operation can
+Each `axiom` clause identifies a lexical production. A lexical operation can
 take the word as a `String` or have no value parameters. Rule operations
 take the interpreted premises in order. The compiler solves an operation's
 static parameters from the expected parameter and result types.

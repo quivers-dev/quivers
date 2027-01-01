@@ -34,14 +34,14 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
 
 ## 1. Forms, contexts, and rules
 
-A judgment form $J(a_1 : S_1\ m_1, \dots, a_n : S_n\ m_n)$ names a sort $S_i$ of one syntax and a mode
+A judgment form $J(a_1 : S_1\ m_1, \dots, a_n : S_n\ m_n)$ gives a sort $S_i$ of one syntax and a mode
 $m_i \in \{\mathtt{in}, \mathtt{out}\}$ for each argument. At most one argument has the sort
 $\mathtt{Context}[T]$, a list of terms of sort $T$. The argument whose sort the syntax binds variables
 of is *scoped* by the context: its free variable with [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index) $i$ has the $i$-th entry of the
 context, counted from the innermost, as its $T$. The context extension $(\Gamma, x : A)$ is the
 context of a body that binds $x$; the built-in judgment $\mathtt{lookup}(\Gamma, i, A)$, with modes
 `in`, `in`, `out`, reads an entry; and the pattern `S.var(i)` matches a variable of the scoped sort
-$S$. An index that names no entry, a negative one included, is a failure of `lookup`: the judgment
+$S$. An index that refers to no entry, a negative one included, is a failure of `lookup`: the judgment
 does not hold of the term.
 
 A rule
@@ -64,7 +64,7 @@ bidirectional typing [@dunfield2021bidirectional]. The mode check reads a rule a
 inputs of the conclusion determine their variables; the premises are read left to right, and each
 premise may use the variables determined so far and determines the variables of its outputs; at the
 end, every variable of an output of the conclusion must be determined. A rule that fails is refused
-at the rule, naming the variable no input or earlier premise determines. A variable the inputs do not
+at the rule, and the refusal reports the variable that no input or earlier premise determines. A variable the inputs do not
 fix, such as $A$ in `app` before the first premise has run, becomes a unification variable whose
 value a later premise solves.
 
@@ -98,7 +98,7 @@ of the first rule in declaration order whose conclusion matches the goal's input
 itself a judgment, the failure is that premise's own, and so on, so a failure is a path of rules and
 premises to one of the following reasons.
 
-- A `lookup` fails because the index names no entry, or because the entry does not unify with the
+- A `lookup` fails because the index refers to no entry, or because the entry does not unify with the
   one required.
 - The inputs match a rule and an output does not unify with the conclusion's, such as
   `cannot unify Base('o') with Base('nat')`, or would have to contain itself. This is a failure of
@@ -126,7 +126,7 @@ semiring the best derivation. No second chart implementation is involved.
 
 ## 5. Static discharge of a lexicon
 
-The option `[lexicon=G]` on a typing judgment of the form $J(\Gamma, t, A)$ names a deduction $G$ whose
+The option `[lexicon=G]` on a typing judgment of the form $J(\Gamma, t, A)$ refers to a deduction $G$ whose
 lexicon holds terms of the syntax. At compile time each lexical entry's logical form is read as a
 closed term and typed in the empty context. An entry whose logical form has no derivation fails
 `qvr check` at the entry, with the constraint that could not be solved, so an ill-typed lexical entry

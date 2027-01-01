@@ -70,7 +70,7 @@ make a block something other than code of the module:
 A block whose body includes a corpus file with `--8<--` shows that file and is not code either;
 import the file's module to use it.
 
-A module path names a `.qvr.md` file as it names a `.qvr` file: `pkg.arith` is
+A module path refers to a `.qvr.md` file as it does to a `.qvr` file: `pkg.arith` is
 `<root>/pkg/arith.qvr` or `<root>/pkg/arith.qvr.md`. A root that provides both is refused as
 ambiguous.
 
@@ -85,8 +85,8 @@ expect double(21) == 42
 
 A fence written ```` ```qvr example ```` holds the steps of an [example](testing.md): `let`
 bindings and `expect` lines. It is a test of the module, run by `qvr test`, named by the document
-and the fence's line (`<document>:<line>`), and a failed expectation names its own document line.
-An example is not code, so it enters no content hash. The info string may carry the example's
+and the fence's line (`<document>:<line>`), and a failed expectation reports its own document line.
+An example is not code, so it enters no content hash. The info string may include the example's
 option block, as ```` ```qvr example [numbers=float64] ```` for an example whose computation leaves
 the rationals; the options and their refusals are those of an
 [`example` declaration](testing.md#examples).
@@ -112,7 +112,7 @@ it. A reference inside a fenced block is part of that block, not prose.
 ```
 ````
 
-An `{experiment}` directive names an [experiment](experiments.md) of the module. `qvr weave`
+An `{experiment}` directive refers to an [experiment](experiments.md) of the module. `qvr weave`
 runs the experiment (or reads its stored records) and writes the directive's body:
 
 ````markdown
@@ -131,7 +131,7 @@ A woven result is *stale* when the experiment's hash is no longer the one it rec
 program, data, fixed values, method, or seed changed. `qvr weave --check` refuses every stale
 result, unwoven directive, directive whose experiment does not plan, and broken prose reference,
 each with its line and column, and writes nothing. It checks each directive on its own, so a document
-with several stale results reports each of them. A stale result's diagnostic names its experiment
+with several stale results reports each of them. A stale result's diagnostic reports its experiment
 and what changed: the program, whose hash the body records; a data file, whose pin it records; an
 experiment it reads whose own result is stale; or, when none of these changed, its settings.
 
@@ -142,7 +142,7 @@ qvr weave --check doc.qvr.md    # refuse stale results and broken references
 
 ## Pinned results in Quarto
 
-A `{qvr-result}` fence selects an observable from one immutable run. It names
+A `{qvr-result}` fence selects an observable from one immutable run. It gives
 the experiment, the sweep point, the run digest, and the selector. See the
 [experiment reference](experiments.md#pinned-results) for the
 request fields, available selectors, and how to refresh a fit.

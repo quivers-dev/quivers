@@ -69,7 +69,7 @@ goal in $I$: the sum, over the goal's derivations, of the product of their weigh
 
 A weight written in the source, or learned, is a log weight. An instance whose carrier holds log
 weights reads it as an element. Any other instance reads it as its unit, because a log weight
-names no element of its carrier. So the answer in `Boolean` is derivability and the answer in
+denotes no element of its carrier. So the answer in `Boolean` is derivability and the answer in
 `Counting` is the number of derivations.
 
 ## 4. Convergence
@@ -101,7 +101,7 @@ be removed. A cycle of items would have to return to the same measure, so every 
 cycle survives the removal. If all steps preserve the measure, the checker moves to the
 next one.
 
-When a cycle remains, the checker names its rules. The remaining steps may increase and
+When a cycle remains, the checker reports its rules. The remaining steps may increase and
 decrease the measure or change it in ways the measure leaves incomparable. This test
 is conservative, since the actual input can rule out a cycle among the remaining steps.
 

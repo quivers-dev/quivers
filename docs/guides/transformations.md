@@ -35,7 +35,7 @@ Thresholding before composition can thus give a different relation
 from thresholding afterward.
 
 QVR binds transformations with `define`, composes them with `>>>`, and applies them
-with the postfix `change_base`. Transformation names live in their own namespace,
+with the postfix `change_base`. Transformation names are in their own namespace,
 apart from morphism names.
 
 ### Transformations without arguments {#singletons}
@@ -69,7 +69,7 @@ These transformations take one argument, an object or a morphism:
 | `l2_normalize(B)` | object | `Real` | `Real` |
 | `bayes_invert(prior)` | morphism | `Markov` | `Markov` |
 
-The object argument of the normalizers names the output axes over which each row is
+The object argument of the normalizers gives the output axes over which each row is
 normalized. All four are morphism transformations.
 
 ### Binding and composing transformations
@@ -203,7 +203,7 @@ Each module declares its rule with `composition` and a level:
 | `composition X [level=rule]` | any `CompositionRule` | whatever the resolved rule's class allows |
 
 Using `identity`, `dagger`, `trace`, `cup`, or `cap` in a module whose rule is not an
-`Algebra` raises a `CompileError` that names the operation and the rule's level.
+`Algebra` raises a `CompileError` that reports the operation and the rule's level.
 
 ### User-defined inline rules
 

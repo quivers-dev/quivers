@@ -140,7 +140,7 @@ or a list of `(N_m, K)` tensors with one index array each.
 ### Product groupings
 
 A group can be identified by a pair, such as a school and a subject. The header then
-names the product, `[over=[School, Subject]]`, and each `observe` gives one index array
+gives the product, `[over=[School, Subject]]`, and each `observe` gives one index array
 per factor, `[via=[school_idx, subject_idx]]`. The compiler turns each pair into one
 group index in row-major order, the last factor varying fastest, and the block collects
 the rows that share a school and a subject before summing over the class:

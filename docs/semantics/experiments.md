@@ -73,7 +73,7 @@ is the pair of its declaring module and its name, so $e$ of $m$ and an $e$ of th
 distinct. The upstream is planned at the file that declares it, as a direct run of it is, so its
 points, data, dependencies, and pins are those of its own module. Resolution resolves $E$ first,
 so the experiments and their upstream clauses form a graph that must be acyclic; a cycle is
-refused, naming its path, with each experiment's module when the cycle spans modules.
+refused, and the refusal gives its path, with each experiment's module when the cycle spans modules.
 
 When $E$ sweeps $y_1 \in W_1, \ldots, y_q \in W_q$, the reading experiment must sweep each
 $y_j$ over exactly $W_j$, and its point $p$ reads the upstream point $u_x(p)$ with the same value
@@ -89,7 +89,7 @@ The value bound is read from the record of $u_x(p)$:
 - when $E$ is a fit, the projection $\pi_x$: the posterior mean of a site or of every site
   (a record labelled by site), or $K$ draws of a site or of every site, the draws at positions
   $\lfloor iN/K \rfloor$, $0 \le i < K$, of the $N$ draws in chain order. A fit without a
-  projection, a projection naming a site the program does not have, and $K > N$ are refused.
+  projection, a projection that refers to a site the program does not have, and $K > N$ are refused.
 
 Running a point whose record is absent first runs the upstream points it reads, each reusing its
 own stored record. A point's record lists each upstream point hash and record key it read, with the

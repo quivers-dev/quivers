@@ -94,7 +94,7 @@ recovers.
 
 `ccg.lexicon` declares `lexicon Words for English`. Every category an entry names is checked against the atoms of `English` and the signatures it extends, so a misspelled atom is refused at the entry. The lexicon's own `atoms` line declares the logical-form constants its entries mean (`the`, `cat`, ...), and every entry carries `#[learnable]`: its log weight is a parameter the fit trains. `Mary` has two entries, the plain `NP` and the type-raised `S/(S\NP)` that forward composition needs, and the chart sums over both.
 
-The root module's deduction `CCG` names its parts instead of restating them. `extends English, C.Composition[n <= 1]` takes the fragment's atoms and the library's application rules, together with every instance of its harmonic and crossed composition schemata whose degree `n` is at most one; `lexicon Words` takes the lexicon module's entries. The six rules that result are named after their schema and parameters:
+The root module's deduction `CCG` refers to its parts by name. `extends English, C.Composition[n <= 1]` takes the fragment's atoms and the library's application rules, together with every instance of its harmonic and crossed composition schemata whose degree `n` is at most one; `lexicon Words` takes the lexicon module's entries. The six rules that result are named after their schema and parameters:
 
 | Rule | Sequent | Combinator |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ The `score_sentence` program connects the grammar to a probabilistic program: `p
 
 ### DSL features
 
-- **A package**: the directory's `qvr.toml` names the package and the module it exposes, and every module path starts with the package's name (`ccg.english` is `ccg/english.qvr`).
+- **A package**: the directory's `qvr.toml` declares the package and the module it exposes, and every module path starts with the package's name (`ccg.english` is `ccg/english.qvr`).
 - **`deduction signature`** and **`lexicon L for S`**: a grammar's categories and its words are separate modules, each checked on its own.
 - **`extends S, T[n <= 1]`**: a deduction takes the rules of library signatures, restricted to the schema instances it wants.
 - **`extends C.Reified` with `deriving (Quote[C.Category via q])`**: chart items reify as library values, with a generated naturality property.
@@ -284,4 +284,4 @@ Application and harmonic composition are theorems of the [Lambek calculus](https
 
 ## Semiring selection
 
-The choice of semiring affects the parser's behavior: `LogProb`, the default, accumulates inside log-weights (numerically stable, differentiable). `Viterbi` returns the highest-weight derivation. `Counting` counts distinct derivations. `Boolean` checks membership without weights. The same deduction serves all four objectives through its header parameter, `deduction CCG[S = std.semiring.Counting]`, which names an [instance](../reference/qvr/semirings.md) of `std.semiring`.
+The choice of semiring affects the parser's behavior: `LogProb`, the default, accumulates inside log-weights (numerically stable, differentiable). `Viterbi` returns the highest-weight derivation. `Counting` counts distinct derivations. `Boolean` checks membership without weights. The same deduction serves all four objectives through its header parameter, `deduction CCG[S = std.semiring.Counting]`, which specifies an [instance](../reference/qvr/semirings.md) of `std.semiring`.

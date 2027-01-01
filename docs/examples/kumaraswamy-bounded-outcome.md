@@ -6,7 +6,7 @@ The regression puts a [Kumaraswamy distribution](https://en.wikipedia.org/wiki/K
 on a response in $(0, 1)$ [@kumaraswamy1980bounded]. A log link sends the
 covariate to a positive first shape parameter, so the response support stays
 fixed as the predictor changes. The CDF and quantile use elementary powers,
-which may make inverse-CDF sampling cheaper than for a Beta likelihood.
+which may make inverse-CDF sampling take less computation than for a Beta likelihood.
 
 $$
 \begin{aligned}
@@ -84,7 +84,7 @@ different predictor values can be more interpretable than comparing the raw
 
 ## Walkthrough
 
-`object Resp : FinSet 200` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over, and `object Val : Real 1` is the value space of what the program returns, so the signature reads `Resp -> Val`. The domain names the plate. The codomain names the space the returned value lives in, which for a real scalar is `Real 1`.
+`object Resp : FinSet 200` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the responses are observed over, and `object Val : Real 1` is the value space of what the program returns, so the signature reads `Resp -> Val`. The domain is the plate. The codomain is the space that contains the returned value, which for a real scalar is `Real 1`.
 
 `let b <- sample HalfNormal(scale=2.0)` gives the global second shape parameter a weakly informative positive prior. The uniform Kumaraswamy occurs at $a = b = 1$. A half-Normal is not centered specifically on that value. The two coefficients carry unit-Normal priors, `let eta = gamma_0 + gamma_1 * x` binds the linear predictor over the exogenous covariate `x`, and `let a = exp(eta)` maps it into the positive first shape parameter. `return a` exposes the per-row fitted shape. The implied mean is $E[Y_n] = b\,B(1 + 1/a_n, b)$. This parameterization has no standard one-number concentration equal to `1 / (1 + 1 / b)`.
 

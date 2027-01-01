@@ -166,7 +166,7 @@ shows how static arguments are received, and the
 [finite collection operations](collection-expressions.qvr.md#operation-reference) use the extents they
 fix to compute result shapes.
 
-Family names and constructor names live in separate namespaces. A constructor is an ordinary
+Family names and constructor names are in separate namespaces. A constructor is an ordinary
 name: `Cons(x, xs)` applies it to its fields, and `Nil` alone is a nullary constructor wherever no
 local of that name is in scope. Its static arguments are the family's parameters followed by the
 constructor's own telescope, and the elaborator infers them

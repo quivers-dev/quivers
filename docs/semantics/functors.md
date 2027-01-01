@@ -85,7 +85,7 @@ result is a new identity $(\iota_M :> S)\#s$ whose abstract families are known o
 
 Static interpretation produces two programs from one module graph.
 
-* The **run-time program** names every declaration of every instance by its flat name and every
+* The **run-time program** refers to every declaration of every instance by its flat name and every
   item of a sealed module or of an argument by the declaration that realizes it. It is the program
   that is compiled and run.
 * The **checking program** is the run-time program with three changes. The items of a functor's
@@ -163,7 +163,7 @@ Together these give the guarantee the module layer makes: if the checking progra
 run-time program compiles and means the generic code applied to the arguments it names. The checks
 are sound and complete for what they decide by name and by structure (missing, mismatched, and
 manifest items; sharing constraints), and the witnesses inherit the QIEC checker's soundness. Two
-things are not checked here. Effect laws stated in a signature are local theories of the
+cases are not checked here. Effect laws stated in a signature are local theories of the
 instance, checked for every handler installed for it ([effects](effects.md)); and a deduction
 stated by its header is matched by its header alone, so generic code can use it only through
 items the signature declares.

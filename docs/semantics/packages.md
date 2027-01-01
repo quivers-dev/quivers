@@ -10,7 +10,7 @@ publications join into lineages and how releases derive from one another.
 ## Builds
 
 A *package* is a manifest and a set of modules whose paths begin with the package's name. A
-*requirement* names a package and either a pinned source (a directory, a git commit, or the
+*requirement* specifies a package and either a pinned source (a directory, a git commit, or the
 standard library) or a minimum version in a *listing*: a git index, or an atproto package, which is
 identified by its publisher's DID and its name whether an index's grant or a package reference
 names it. A build is a map from package names to package versions.
@@ -49,10 +49,10 @@ publication: a requirement $(p, v)$ on a publication $p$ is read as a requiremen
 lineage $L$ that holds $p$, with respect to the successions established for the root's trusted
 indexes, and the versions of $L$ are the version numbers of $\mathrm{Rel}(L)$. Minimal version
 selection then runs unchanged with lineages for publications. A requirement keeps $p$ as its
-origin beside $L$, so an explanation names the publication a manifest or version record wrote,
+origin beside $L$, so an explanation reports the publication a manifest or version record wrote,
 while requirements are grouped and compared by $L$. Its refusals gain two cases:
 
-* a requirement names a version of $p$ that is an orphan, a release outside $\mathrm{Rel}(L)$; and
+* a requirement refers to a version of $p$ that is an orphan, a release outside $\mathrm{Rel}(L)$; and
 * two releases of $\mathrm{Rel}(L)$ share a version without a within-version pair.
 
 The selected version $v$ of $L$ is realized by one release: the release of a within-version pair
@@ -135,7 +135,7 @@ data are [@foster2007combinators; @litt2020cambria]:
   the inventory of $J$ spelled in $I$'s paths (through $\phi^{-1}$): it drops exactly the removed
   paths and adds exactly the added ones;
 * the composite of $\eta$, lifted along $\phi$, is applied to every dependent's usage schema at
-  once. Getting a usage through the lens it instantiates keeps every place that names a path in the
+  once. Getting a usage through the lens it instantiates keeps every place that refers to a path in the
   domain of $\phi$ and puts every other place in the lens's *complement*.
 
 A kept place is respelled $\phi(\pi(s))$; a place in the complement has no lens and is reported

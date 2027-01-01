@@ -111,7 +111,7 @@ program eight_schools_noncentered : School -> Values [effects=[Sample, Score]]
 export eight_schools_noncentered
 ```
 
-A mean-field guide often fits this form better. Whether it agrees with NUTS is a question for the diagnostics below.
+A mean-field guide often fits this form better. The diagnostics below check whether it agrees with NUTS.
 
 ## NUTS
 
@@ -140,7 +140,7 @@ print("ESS tau:", result.ess["tau"].item())
 print("divergences:", result.total_divergences)
 ```
 
-`result.r_hat` is the rank-normalized split R-hat [@vehtari2021rhat], which compares the variance between chains with the variance within them. `result.ess` is the effective sample size, and `result.total_divergences` counts trajectories whose numerical integration error blew up [@betancourt2015hierarchical]. With 50 warmup steps and 100 draws, R-hat for `tau` is usually above 1.01 and its effective sample size is a few dozen at most. Thresholds and remedies are in [chapter 8](08-diagnostics-and-comparison.md#convergence-diagnostics).
+`result.r_hat` is the rank-normalized split R-hat [@vehtari2021rhat], which compares the variance between chains with the variance within them. `result.ess` is the effective sample size, and `result.total_divergences` counts trajectories whose numerical integration error grew too large [@betancourt2015hierarchical]. With 50 warmup steps and 100 draws, R-hat for `tau` is usually above 1.01 and its effective sample size is a few dozen at most. Thresholds and remedies are in [chapter 8](08-diagnostics-and-comparison.md#convergence-diagnostics).
 
 ### Centered or non-centered?
 

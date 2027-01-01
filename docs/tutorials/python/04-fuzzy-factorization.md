@@ -55,7 +55,7 @@ R = observed(X, Z, R_data)
 
 ## Learnable factorization
 
-Two learnable morphisms, created with [`morphism`](../../api/core/morphisms.md):
+Create two learnable morphisms with [`morphism`](../../api/core/morphisms.md):
 
 ```python
 f = morphism(X, Y)   # learnable: X -> Y
@@ -130,7 +130,7 @@ f_luk = morphism(X, Y, algebra=LUKASIEWICZ)
 f_godel = morphism(X, Y, algebra=GODEL)
 ```
 
-`BOOLEAN` composes crisp relations. `LUKASIEWICZ` uses the t-norm of [Łukasiewicz logic](https://en.wikipedia.org/wiki/%C5%81ukasiewicz_logic) with the bounded sum $\min(1, \sum_i x_i)$. `GODEL` uses minimum and maximum, the operations of [Gödel–Dummett logic](https://en.wikipedia.org/wiki/G%C3%B6del%E2%80%93Dummett_logic) and of possibility theory. The code is the same for each, and only the meaning of composition changes.
+`BOOLEAN` composes crisp relations. `LUKASIEWICZ` uses the t-norm of [Łukasiewicz logic](https://en.wikipedia.org/wiki/%C5%81ukasiewicz_logic) with the bounded sum $\min(1, \sum_i x_i)$. `GODEL` uses minimum and maximum, the operations of [Gödel–Dummett logic](https://en.wikipedia.org/wiki/G%C3%B6del%E2%80%93Dummett_logic) and of possibility theory. The code is the same for each.
 
 ## Next
 

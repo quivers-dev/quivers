@@ -88,7 +88,7 @@ pooling term.
 
 ## Walkthrough
 
-`object Arm : FinSet 2` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the concentrations are allocated over, `object Batch : FinSet 40` is the plate the counts are observed over (20 batches per arm), and `object Val : Real 1` is the value space of what the program returns, so the signature reads `Batch -> Val`. The domain names the observation plate. The codomain names the space the returned value lives in, which for a real scalar is `Real 1`.
+`object Arm : FinSet 2` is the [plate](https://en.wikipedia.org/wiki/Plate_notation) the concentrations are allocated over, `object Batch : FinSet 40` is the plate the counts are observed over (20 batches per arm), and `object Val : Real 1` is the value space of what the program returns, so the signature reads `Batch -> Val`. The domain is the observation plate. The codomain is the space that contains the returned value, which for a real scalar is `Real 1`.
 
 The per-arm concentration parameters `conc1` and `conc0` have independent HalfCauchy priors with scale $2$. `let a = conc1[arm_idx]` and `let b = conc0[arm_idx]` gather each batch's pair through the exogenous arm-assignment vector, the same indexed lookup the [2PL IRT example](irt-2pl.md) uses for its cross-classified design. The `observe` step then scores the batch's successes under a Beta-Binomial likelihood with shared trial count `n_trials`, also provided through input data. `return a` exposes the fitted per-batch success concentration. Conversion probabilities can be summarized from `conc1 / (conc1 + conc0)` after drawing both sites.
 

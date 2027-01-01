@@ -147,8 +147,8 @@ program two_rows(x : Real) : Line -> Weights[2, 3]
 export two_rows
 ```
 
-A codomain that names a static parameter is compared with the returned value where the program is
-declared, for every value of the parameter. A codomain that names none, such as `Real 1` in a
+A codomain that mentions a static parameter is compared with the returned value where the program is
+declared, for every value of the parameter. A codomain that mentions none, such as `Real 1` in a
 program that returns its input `x : A`, is compared at each instance, where `A` is a type. A program
 over a type may draw another at its own parameter, as `same[B](x)`, and the instances of the
 outer program then decide the inner one as well.
@@ -218,13 +218,13 @@ on `stop` around the call and compare the payload with the expected error.
 A `let` expression may apply a family's constructor: written bare, opened from an import, or
 qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a constructor a deduction
 declares for its items, as in `let item = Mix.span(0, 2, Mix.S, Mix.same)`. A step the checked
-lowering does not elaborate is refused once with `qiec-program-gap`, located at the step and naming
+lowering does not elaborate is refused once with `qiec-program-gap`, located at the step, with
 the program that holds it.
 
 A `let` states the type of what it binds after its name, as in
 `let s : Real + Int = inj[1](3)`, which means `let s = (inj[1](3) : Real + Int)`. An integer literal
 stated `Real` is a real number, and an injection or a constructor is read at the stated sum or
-family. The `:` of a draw, as in `let x : Item <- sample Normal(0, 1)`, names the plate the draw
+family. The `:` of a draw, as in `let x : Item <- sample Normal(0, 1)`, gives the plate the draw
 is indexed by.
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
@@ -256,7 +256,7 @@ observation input.
 A `report` step binds its name exactly as `let` does, and is written only at the top level of a
 program body. It declares a derived quantity: a fit of the program in an
 [experiment](experiments.md#reports) evaluates it at each retained draw and summarizes it beside
-the sites. A report that names a site or a parameter of the program, or a name reported twice, is
+the sites. A report with the name of a site or a parameter of the program, or a name reported twice, is
 refused.
 
 ### Batched parameters
@@ -282,11 +282,11 @@ export batched
 
 Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
 the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
-differ are refused at the draw unless an `over` clause names the draw's axes.
+differ are refused at the draw unless an `over` clause gives the draw's axes.
 
 ### Which axis a parameter reads
 
-A parameter of a draw that names its axes is read along the axes that range over the same objects as
+A parameter of a draw that gives its axes is read along the axes that range over the same objects as
 its own. With `u : Real[Fin B, Fin A]` and `s : Real[Fin A]`, each entry of
 `Normal(loc=u, scale=s) [over=[A, B]]` reads `u` at its positions along `B` and `A`, and `s` at its
 position along `A`:
@@ -347,7 +347,7 @@ the draw a batch, an argument whose leading axes are that batch's rows is read o
 row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` with `log_rate :
 Real[Fin n]` scores each row at its own rate.
 
-An annotation names a vector or matrix family's event axis when the step writes no `over` and
+An annotation is a vector or matrix family's event axis when the step writes no `over` and
 neither an argument written as a tensor nor the family's declaration fixes the event, and it is the
 plate otherwise, whatever the size of the event: a declared family whose value type is
 `Real[Fin 2]` observed as `observe rows : Participant <- Evidence(model=code)` scores one row per
@@ -356,7 +356,7 @@ participant, reading `code` one entry per participant. Likewise
 two elements. A single number spread over the annotated axis, such as `concentration=1.0`, and a
 data input the draw itself types fix no event. A draw that means one variate over the annotated
 axis states it, `[over=[Dim, Dim]]` for a matrix family or `[over=K]` for a vector family, and an
-annotation that names an `over` or `iid_over` axis restates that axis, which the value holds
+annotation that is an `over` or `iid_over` axis restates that axis, which the value holds
 once. The checked program
 and the compiled runtime read every draw in this order:
 
@@ -377,7 +377,7 @@ export shaped
 
 Here `x` is a `2 x 3 x 4 x 5` array of independent normals, its batch the annotation `A`, the
 `iid_over` axis `I` and the `over` axes `B` and `K`, since a scalar family has no event axis. The
-annotation `K` of `p` names the event of a `Dirichlet` whose arguments fix no event, so `p`
+annotation `K` of `p` gives the event of a `Dirichlet` whose arguments fix no event, so `p`
 holds one point of the 5-simplex per element of `I`, a `3 x 5` array.
 
 ## Local finite-arrow composition
@@ -692,7 +692,7 @@ with `data:per-row-vector-parameter`, and NumPyro, Pyro, and Edward2 render it.
 Each data input is given at its checked type. The reference machine validates every argument. The
 compiled runtime, which computes gradients and runs stochastic variational inference (SVI) and MCMC
 (`log_joint`, `trace`, `rsample`, and the inference built on them), refuses a datum whose shape or
-element type contradicts its checked type, and names the datum and every admissible shape. Examples
+element type contradicts its checked type, and reports the datum and every admissible shape. Examples
 are a vector for a scalar input, an index of shape `(rows, units)` for a vector over `Row`, a
 cutpoint table of neither the shape with one row per draw nor the shared shape, and a floating-point tensor for an `Int`
 index. An open extent takes the length of the first datum it shapes. Both runtimes thus score the
@@ -790,7 +790,7 @@ A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`
 `Categorical`, `Multinomial` and `OneHotCategorical`, takes a point of
 the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative
 entries whose sum is one. A vector off the simplex is refused when the distribution is built, on
-the reference machine and on the compiled runtime, with a message that names its sum; it is never
+the reference machine and on the compiled runtime, with a message that gives its sum; it is never
 divided by its sum. Weights that are not normalized are given as `logits=log(w)`, or divided by
 their sum in the program. In exact numbers the sum must equal one. In floating numbers with unit
 roundoff $u$ ($2^{-53}$ for `float64`, $2^{-24}$ for `float32`) the sum of $n$ entries, taken in
@@ -916,7 +916,7 @@ defines the zero-weight convention and order of reductions.
 
 The native executor and QIEC reference machine support weighted observations.
 All eleven external transpilation targets refuse this source form
-with `qiec:weighted-observe:<program>`, where the final component names the
+with `qiec:weighted-observe:<program>`, where the final component is the name of the
 entry. Authored calls of the checked weight primitives have their own
 [capability boundary](computations.md#built-in-values-and-distributions);
 the [measured support matrix](../../transpile-support.md) records both cases.
@@ -1048,7 +1048,7 @@ contributes once per run, so the log joint is the sum of the three runs' log joi
 
 A call with an empty effect row (`!{}`) can compute each minimum from its own pair. A call that
 reads only shared values runs once. A call that reads a draw runs at each position of a single
-run axis. QVR names the offending step if it cannot plate the program, for instance if a call
+run axis. QVR reports the offending step if it cannot plate the program, for instance if a call
 itself draws a sample. To call a program separately at each index, one can also write
 `let xs <- traverse(for i : Fin 100. i, i -> sub(...))`. This traverses the indices without
 collecting the draws at a single plated site.
@@ -1083,7 +1083,7 @@ binding resolves as any name of the caller does: its binding before the step, el
 the caller under that name (here `g`). An input label the step leaves unbound is refused at check
 time with the label and the step's line, even when the caller binds a name of the same spelling, and
 so is a binding of a name the program does not read, takes as a parameter, or binds itself. Since
-the binding names a binding of the caller where that binding is in scope, renaming it consistently
+the binding refers to a binding of the caller where that binding is in scope, renaming it consistently
 keeps every content hash, and binding a label to another name changes them. A call inside a
 computation body passes every parameter as an argument and takes no bracket block.
 
@@ -1216,7 +1216,7 @@ position in that range, so `real(int(z) + 1)` is 1 at the first value on every t
 A family with a fixed set of atoms has no values for the index object to name. In
 `marginalize z : Row <- Bernoulli(probs=p)` the object indexes the latent, so there is one `z` per
 element of `Row`, whether `p` is one number or one number per element. An observation over `Row`
-reads its own element, and an observation over other rows names its index map with `via`.
+reads its own element, and an observation over other rows gives its index map with `via`.
 Without the index object there is one `z` for the block.
 
 When each observation or score contributes a weight for one element of `z`, QVR sums over the
@@ -1334,7 +1334,7 @@ sequence with one value.
 
 A scan reads nothing of the program that applies it by spelling. Its input labels are the free data
 names of its cells (the names a program cell reads without binding them, such as a transition matrix
-`W` or a noise scale `q`) and the label its `init=` names. The apply step that runs the definition
+`W` or a noise scale `q`) and the label its `init=` gives. The apply step that runs the definition
 binds every input label in a bracket block, each to a name of the applying program's scope or to a
 number:
 
@@ -1360,11 +1360,11 @@ any name of the applying program does: its binding before the step, else a data 
 under that name. A number is bound as a `let` before the step. Any other value is computed with a
 `let` first. An input label the step leaves unbound is refused at check time with the label and the
 step's line, and so is a binding no scan of the step reads, a label bound twice, and a bracket block
-on a definition that runs no scan. Since the binding names a binding of the applying program where
+on a definition that runs no scan. Since the binding refers to a binding of the applying program where
 that binding is in scope, renaming it consistently (the binding and the right side of the bracket
 block) keeps every content hash, and binding a label to another name changes them.
 
-`init=` stays on `scan(...)`, where it names an input label rather than a binding. A `define` is
+`init=` is written on `scan(...)`, where it gives an input label rather than a binding. A `define` is
 written where no binding of an applying program is in scope, so a name there cannot refer to one,
 while a label can: each application binds it lexically. Keeping the label on the scan also tells
 apart the initial states of several scans of one definition, as in a `fan` of two recurrences, each
@@ -1378,7 +1378,7 @@ log joint is the log density of the whole trajectory,
 $\sum_t \log p(h_t \mid x_t, h_{t-1})$. A cell that is a deterministic morphism contributes no site.
 A cell may also be a program, whose steps run once per position under three rules.
 
-1. **Scope.** A name that a program cell reads without binding it is an input label, and reads
+1. A name that a program cell reads without binding it is an input label, and reads
    what the apply step binds it to: a sampled site, a `let`, or a program input of the applying
    program, read at that binding's type (a scalar, a plated vector, or a draw with a matrix value),
    or, for a name the program does not bind before the step, a data input of the program under
@@ -1386,7 +1386,7 @@ A cell may also be a program, whose steps run once per position under three rule
    applying program cannot bind such a data input afterwards. A name the cell binds itself is local
    to the cell and is not visible after the scan. Gradients flow through the bindings the cell
    reads.
-2. **Sites.** Every site the step reaches is reached once per position, and is one stacked site
+2. Every site the step reaches is reached once per position, and is one stacked site
    under its label. Its value has the shape `(batch, T, ...)`: the occurrence axis follows the batch
    axis and lays the occurrences out in the order the scan visits the positions, so entry `[:, n]`
    is position $n$ from the left, and position $T - 1 - n$ for a reversed scan over $T$ positions. A
@@ -1402,7 +1402,7 @@ A cell may also be a program, whose steps run once per position under three rule
    label. A program cell's own labels are the source's. Two sites of one program that would share a
    label, such as a program cell's site and the scanning program's or another scan's, are refused on
    both runtimes with one diagnostic at the scan.
-3. **Observations.** An `observe y` in the cell observes one value per position. The scanning
+3. An `observe y` in the cell observes one value per position. The scanning
    program takes the whole sequence as its observation input `y`, with the position axis first: the
    checked elaboration types it `A[Fin <input>_extent, Fin ...]` when one position's value is
    `A[...]`. The compiled runtime takes a batch of sequences with the position axis after the batch
@@ -1602,7 +1602,7 @@ and the chain adds $\sum_{t=1}^{T} e_t = \log p(o_1, \dots, o_T)$ to the joint, 
 run, and the reference machine by running the cell's elaborated program with its block enumerated
 under a handler that keeps one weight per state. Gradients reach every parameter the cell reads.
 
-1. **The cell.** `program cell(x_t, z_prev) : X * S -> S` consists of `let` steps (which may read
+1. The cell `program cell(x_t, z_prev) : X * S -> S` consists of `let` steps (which may read
    the entry, the previous state, and the cell's input labels), then one
    `marginalize z : S <- Categorical(...)` with `probs=` or `logits=` and the default
    `reduction=logsumexp`, then `return z`. `S` is a declared `FinSet` or a static binder of the
@@ -1614,7 +1614,7 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    `X` at that axis, and the previous state reads its axis over `S`. The tables the scanning
    program passes then fix a binder `X`, as the first state's distribution fixes `S`, and a table
    passed at an extent that differs from the one the cell reads it at is refused at the apply step,
-   naming the table, the entry, and its object. The scanning program's own domain names the entries it
+   and the refusal reports the table, the entry, and its object. The scanning program's own domain gives the entries it
    passes, so it is declared at the same object: `program run[X : Nat](...) : X -> Out` for the cell
    above. A binder `X` that no table
    the cell reads by the entry fixes is refused, as any static binder the scanning program does
@@ -1628,20 +1628,20 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    `state = j`. A score's value at $z_t = j$ is added to $\log p(o_t \mid z_t = j)$ in
    $\ell_t(j)$, as an observation's log density is, so `let picked = row[z]` and
    `score e = log(picked)` weigh state $j$ by the entry's $j$-th likelihood.
-2. **The first state.** `init=p` names an input label, which the apply step binds to a probability
+2. For the first state, `init=p` gives an input label, which the apply step binds to a probability
    vector over `S` that the program binds before the step; its length is the number of states. It is the distribution of $z_0$, which
    emits nothing, and a vector with zeros starts the chain among the other states. A chain without
    `init=` is refused with `scan:marginal:init:<cell>`.
-3. **Order.** `reverse=true` visits the positions from the last to the first, so the chain runs
+3. `reverse=true` visits the positions from the last to the first, so the chain runs
    right to left, and the observations are still read in input order.
-4. **The binding.** The states are summed out, so the name the `sample` step binds holds no state,
+4. The states are summed out, so the name the `sample` step binds holds no state,
    and reading it later or returning it is refused with `scan:marginal:read:<name>`. A trace records
    it as the chain's log marginal likelihood, one value per run, and records no site per position.
 
 #### Gaussian messages
 
 A transition family declaring [`GaussianMessages`][quivers.qiec.chain_messages.GaussianMessages]
-names its location parameter and the spreads it accepts, each with its form: `Normal` takes `loc`
+gives its location parameter and the spreads it accepts, each with its form: `Normal` takes `loc`
 and `scale`; `MultivariateNormal` takes `loc` and one of `covariance_matrix`, `precision_matrix`,
 and `scale_tril`. The state is a declared `Real` object of dimension $d$. The entry reads tables as a
 finite chain's does: over a static binder of the cell, as in
@@ -1695,19 +1695,19 @@ to the joint. $S_t$ is factored by Cholesky, $e_t$ is computed from the whitened
 covariance update is the Joseph form, which stays symmetric positive semidefinite under rounding.
 Each step takes $O(d^3 + d^2 k + k^3)$ time.
 
-1. **Linearity.** The transition's location is affine in the previous state; each observation's
+1. Linearity. The transition's location is affine in the previous state; each observation's
    location is affine in the next state and reads no previous state; spreads and weights read no
    state. The affine forms are sums, differences, scalings, `matmul`s, and calls of learned
    functions that are affine maps. Anything else is refused with `scan:marginal:affine:<cell>`,
-   which names the subexpression that is not affine.
-2. **Parameters.** Each draw gives the location and exactly one declared spread, each a name, an
+   which reports the subexpression that is not affine.
+2. Parameters. Each draw gives the location and exactly one declared spread, each a name, an
    indexed name, or a number; a nested family or list is bound with a `let` first, and anything else
    is refused with `scan:marginal:parameters:<cell>`. Every observation's family declares Gaussian
    messages, so conditioning keeps the message Gaussian.
-3. **Time variation.** A coefficient that reads the entry or an observed sequence is re-read at each
+3. Time variation. A coefficient that reads the entry or an observed sequence is re-read at each
    position, so time-varying $F_t$, $Q_t$, $H_t$, and $R_t$ are written as values indexed by the
    entry.
-4. **Missing and tempered observations.** An observation with `[weights=w]` contributes
+4. Missing and tempered observations. An observation with `[weights=w]` contributes
    $p(o_t \mid z_t)^{w_t}$. A weight of $0$ is a missing observation: its update is skipped, its
    $R_t$ is never factored, and it adds nothing. A weight of $1$ is an ordinary observation, so an
    exact observation ($R_t$ singular) is admitted. Any other weight scales the noise to $R_t / w_t$

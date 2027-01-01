@@ -278,8 +278,8 @@ constructions above rather than by a mechanism of its own.
    checked law by law, with a law established only by a decision on a
    finite carrier or by a proof the algebra claims
    ([semirings as theory parameters](semirings.md)). A deduction generic
-   over `[S : T]` is generic over the models of $T$, which is what lets one
-   chart computed in the free instance answer for every instance.
+   over `[S : T]` is generic over the models of $T$, so one
+   chart computed in the free instance answers for every instance.
 3. **Type classes.** The type classes and arrow classes of
    [`quivers.monadic`](../api/monadic/theories.md) are panproto theories,
    each composed by colimit from its parents along their signatures, so a

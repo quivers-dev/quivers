@@ -82,16 +82,16 @@ beta_1   2.67  0.029      2.6      2.7      107       75  1.02     0.003  0.0018
 sigma   0.279  0.019     0.25     0.31       36       42  1.01    0.0032  0.0017
 ```
 
-The diagnostics and the usual thresholds [@vehtari2021rhat]:
+The table gives the diagnostics and the usual thresholds [@vehtari2021rhat]:
 
 | Column | Meaning | Threshold | If it fails |
 |---|---|---|---|
 | `r_hat` | Rank-normalized split R-hat, the larger of its bulk and folded forms: between-chain against within-chain variance | below 1.01 for every quantity | More warmup, more draws, or a better parameterization. |
 | `ess_bulk`, `ess_tail` | Effective sample size: the number of independent draws with the same precision, for the center and the tails of the distribution | at least 100 per chain | Longer runs or a better parameterization. |
 | `mcse_mean`, `mcse_sd` | Monte Carlo standard error of the posterior mean and standard deviation | small relative to `sd` | More draws. |
-| divergences (`result.total_divergences`) | trajectories of Hamiltonian Monte Carlo (HMC) whose integration error blew up [@betancourt2015hierarchical] | zero | Raise `target_accept` toward 0.99, or reparameterize ([chapter 3](03-hierarchical.md#non-centered-parameterization)). |
+| divergences (`result.total_divergences`) | trajectories of Hamiltonian Monte Carlo (HMC) whose integration error grew too large [@betancourt2015hierarchical] | zero | Raise `target_accept` toward 0.99, or reparameterize ([chapter 3](03-hierarchical.md#non-centered-parameterization)). |
 
-With 50 warmup steps and 100 draws for each of two chains, the run above misses the R-hat and effective sample size thresholds. Raise the budget for real fits.
+With 50 warmup steps and 100 draws for each of two chains, the run above misses the R-hat and effective sample size thresholds. A fit meant for analysis needs a larger budget.
 
 The same estimators apply to any tensor laid out as `(num_chains, num_draws, *event_shape)`. `result.r_hat` uses [`rhat`](../../api/diagnostics/convergence.md#quivers.diagnostics.convergence.rhat), and `result.ess` and `result.ess_tail` use [`ess`](../../api/diagnostics/convergence.md#quivers.diagnostics.convergence.ess) with `method="bulk"` and `method="tail"`. [`mcse`](../../api/diagnostics/convergence.md#quivers.diagnostics.convergence.mcse) gives the Monte Carlo standard error. They also diagnose a quantity derived from the draws, such as the ratio of the slope to the noise scale:
 

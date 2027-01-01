@@ -98,7 +98,7 @@ exponential of a symmetric matrix and
 parameterization; [`HouseholderBijector`][quivers.continuous.manifold_bijectors.HouseholderBijector]
 is a volume-preserving orthogonal map.
 
-A program names these maps in a pushforward as `Cayley(n=..., k=...)`, `SymmetricExp(n=...)`,
+A program writes these maps in a pushforward as `Cayley(n=..., k=...)`, `SymmetricExp(n=...)`,
 `CholeskyProduct(n=...)` and `Householder(vectors=...)`. The sizes are integer literals, which fix
 the shape of the value: `Cayley(n=3, k=2)` takes a law on $\mathbb{R}^3$ ($d = nk - k(k+1)/2$)
 and its draws land on $V(3, 2)$ as $3 \times 2$ frames, while `SymmetricExp(n=2)` and
@@ -251,4 +251,4 @@ No transpile target has these families, so each target refuses them by capabilit
 A matrix that is not positive definite, or a singular system, stops the run with the code
 `linalg:singular-system`; an index outside the matrix stops it with `sparse:index`. Derivatives
 flow to the values and the real operands; indices and masks are constants. No transpile target
-spells these builtins, so each target refuses a program that uses them, naming the builtin.
+spells these builtins, so each target refuses a program that uses them and reports the builtin.

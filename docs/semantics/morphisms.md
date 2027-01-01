@@ -225,7 +225,7 @@ declaration is checked against them once:
 A literal class argument is one vector, with one entry per element of the codomain; a nested list
 is refused. The draw claims `Fin K` at the codomain's size, and the checker holds the construction
 to the number of classes its arguments state. Any other declaration is refused where it is
-written, with a message that names the codomain the family can be read at.
+written, with a message that gives the codomain the family can be read at.
 
 The third and fourth rows convert the value drawn. The draw's site holds the family's own value, a
 `Bool` or an `Int`, and the name a step binds holds the value converted. The law at $\sigma$ is the
@@ -402,10 +402,10 @@ A family may be used both as the initializer of a declaration and as an inline d
 (`let x <- sample Family(args)`), with the same parameters, support, and density.
 
 In a declaration `morphism f : A -> B [over=E, iid=I] ~ F(args)`, the option `over` states which
-named factors of the domain and codomain are event axes, and `iid` names batch axes. Each takes one
+named factors of the domain and codomain are event axes, and `iid` states which are batch axes. Each takes one
 axis name or a bracketed list, as in `[over=cod, iid=dom]` or `[over=[dom, cod]]`. For
 $f : A \to B$ whose factors are $a_1, \dots, a_m$ and $b_1, \dots, b_n$, with sizes $d_i$, `over`
-names a set $E$ of $r_F$ factors as event axes. All other factors, on either side, are batch axes,
+selects a set $E$ of $r_F$ factors as event axes. All other factors, on either side, are batch axes,
 and the declaration states
 
 $$

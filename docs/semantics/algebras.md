@@ -16,7 +16,7 @@ matrix entry [@kelly1982basic].
 ## 1. The built-in instances {#1-the-eleven-algebras}
 
 Each row gives the carrier, the two operations, and the unit and zero that the class
-implements. The last column names the structure. Each class states the laws of that structure
+implements. The last column gives the name of the structure. Each class states the laws of that structure
 as claims with a status, and the law grid of the evidence harness checks every claim of every
 shipped instance ([§6](#6-capabilities-and-the-status-of-laws)). The library checks none of
 these laws at run time.
@@ -213,7 +213,7 @@ of every entry [@golan1999semirings]. It is the construction on which carriers o
 statistics are built, whose second component is acted on by probabilities.
 
 A class lists the laws it adds, and `laws()` collects them along the hierarchy. The laws, the
-records of evidence and the claims live in `quivers.core.laws`. For each law a member claims,
+records of evidence and the claims are defined in `quivers.core.laws`. For each law a member claims,
 `claim(law)` returns a `LawClaim` whose status is read from its evidence, so the two cannot
 disagree:
 
@@ -226,7 +226,7 @@ disagree:
 - `Tested`: finitely many cases of a larger domain, which can refute a law and cannot establish
   it. The laws about the implementation (the form of the zero and the unit, the sum of no terms,
   the tie rule) quantify over every shape and dtype, so the law grid tests them; the evidence
-  names the test, its domain and the number of cases, and the grid checks that number.
+  records the test, its domain and the number of cases, and the grid checks that number.
 - `Assumed`: membership in the class is the only ground.
 
 Proved and decided claims are *established*. The evidence is read from declarations of the

@@ -78,7 +78,7 @@ program hmm : Symbol -> StartProbs
 export hmm
 ```
 
-The chain starts from $z_0 \sim$ `start`, moves by `transition`, and emits each symbol from the state it moves to. The block observes the cell's input `symbol`, so the scanned sequence is the observed symbols. In `[over=State, iid_over=State]` on `transition`, `over` names the event axis of one Dirichlet draw (one row on the simplex over `State`) and `iid_over` the axis along which rows are drawn independently, so `transition` is a row-stochastic matrix with a Dirichlet prior on each row.
+The chain starts from $z_0 \sim$ `start`, moves by `transition`, and emits each symbol from the state it moves to. The block observes the cell's input `symbol`, so the scanned sequence is the observed symbols. In `[over=State, iid_over=State]` on `transition`, `over` gives the event axis of one Dirichlet draw (one row on the simplex over `State`) and `iid_over` the axis along which rows are drawn independently, so `transition` is a row-stochastic matrix with a Dirichlet prior on each row.
 
 The program's log joint density is the sum of the three Dirichlet log priors and the log marginal likelihood. A forward recursion written in PyTorch reproduces it:
 
@@ -139,7 +139,7 @@ The recursion stays in log space, so a chain of thousands of positions, whose pa
 
 The gallery file [`hmm.qvr`](../../examples/source/hmm.qvr) is not an HMM likelihood. Its export `hmm` composes three morphisms under the `product_fuzzy` composition rule, `initial >> repeat(transition) >> emission`. Under that rule a learnable table (`role=parameter`) holds entries in $[0, 1]$, its rows are not normalized, and the composite is neither a forward probability nor a Viterbi score. Its second export, `hmm_program`, marginalizes a single state shared by the whole emitted sequence, and its `transition_rows` draw does not enter the likelihood. The `hmm` program of the previous section is the HMM.
 
-On a `morphism` declaration the axes of a prior are set by the options `over` (event axes) and `iid` (axes of independent replication), with `cod` and `dom` naming the codomain and domain:
+On a `morphism` declaration the axes of a prior are set by the options `over` (event axes) and `iid` (axes of independent replication), with `cod` and `dom` referring to the codomain and domain:
 
 <!-- compile: false, because it is one declaration, shown apart from the declaration of the State it names -->
 ```qvr

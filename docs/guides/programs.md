@@ -153,7 +153,7 @@ and `observe r : N <- F(args)` scores one observed value per element of `N`.
 
 ## Return statement
 
-`return` names the program's output, one value (`return y` in `model` above) or a tuple:
+`return` gives the program's output, one value (`return y` in `model` above) or a tuple:
 
 <!-- compile: cumulative -->
 ```qvr

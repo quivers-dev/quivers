@@ -120,11 +120,11 @@ For these *nominal* kinds the name is content, so two such declarations with equ
 distinct and renaming one changes its hash. Every other structure declaration is identified by
 content: two objects of the same carrier are one object.
 
-A deduction is not nominal, although it owns learned parameters. The checked core reads them with
+A deduction is not nominal, though it owns learned parameters. The checked core reads them with
 `Param.get` at a [`ParameterName`][quivers.qiec.ParameterName]: the deduction's name as the
 owner and the production's member path (`lex.0`, `rule.app:`), both names the core resolves by
 spelling, so they become ordinals like site labels. Renaming the deduction, or one of its rules,
-therefore changes no hash, while the spellings stay among the free names of every entry that reads
+thus changes no hash, while the spellings stay among the free names of every entry that reads
 them, which a fit's key records (see [what a fit is keyed by](#what-a-fit-is-keyed-by)): a renamed
 grammar reuses no stored fit whose parameters it would read under other names. Two deductions that
 differ in a rule, a lexical entry, or an option differ in content and hash differently; two that
@@ -215,7 +215,7 @@ A declaration also has a *nominal* identity, by which one checked module refers 
 [`ComputationId`](../api/qiec/identifiers.md), a [`FamilyId`](../api/qiec/identifiers.md), and so
 on. Two declarations with equal content hashes keep distinct nominal identities. A nominal identity
 derives from the module that declares the entity and from the names as that module writes them. A
-declaration therefore has the same identity in its own module and in every program that imports it,
+declaration thus has the same identity in its own module and in every program that imports it,
 whichever module is the root. What lies under a declaration (a call site, a branch, an effect
 instance, a selector) belongs to the module of that declaration, not to the module of a name it
 mentions.

@@ -135,8 +135,8 @@ The top bar shows, separated by `·`:
 - the loaded file path (or `<no file>`),
 - the module's `Algebra` (`ProductFuzzyAlgebra`, `LogProbAlgebra`, …),
 - counts such as `N obj · M space · K morph · J rule · L qiec`, and
-- the active runtime as `runtime:LABEL`, and, when `:set target=` names one, the
-  transpile target whose limits `:load` reports, as `target:NAME`. After a successful `:run`, the same fragment names the entry
+- the active runtime as `runtime:LABEL`, and, when `:set target=` selects one, the
+  transpile target whose limits `:load` reports, as `target:NAME`. After a successful `:run`, the same fragment shows the entry
   point and its kind, `entry:NAME(program)` or `entry:NAME(computation)`,
   its value as `last:NAME=VALUE:TYPE`, and a program's `log_joint=`, and after a
   failed one it shows `failed:NAME[CODE]`, so a run out of fuel reads
@@ -188,12 +188,12 @@ is also clickable and opens that file at that line in `$EDITOR`
 
 The input pane is a multi-line `TextArea` with three additions:
 
-1. **Bracket pairing.** Typing `(`, `[`, or `{` inserts the matching
-   closer and parks the cursor between them.
-2. **Auto-indent on Enter.** Lines that end with `(`, `[`, `{`, `:`,
+1. Bracket pairing. Typing `(`, `[`, or `{` inserts the matching
+   closer and places the cursor between them.
+2. Auto-indent on Enter. Lines that end with `(`, `[`, `{`, `:`,
    `->`, `=`, or `<-` get one extra indent on the next line so
    `program` / `deduction` blocks stay aligned.
-3. **Tab completion** (described below).
+3. Tab completion (described below).
 
 The evaluation key ([Key bindings](#key-bindings)) evaluates the buffer and clears it
 on success.
@@ -935,12 +935,12 @@ The strip is hidden when there are no diagnostics.
 
 Two frontends respond to clicks:
 
-- **Identifiers in rendered output.** Clicking an identifier colored as a
+- Identifiers in rendered output. Clicking an identifier colored as a
   type, a function, or a namespace fires `:info NAME` in the eval
-  log. Works on any text the renderer painted with one of those
+  log. This works on any text the renderer painted with one of those
   semantic colors: names the environment knows, types the grammar classifies,
   built-in functions, algebras.
-- **`PATH:LINE:COL` footers.** The `-- declared at ...` line under
+- `PATH:LINE:COL` footers. The `-- declared at ...` line under
   every `:info` body is a clickable link that launches
   `$EDITOR +LINE PATH` (for instance `vi +5 model.qvr`,
   `code --goto model.qvr:5`).
@@ -1026,9 +1026,9 @@ Cell semantics:
 
 Notebook features:
 
-- **Tab completion** routes through the same completer as the TUI
+- Tab completion routes through the same completer as the TUI
   and LSP.
-- **Inspect (`Shift-Tab`)** routes through `:info`, showing the
+- Inspect (`Shift-Tab`) routes through `:info`, showing the
   declaration in the inspector panel.
 - The kernel's language metadata advertises `pygments_lexer: qvr`. Frontends
   that support Pygments use the bundled lexer. The package does not include a

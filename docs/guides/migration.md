@@ -58,14 +58,14 @@ With status 1, standard error has one line for each refusal, with its file, line
 and the compiler's diagnostic, then the number of files refused. The place is in the migrated
 text. There are three usual causes:
 
-- **The source was not valid in its own release.** The migrator has the grammar of an earlier
+- The source was not valid in its own release. The migrator has the grammar of an earlier
   release and not its compiler, so it cannot tell such a file from a valid one before it
   migrates it.
-- **The file imports a file that was not part of the run.** The compiler reads the import from
-  disk, where it is still written for the source revision. The message names the import. Migrate
+- The file imports a file that was not part of the run. The compiler reads the import from
+  disk, where it is still written for the source revision. The message identifies the import. Migrate
   both files in one run.
 
-- **The file mixes the two surfaces.** A file that uses one construct of the installed release
+- The file mixes the two surfaces. A file that uses one construct of the installed release
   does not parse at the source revision, so no hop can read it, and the command leaves it as
   written. Older forms may remain beside the new construct. The message says that the file was
   not rewritten. Change those forms by hand.
@@ -95,7 +95,7 @@ records an outcome for every fragment as `review PATH:LINE: ...`.
 
 ## Common invocations
 
-`--from` names the grammar revision the source was written for, as a release tag such
+`--from` gives the grammar revision the source was written for, as a release tag such
 as `vX.Y.Z`. It is required, since a `.qvr` file does not record its revision and the
 migrator does not guess. `--to` defaults to the grammar of the installed release.
 
@@ -153,20 +153,20 @@ qvr migrate --check
 
 Kept:
 
-- **Everything outside a rewritten construct.** A rewrite replaces only the bytes of the
+- Everything outside a rewritten construct. A rewrite replaces only the bytes of the
   tokens it changes, so the rest of the file, its layout included, is kept byte for byte.
-- **Top-level comments.** File headers and comments between declarations pass through
+- Top-level comments. File headers and comments between declarations pass through
   unchanged.
-- **Comments in bodies.** Comments inside declaration bodies pass through as written, in
+- Comments in bodies. Comments inside declaration bodies pass through as written, in
   document order among the rewritten entries.
-- **Comments in lexicon blocks.**
-- **Doc comments.** `#!` lines move with the declaration they document.
-- **Comments in multi-line brackets.** Where the source revision allows a multi-line
+- Comments in lexicon blocks.
+- Doc comments. `#!` lines move with the declaration they document.
+- Comments in multi-line brackets. Where the source revision allows a multi-line
   `[...]`, `(...)`, or `{...}`, comments inside it are kept.
 
 Changed or dropped:
 
-- **Comments inside single-line brackets.** A one-line bracketed list cannot contain
+- Comments inside single-line brackets. A one-line bracketed list cannot contain
   a comment, so a comment there must move into a multi-line bracket, opened with a
   newline after the bracket, to be kept.
 
@@ -258,9 +258,9 @@ family, an export, or a sample site, every module of a dependent package that na
 run record of a program that draws it, must follow. `qvr migrate --dependency` does that with the
 same machinery:
 
-1. **Update the manifest.** Point the dependency at its new version (a new `rev`, `version`, or
+1. Update the manifest. Point the dependency at its new version (a new `rev`, `version`, or
    `path`) and leave `qvr.lock` as it is: the lockfile records the version migrated from.
-2. **Migrate.** From inside the package:
+2. Migrate from inside the package:
 
    ```bash
    qvr migrate --dependency worlds@1.0.0..2.0.0 --dry-run runs/*.json
@@ -276,10 +276,10 @@ same machinery:
    renamed symbol (another declaration in scope captures it) is refused. Run records given as
    paths get the migrated program's site table and site values, matched by
    [site identity](../reference/qvr/linking-and-sites.md#site-addresses-identities-and-run-records).
-3. **Review what has no lens.** A place that names a symbol the new version removed is listed
+3. Review what has no lens. A place that refers to a symbol the new version removed is listed
    with its file, line, and column, its file is left unchanged, and the command exits 1. Rewrite
    those places by hand against the new interface.
-4. **Lock.** `qvr lock` pins the new version; `qvr build` then checks everything against it.
+4. Lock. `qvr lock` pins the new version; `qvr build` then checks everything against it.
 
 ### Symbols that moved to another module
 
@@ -289,7 +289,7 @@ statements the uses go through, not only the names:
 
 - an import whose every use moved to one module names that module (`import shapes.core as C`
   becomes `import shapes.measure as C`);
-- an import whose uses now live in several modules is split into one import per module. An aliased
+- an import whose uses are now in several modules is split into one import per module. An aliased
   import keeps its alias for the module that receives the most uses, and each other module takes
   the alias `<alias>_<last module segment>`, made unique against every name in the module, with
   each qualified use respelled through its module's alias:
@@ -334,11 +334,11 @@ qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2
 qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2a runs/*.json
 ```
 
-1. **Sources.** The lockfile names the source releases the package is locked to: an atproto
+1. Sources. The lockfile lists the source releases the package is locked to: an atproto
    dependency by its version record's URI and CID, any other by its version and module pins, which
    must equal the release record's. A lockfile holding another release of a source package is
    refused (`migration-source-unlocked`): migrate to the source release and lock first.
-2. **Lens.** Every place the package's modules name a symbol of those releases is a use. The target
+2. Lens. Every place the package's modules refer to a symbol of those releases is a use. The target
    releases its uses may map to are built from their version records, and the derivation's
    relation is restricted to the uses. Each pair's label is recomputed from the two built symbols
    (a recorded symbol whose kind, identity, or body differs from the build is refused as
@@ -347,23 +347,23 @@ qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2
    a compatible upgrade brings. A declaration whose content hash includes its name (a category, a
    morphism, an encoder, a decoder, a relation, a theory) is never `renamed`: under another name it
    is `adapted`. Each used symbol must have exactly one such image.
-3. **Choosing targets.** A symbol duplicated into several targets is ambiguous. The image in a
+3. Choosing targets. A symbol duplicated into several targets is ambiguous. The image in a
    package the manifest already depends on, or in a package named with `--to PACKAGE` (repeatable),
    is taken when exactly one image is in such a package; otherwise the command is refused as
-   `migration-ambiguous`, naming each symbol and its images. `--to` naming a package that is not a
+   `migration-ambiguous`, with each symbol and its images listed. A `--to` that gives a package that is not a
    target is refused as `migration-target-unknown`.
-4. **Manifest.** The command edits `qvr.toml`. It adds each target package some use maps to, at the
+4. Manifest. The command edits `qvr.toml`. It adds each target package some use maps to, at the
    target release's version: by name when an index in `[indexes]` grants that name to the target's
    publication, by publisher reference (`package = "@did:plc:.../name"`) otherwise; a target the
    manifest already names through an index or a publisher has its minimum raised. It removes each
    source package that no module left on it still names. The edited manifest is resolved before
    anything is written, and its build must select exactly the target releases
    (`migration-target-version` otherwise). Run `qvr lock` afterwards, as for any manifest edit.
-5. **Modules and records.** Names, import paths, and split imports are rewritten exactly as for
+5. Modules and records. Names, import paths, and split imports are rewritten exactly as for
    [symbols that moved to another module](#symbols-that-moved-to-another-module), and the result
    passes the same gates. Site identities do not depend on module paths, so a program moved `same`
    keeps every site, and the run records given as paths migrate with it.
-6. **What has no lens.** A use of a symbol the derivation drops, does not account for, or adapts
+6. What has no lens. A use of a symbol the derivation drops, does not account for, or adapts
    with a major change (or of a different kind) is listed as `unmigratable` with the derivation's
    reason, its file is left unchanged, and the command exits 1:
 
@@ -395,12 +395,12 @@ VCS blame: introduced at vM.N.O; last present at vM.N.O.
 ```
 
 The declaration is then checked against the target grammar and stops the migration if
-it does not parse there. The message names the release whose hop needs a converter.
+it does not parse there. The message identifies the release whose hop needs a converter.
 
 ## Limits
 
-- **No backward migration.** Migration runs forward along the chain only.
-- **Text-based emission.** The migrator writes each target declaration as text and
+- Migration runs forward along the chain only.
+- The migrator writes each target declaration as text and
   then parses it, rather than building it as a panproto schema and printing that.
 
 ## Maintaining the migration chain

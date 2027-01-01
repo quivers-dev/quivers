@@ -25,7 +25,7 @@ export f
 The built-in rules at the `algebra` level are `product_fuzzy`, `boolean`,
 `lukasiewicz`, `godel`, `tropical`, `max_plus`, `log_prob`, `markov`, `real`,
 `probability`, and `counting`, and [Core Types](core.md#algebras-enrichment-algebras)
-gives each one's operations and standard name. The value of `level` names the class
+gives each one's operations and standard name. The value of `level` gives the class
 the rule must belong to, and the compiler checks the registered rule against it:
 
 | Level | Class | Laws the rule claims |
@@ -101,7 +101,7 @@ A morphism's role, in its option block, decides what is stored and learned:
 | `function` | a learned deterministic map | a neural network layer |
 | `discretize`, `embed` | a map between finite and continuous objects | binning, embedding |
 
-The role `parameter` names a learnable table. A kernel's
+The role `parameter` marks a learnable table. A kernel's
 learned parameters and a value drawn from the kernel are different things: changing a
 parameter changes the distribution, and a draw uses the current distribution.
 
@@ -217,10 +217,10 @@ A kernel morphism declares a [Markov kernel](https://en.wikipedia.org/wiki/Marko
 `A -> B`. It is the default role, so a `morphism` without `role=` is a kernel. There
 are two forms:
 
-- **Without `~`**, a kernel between finite sets is a lookup table, a learnable matrix
+- Without `~`, a kernel between finite sets is a lookup table, a learnable matrix
   of conditional probabilities. Each row is a distribution over the codomain, an
   element of the distribution monad $\mathcal D(B)$ of [Stochastic Morphisms](stochastic.md#the-giry-monad-and-finstoch).
-- **With `~ Family`**, a kernel into a continuous space draws from the family, whose
+- With `~ Family`, a kernel into a continuous space draws from the family, whose
   parameters a network computes from each input. Each input is thus sent to a
   probability measure on `B`, an element of $\mathcal G(B)$ for the Giry monad
   $\mathcal G$. The optional [`over` clause](dsl-programs-and-lets.md#axis-role-clause-over-and-iid_over)
@@ -291,17 +291,17 @@ program bnn : Row -> Target
 export bnn
 ```
 
-- **Sites.** A program without value parameters that uses the network draws its
+- A program without value parameters that uses the network draws its
   weights at its start, under the names `net_param_layer0_weight` (rows by columns),
   `net_param_layer0_bias`, and so on, through `net_param_weight` and `net_param_bias`
   for the output layer. A scan's cell and a called program read the weights their
   caller draws. Guides, MCMC, and `Predictive` treat these sites like any other latent
   site, and the compiled program has no parameters of its own for them.
-- **Scope.** The option applies to a kernel whose family a network parameterizes and
+- The option applies to a kernel whose family a network parameterizes and
   to a learned function, with a `linear` or `mlp` network. A draw through such a
-  kernel names its inputs (`net(x)`), and the morphism composes in program steps or a
+  kernel writes its inputs (`net(x)`), and the morphism composes in program steps or a
   scan, not in a `define` chain.
-- **Transpilation.** No transpile target supports latent network weights
+- No transpile target supports latent network weights
   ([Transpiler support](../transpile-support.md)). Writing the layers as
   [factor expressions](dsl-programs-and-lets.md#factor-expressions-assembling-indexed-tensors)
   over sampled weight matrices gives a model that every target accepts.
@@ -357,20 +357,20 @@ morphism proj : Feature -> Score [role=function]
 morphism cell : Feature * Hidden -> Hidden [role=function, param_source=mlp(16, 16), activation=relu, output=tanh]
 ```
 
-- **Network.** `param_source` selects it: `linear` (the default), `mlp` with optional
+- `param_source` selects the network: `linear` (the default), `mlp` with optional
   hidden widths (`mlp(16, 16)`, and bare `mlp` is two layers of 64), or `identity`,
   which has no weights and needs a domain of one factor as wide as the codomain.
-  `activation` names the nonlinearity between an `mlp`'s hidden layers (`tanh` by
+  `activation` selects the nonlinearity between an `mlp`'s hidden layers (`tanh` by
   default, or `relu`, `sigmoid`, `softplus`), and `output` the one applied to the
   network's output (`identity` by default, or `tanh`, `sigmoid`, `softplus`, `relu`).
-- **No site.** The function is the [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure)
+- The function has no site. It is the [Dirac kernel](https://en.wikipedia.org/wiki/Dirac_measure)
   at its output: every input goes to a point mass. A program calls it as a value,
   `let z = proj(x)`, with one argument per factor of its domain, and never draws from
   it, so `let z <- sample proj(x)` is refused. In a chain it composes like any morphism,
   and as the cell of a scan it gives a deterministic recurrence. An exported function, or
   a chain that ends in one, has a value and no density, since a point mass has none on a
   real space, so `log_prob` is refused.
-- **Weights as point estimates.** Its weights are parameters of the compiled program,
+- The weights are point estimates. They are parameters of the compiled program,
   fit by whatever objective trains the model, as a network kernel's are. The checked
   core reads them as typed program inputs (`proj_param_weight`, `proj_param_bias`, and
   `cell_param_layer<k>_weight` and `_bias` for hidden layers), as the
@@ -429,7 +429,7 @@ morphism attn : Model -> Model [role=function, param_source=self_attention, head
 morphism positions : Model -> Model [role=function, param_source=positions(64)]
 ```
 
-- **Options.** `heads` (one by default) must divide the model width $m$, the width of
+- `heads` (one by default) must divide the model width $m$, the width of
   the codomain, and each head reads $m / \mathrm{heads}$ coordinates of the query, key,
   and value projections. `causal` is required, since the mask decides what the model may
   read: `causal=true` lets position `i` attend to positions `j <= i` only, as a language
@@ -437,14 +437,14 @@ morphism positions : Model -> Model [role=function, param_source=positions(64)]
   every position. The domain is one space, not a product, and a position table's
   codomain is its domain. Neither network takes `activation` or `output`, and both
   refuse `weights=latent`, so their weights are point estimates.
-- **Sequences, not rows.** A program calls a sequence function in a `let` on a table
+- A program calls a sequence function in a `let` on a table
   `Real[Fin T, Fin d]`: the output of a scan with `outputs=all`, a `let`
   computed from one, or a table given as data. The value is a table of the same length.
   `T` is read from the data, so one program handles sequences of any length, up to `N`
   for a position table. A sequence function cannot be a link of a chain or the cell of
   a scan, which apply their morphisms one position at a time, and the compiler refuses
   such a chain where it is drawn.
-- **Composition by `let`.** A residual connection adds tables,
+- Composition is by `let`. A residual connection adds tables,
   `let h = u + attn(layer_norm(u))`, and
   [`layer_norm`](../reference/qvr/types-and-indexed-families.md#pure-expressions)
   normalizes each row [@ba2016layer].
@@ -535,7 +535,7 @@ deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolera
   identifier that is neither a declared atom, a constructor in scope nor a numeral is a
   pattern variable, whatever its spelling, and a variable that occurs twice in a rule must match the same
   term at both occurrences. A declared atom in a slot for a chart position, such as the first
-  two slots of `span`, is a compile error naming the rule and the identifier. A premise
+  two slots of `span`, is a compile error that identifies the rule and the identifier. A premise
   or conclusion that is a bare variable, and does not also occur inside a term of the
   rule, ranges over every judgment form: the rule is the family of its instances, one
   per form, which share its weight parameter.
@@ -543,7 +543,7 @@ deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolera
   comma-separated premises. A trailing `#[learnable]` pragma gives the rule a learnable
   weight, one for each distinct binding of its category variables and shared across
   chart positions, so a rule whose variables are all positions has one weight.
-- **The semiring** is the header parameter `deduction G[S = std.semiring.X]`, naming
+- **The semiring** is the header parameter `deduction G[S = std.semiring.X]`, one of
   `LogProb`, `Viterbi`, `Boolean`, `Counting`, `Tropical`, or `Godel`
   ([semirings](../reference/qvr/semirings.md)); without one a deduction runs in
   `LogProb`. A learned
@@ -551,7 +551,7 @@ deduction CCG[S = std.semiring.LogProb] : Term -> Term [start=S, depth=6, tolera
   `Viterbi`, whose elements are log weights
   ([`ChartSemiring.log_weights`](../api/stochastic/semiring.md#quivers.stochastic.semiring.ChartSemiring.log_weights)),
   and contributes the unit under `Boolean` and `Counting`.
-- **`start=`** names the category of the goal items. With a lexicon, a goal span item
+- **`start=`** gives the category of the goal items. With a lexicon, a goal span item
   must also cover the whole input; without `start=` every item is a goal.
 - **`depth=`** bounds the constructor depth of the categories in rule conclusions, so
   the agenda terminates on cyclic rules.
@@ -802,19 +802,19 @@ $$
 
 so $h_t$ is the state after reading $x_t$.
 
-- **Initial state.** $h_{\mathrm{init}}$ is zeros by default, a learned vector with
+- The initial state $h_{\mathrm{init}}$ is zeros by default, a learned vector with
   `init=learned`, or, for a scan inside a program, the input label `h0` of `init=h0`,
   which the apply step running the scan binds to a value of the program
   (`apply run_all [h0 = start]`).
-- **Output.** `outputs=last` (the default) returns $h_{T-1}$, and `outputs=all` returns
+- `outputs=last` (the default) returns $h_{T-1}$, and `outputs=all` returns
   the sequence $h_0, \dots, h_{T-1}$.
-- **Direction.** `reverse=true` visits the positions from last to first,
+- `reverse=true` visits the positions from last to first,
   $h_t = \mathrm{cell}(x_t, h_{t+1})$ with $h_T = h_{\mathrm{init}}$, and returns $h_0$.
   Its sequence of states is still laid out in input order, entry $t$ being the state
   after reading $x_t$.
-- **Options.** `init`, `outputs`, and `reverse` may appear in any order, each at most
+- `init`, `outputs`, and `reverse` may appear in any order, each at most
   once.
-- **Cells.** A cell may be a parametric kernel (`morphism cell : A * H -> H ~ Normal`),
+- A cell may be a parametric kernel (`morphism cell : A * H -> H ~ Normal`),
   a [learned function](#function) (`[role=function]`, a deterministic recurrence with
   no site), or a program (`program cell(x, h) : A * H -> H`). Inside a program a scan's
   step runs once per position. A kernel cell is drawn at the scan's binding, one site
@@ -1044,7 +1044,7 @@ handler ignore[E : Type, A : Type] for Abort[E] : A -> A [coverage=partial, impl
     abort resumes 0
 ```
 
-A constructor's result names its family with explicit indices, so a case analysis on a
+A constructor's result gives its family with explicit indices, so a case analysis on a
 `Vec[A](S(m))` knows the vector is nonempty. A handler's options give its
 `coverage` (`total` or `partial`), its forwarding of uncovered operations
 (`forwards=unknown|none`), and the effects it introduces (`introduces=!{...}`). Each

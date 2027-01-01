@@ -13,7 +13,7 @@ can implement drawing, conditioning, or replaying a random value in
 the same model [@pyroEffects].
 
 - An *effect* declares operations and their types.
-- An *effect instance* names a particular use of that interface, so
+- An *effect instance* is a named use of that interface, so
   two instances may have different handlers.
 - An *effect row* lists the instances a computation may perform.
   Handling an instance completely removes it from the row.
@@ -32,7 +32,7 @@ define robust_request(x : Real) : Real !{robust | rho lacks robust} =
     return adjusted
 ```
 
-`Robust` is the effect and `robust` an instance of it. The row `!{robust | rho lacks robust}` says that `robust_request` performs `robust` and passes through whatever other instances the caller's row `rho` holds. A row with such a variable tail is *open*, and abstracting over the tail is [row polymorphism](https://en.wikipedia.org/wiki/Row_polymorphism) [@leijen2014koka]. The constraint `lacks robust` keeps `rho` from naming `robust` a second time.
+`Robust` is the effect and `robust` an instance of it. The row `!{robust | rho lacks robust}` says that `robust_request` performs `robust` and passes through whatever other instances the caller's row `rho` holds. A row with such a variable tail is *open*, and abstracting over the tail is [row polymorphism](https://en.wikipedia.org/wiki/Row_polymorphism) [@leijen2014koka]. The constraint `lacks robust` keeps `rho` from containing `robust` a second time.
 
 ## 2. Write an authored handler
 
@@ -73,7 +73,7 @@ The row of `robust_request` keeps `robust`, and that of `robustify` is empty. `q
 qvr run docs/tutorials/qvr/source/authored-handler.qvr robustify 8.0 --trace
 ```
 
-From Python, with the trace of the run:
+The following runs it from Python, with the trace of the run:
 
 ```python
 from quivers.dsl import load
@@ -110,7 +110,7 @@ Grades `0`, `aff`, and `1` make the continuation one-shot. `omega` makes it mult
 
 ## 5. Decide between authored and foreign handlers
 
-An *authored* handler has its clause bodies written in QVR, so it can be inspected, serialized, and emitted to a transpile target that supports its operations. A *foreign* handler declares only its type, and a *provider*, an object registered with the runtime, gives its behavior when the module runs. This is the role of a [foreign function interface](https://en.wikipedia.org/wiki/Foreign_function_interface). Use a foreign handler for a sampler, a PyTorch module, a database, or another resource that lives only in the running Python process. Write `[implementation=foreign]` and omit the clause bodies. Omitting them without that option is an error.
+An *authored* handler has its clause bodies written in QVR, so it can be inspected, serialized, and emitted to a transpile target that supports its operations. A *foreign* handler declares only its type, and a *provider*, an object registered with the runtime, gives its behavior when the module runs. This is the role of a [foreign function interface](https://en.wikipedia.org/wiki/Foreign_function_interface). Use a foreign handler for a sampler, a PyTorch module, a database, or another resource that exists only in the running Python process. Write `[implementation=foreign]` and omit the clause bodies. Omitting them without that option is an error.
 
 A process that loads the serialized module must install a provider for each foreign handler. The runtime configuration selects the provider by name, and the Python callables themselves are never serialized ([foreign handlers and providers](../../reference/qvr/effects-and-handlers.md#foreign-handlers-and-providers)).
 

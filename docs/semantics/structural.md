@@ -13,7 +13,7 @@ for the model declarations.
 
 For a list with constructors `Nil` and `Cons`, encoding `Cons(a, Nil)` encodes `a`, takes the vector
 of `Nil`, and applies the learned function for `Cons` to the two vectors. The recursion follows the
-shape of the term, and the learned functions decide how its parts are represented. This kind of
+structure of the term, and the learned functions decide how its parts are represented. This kind of
 recursion is a [*catamorphism*](https://en.wikipedia.org/wiki/Catamorphism) (§2.2).
 
 ## 1. Signatures
@@ -55,7 +55,7 @@ Write $S = S_{\mathrm{obj}} \sqcup S_{\mathrm{dat}} \sqcup S_{\mathrm{idx}}$ for
 
 ### 1.2 Contexts and terms
 
-A de Bruijn index names a bound variable by the number of binders of its sort between its occurrence
+A de Bruijn index identifies a bound variable by the number of binders of its sort between its occurrence
 and its binder, so that renaming bound variables does not change a term and an inner variable is told apart
 from an outer one with the same name [@debruijn1972lambda]. A *context* is a finite list
 
@@ -176,7 +176,7 @@ denotes a function from the terms (or graphs) of the signature to vectors.
 
 ### 2.1 The target algebra
 
-The encoder's vectors live in the family of Euclidean spaces
+The encoder's vectors are taken from the family of Euclidean spaces
 
 $$
 \mathcal{A}_C = \bigl(\mathbb{R}^{d_s}\bigr)_{s \in S_{\mathrm{obj}} \cup S_{\mathrm{dat}}},

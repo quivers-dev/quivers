@@ -267,7 +267,7 @@ An observation inside a `marginalize` block has a log likelihood per row when
 no two rows share one value of the summed-out latent, as in a block grouped by
 the rows with an identity index map. When rows share a value, the method raises
 [`UnfactoredObservationError`](../api/effects/units.md#quivers.effects.units.UnfactoredObservationError),
-whose message names the rows and the program that gives each row its own
+whose message reports the rows and the program that gives each row its own
 value. That program is another model, so the choice is the modeler's.
 
 A response under `marginalize` is a site like any other response. Prediction

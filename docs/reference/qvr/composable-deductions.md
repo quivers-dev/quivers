@@ -230,7 +230,7 @@ declares is written by its name, `Conj`, or through its type,
 when another module imports the deduction or the view. A constructor
 imported from another module is written through the import or through its
 imported type, as in a program: with `import logic as P`, the rule
-`need(P.Conj(A, B)) |- need(A)` names the constructor `Conj` of the module
+`need(P.Conj(A, B)) |- need(A)` refers to the constructor `Conj` of the module
 `logic`, as do `P.Formula.Conj`, `Formula.Conj` under `open P (Formula)`,
 and `Conj` under `open P (Conj)` or `open P`. An unknown member is refused as
 in any other position.
@@ -878,7 +878,7 @@ never shares a name with a generated member. The supported rules have closed
 premises, checked guards, and constructor slots that preserve their judgment
 sorts. A deduction outside this fragment, one weighted in another semiring,
 or one whose terms embed numerals or binder levels reports a diagnostic at the
-first reference to the surface, naming the reason. The checked interpreter runs
+first reference to the surface, with the reason. The checked interpreter runs
 these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
 
@@ -1332,7 +1332,7 @@ the same fragment as a guard but free to return any carrier, and the chart and t
 certificate search and check decide the guard by running them. The kernel derives the
 carried computations from the module again and proves them total again, so a
 presentation cannot carry a body the module does not define. A cycle of calls along
-which no argument decreases is refused, naming the call and the cycle.
+which no argument decreases is refused, and the refusal reports the call and the cycle.
 
 A recursive helper may take static arguments. Each call from a guard fixes
 those arguments, and Quivers checks the resulting parameter types, body and
@@ -1378,7 +1378,7 @@ pure computation from carriers to a carrier. Each application then fixes the mod
 parameter, so each instance's guard calls the argument's member, inlined or kept as a call
 as above, and is checked as above.
 An instance whose member is recursive without a decrease the size-change check finds, or
-applies a primitive that is not total, is refused at that instance, naming the member:
+applies a primitive that is not total, is refused at that instance, and the refusal reports the member:
 
 ```qvr
 import std.semiring
@@ -1504,7 +1504,7 @@ through a computation of the module:
 
 The members of another deduction's items are called through a computation of the module.
 What a splice declares and what an application of a module exports is called as any other
-computation. Each refusal is located at the rule or at the call, and names the
+computation. Each refusal is located at the rule or at the call, and reports the
 computation and the reason.
 
 Below, `mirror` exchanges the subtrees of every node with the fold that `deriving`
@@ -1608,7 +1608,7 @@ of the deduction. An instance named like another rule is refused, and so are two
 schema that are the same rule up to the names of their variables (above, `forward` at `n = 0`
 would otherwise be one rule for each slash), since the chart would count every derivation by it
 twice. `extends S[n <= 1]` keeps, of the instances of schemata declared in `S` or a signature it
-extends, those that satisfy the constraint; a constraint naming no parameter or variable of
+extends, those that satisfy the constraint; a constraint that mentions no parameter or variable of
 those schemata is refused. A schema no `rules` line names contributes no rule.
 
 A slash spine is a pattern of a schema only; anywhere else it does not parse.
@@ -1680,7 +1680,7 @@ A side of an equation is a term of the schema's patterns: a variable, a paramete
 constructor of the data the items hold, either of these applied to terms, a number, a string, or a
 position `N + 1`. `Z_2` is the second name of a sequence `Z ... n`, and the instances too short to
 have it are dropped. The names are read where the constraint is written, so `extends S[Y == NP]`
-names an atom of the extending deduction.
+refers to an atom of the extending deduction.
 
 An instance's name ends in each variable the equations solve, in the order the patterns bind them,
 followed by its term with the symbols joined by underscores.
@@ -1692,7 +1692,7 @@ followed by its term with the symbols joined by underscores.
 | an index value that a pattern of the schema binds as a variable, as `Fwd` in `e(X, Fwd)` when the deduction declares no symbol `Fwd` | ``'Fwd' is an index value and a variable of the schema's patterns, so `e == Fwd` does not say which it means; rename the variable, or declare the name as an atom of the deduction that writes the schema`` |
 | a negated equation | `` `Y != NP` excludes a term, which no pattern states; write it in the schema's `when` condition, which is decided on each match `` |
 | two alternatives with a common instance, neither containing the other | ``the constraints admit `Y == NP` and `X == S`, which have a common instance, and a derivation by it would count twice; make the alternatives exclude each other`` |
-| a variable with a bounded sort, the variable that bounds it, one instantiated at terms, or any variable of a schema whose `guard` or `weight` option names a computation | `` `T == c` restricts 'T', whose sort bounds the variables of what it matches `` |
+| a variable with a bounded sort, the variable that bounds it, one instantiated at terms, or any variable of a schema whose `guard` or `weight` option gives a computation | `` `T == c` restricts 'T', whose sort bounds the variables of what it matches `` |
 | a term the variable's slot cannot hold | as in a rule, at the term |
 
 ### Name sequences
@@ -1810,8 +1810,8 @@ one deduction takes a case for a constructor that the fold of another lacks. Gen
 names `D.Item.fold` is refused where it names it (`module-abstraction`). The bound admits items it does not name, so a
 generic operation over `D.Item` has a case for them: a case analysis ends in `_ =>`, and the
 [fold with the core's cases](#folding-with-a-signatures-cases), `D.Item.fold.S`, takes a function for
-them; that case is the operation's content at an extension, not a gap in it. A program folds the
-items of a particular deduction `N` with a case for every constructor by naming its fold,
+them; that case is the operation's content at an extension. A program folds the
+items of a particular deduction `N` with a case for every constructor through its fold,
 `N.Item.fold`, and generic code may build items of `D` with the core's constructors for such a
 program to fold.
 
@@ -2029,12 +2029,12 @@ rules) and the members a program names share the names below it, in three namesp
 Every other family, constructor and computation a deduction generates is a helper of its search,
 its chart or its equality, such as the search, the goal test and the structural equality
 that `==` calls. A helper is named `D.$goal`, with a member that begins with `$`, which no
-identifier holds, so no source names a helper and a vocabulary symbol of any other name is only
+identifier holds, so no source can refer to a helper and a vocabulary symbol of any other name is only
 that symbol: an atom `goal`, `derive`, `eq` or `Chain` is the atom, and the search, the check, the
 chart and `==` work as they do without it. A diagnostic that concerns a helper names it as "the
 generated `derive` of `D`" ([`deduction_member_name`][quivers.dsl.deduction_interface.deduction_member_name]
 decides every generated name). The effects, instances and handlers a deduction generates for its
-queries, such as `D.query_linear_goal`, keep their open names, since a runtime configuration names
+queries, such as `D.query_linear_goal`, keep their open names, since a runtime configuration refers by name to
 a handler it serves and no vocabulary symbol enters those namespaces.
 
 A value position reads a local binder first, then a constructor, then a computation
@@ -2064,7 +2064,7 @@ A signature may derive classes for its item family `S.Item`, whose constructors 
   `quote of std.grammar.ccg.Categorial.Item is natural along its inclusion into G.Item`, and
   never by the sort instantiation below, which the deduction identifies.
 
-A refusal names the file and line of the declaration it concerns: a signature's own fold is
+A refusal reports the file and line of the declaration it concerns: a signature's own fold is
 refused where the signature derives it, even when an importing module triggered it, and a
 deduction's fold where the deduction is declared.
 
@@ -2139,7 +2139,7 @@ extensions taking their axioms as input; a `Categorial` with no rules is instant
 `Categorial.at_Fwd_item_item_Bwd_item_item_span_int_int_item.Item` by a lexicalized extension.
 Each has its constructors (`CCGCore.at_int.span`) and the classes `S` derives; each extension
 includes its own instantiation and states its law along it, and extensions with one assignment
-share one family. A clause still names a core constructor through a part (`CCGCore.span`),
+share one family. A clause still refers to a core constructor through a part (`CCGCore.span`),
 whatever the instantiation.
 
 A signature with [declared sorts](#sorts-of-terms) has a family, an inclusion and a law for each:
@@ -2167,7 +2167,7 @@ The core chart admits only the rules inherited from the signature.
 ## Structural laws
 
 A [view](theories.md#views) whose codomain is a deduction signature reads the equations of its
-theory as structural laws of the items. Naming the view in an `extends` line, beside the
+theory as structural laws of the items. Listing the view in an `extends` line, beside the
 signature it maps into, takes the deduction modulo those laws.
 
 <!-- compile: qiec -->
@@ -2210,7 +2210,7 @@ signature: every deduction that extends it, directly or through other signatures
 modulo them, together with any laws it takes itself, and a view reached along several paths is
 taken once. A bound `Deduction[W = I] extends Swapped` admits only deductions that extend
 `Swapped`, and so carry its laws; a deduction extending `Sequents` alone is refused, and the
-refusal names each law it lacks.
+refusal lists each law it lacks.
 
 <!-- compile: qiec -->
 ```qvr
@@ -2294,10 +2294,10 @@ concludes `pair(a, b)` and the two pairs with `empty`. From `s(empty)` it conclu
 The unit laws must respect the other laws: when some variables of a law are the unit and the units
 are removed, the other laws must equate what is left of its sides. The check tries every choice, so
 it also refuses a left unit and a right unit of one operation that are different constants. The
-refusal names the law, the choice and the two terms.
+refusal reports the law, the choice and the two terms.
 
 A class with more than 100,000 top decompositions (ways of writing a member
-as a template applied to argument classes) stops the run with a diagnostic naming the class and
+as a template applied to argument classes) stops the run with a diagnostic that reports the class and
 the limit, rather than enumerating it.
 
 Under an operation with both exchange and associativity, a class is a multiset of elements. A
@@ -2318,7 +2318,7 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 
 | Requirement | Refused otherwise |
 | --- | --- |
-| the codomain is a deduction signature the deduction, or the signature naming the view, also extends | `extends plain_nlp` without `Sequents` |
+| the codomain is a deduction signature the deduction, or the signature that lists the view, also extends | `extends plain_nlp` without `Sequents` |
 | the theory is closed, with no parameters | a view from `Monoid[C]` |
 | every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
 | no two templates unify | two operations sent to overlapping applications |
@@ -2331,7 +2331,7 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 The quotient establishes the view's own equations, but it does not establish those of an
 interpretation of the deduction's proofs. A closed interpretation is accepted when no operation
 binds a term of a sort a law rewrites and no result type depends on one; otherwise the checker
-names each unmet law with its theory. An index map is accepted when it sends the two sides of
+reports each unmet law with its theory. An index map is accepted when it sends the two sides of
 every law to the same target term. [Finite witnesses](#finite-boolean-witnesses) record each
 structural step a rule application uses, with its law, direction, substitution and position, and
 the checker replays every step. A transpiler reports a capability diagnostic for a deduction
@@ -2442,8 +2442,8 @@ obligation without importing the predicate. In generic code, a parameter bounded
 | `qiec-rule-assert` | a rule set that fails a static assertion of the deduction or of a signature it extends, or an assertion that is not total |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
-| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold` (the refusal names the folds with a signature's cases the bound has) or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |
-| `qiec-interpretation` | an interpretation of a parameter's certificates with no clause for a rule or law of the bound, two clauses for one, an `axiom` clause that names no leaf, or an operation that does not take what its rule offers |
+| `module-abstraction` | generic code assuming the core's constructors are all there are, referring to a member derived for the bound's items such as `D.Item.fold` (the refusal lists the folds with a signature's cases the bound has) or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |
+| `qiec-interpretation` | an interpretation of a parameter's certificates with no clause for a rule or law of the bound, two clauses for one, an `axiom` clause that refers to no leaf, or an operation that does not take what its rule offers |
 | `module-application` | an interpretation over a module that is no deduction |
 | `signature-mismatch` | a deduction that does not extend the signature, a functor's argument with a rule, law or lexicon that an interpretation in the functor has no clause for, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
 | `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |

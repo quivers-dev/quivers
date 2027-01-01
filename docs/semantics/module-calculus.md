@@ -201,8 +201,8 @@ to be is refused (`module-abstraction`).
 
 A client checked against $S$ remains well typed when one realization of $S$ is
 replaced by another. If the implementations are related at $S$, parametricity for
-modules also gives the same client observations [@crary2017modules; @sterling2021logical]. The run-time program still names the sealed
-module's own declarations, so sealing costs nothing at run time: it constrains what is checked,
+modules also gives the same client observations [@crary2017modules; @sterling2021logical]. The run-time program still refers to the sealed
+module's own declarations, so sealing adds no work at run time: it constrains what is checked,
 not what is compiled.
 
 ## 6. Static interpretation

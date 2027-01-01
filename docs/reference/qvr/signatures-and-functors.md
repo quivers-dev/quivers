@@ -318,7 +318,7 @@ computations of the signature and of its nested modules (`Base.rate`), the const
 computations in scope, and the built-in functions, and it may calculate, compare and read
 literals. A computation is applied by a call, so one without parameters is written `unit()`. A
 name that is no declaration in scope is a variable of the law; its type is that of the
-parameters it fills. A computation's bare name is refused where it stands for a value, and names
+parameters it fills. A computation's bare name is refused where it stands for a value, and refers to
 the function where a parameter takes one.
 
 Either side may contain the constants `true` and `false`, the connectives `not`, `&&` and `||`,
@@ -573,7 +573,7 @@ module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
         W.holds(e)
 ```
 
-An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the
+An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), with the
 constraint and what the family is instead. Inside the body, `W.Entity` and `G.Entity` are one type.
 
 `S with alphabet A = P` shares an alphabet the same way: its alphabet item `A` must be the alphabet
@@ -645,10 +645,10 @@ export define first_failure() : Real !{} =
 ```
 
 An argument whose `Input` is another declaration is refused at the application
-(`sharing-mismatch`), naming the alphabet the constraint requires and the argument's own. The two
+(`sharing-mismatch`), with the alphabet the constraint requires and the argument's own. The two
 forms mix in one list, `T : Task with alphabet Input = K.Input with family Score = K.Score`, and
-each names an item of its own kind: `with family` an abstract family, `with alphabet` an alphabet
-(`signature-item` otherwise, naming the kind the item has). The right side of `with alphabet` is a
+each refers to an item of its own kind: `with family` an abstract family, `with alphabet` an alphabet
+(`signature-item` otherwise, with the kind the item has). The right side of `with alphabet` is a
 path, never a type expression.
 
 A deduction bound shares its weights the same way. `Deduction extends S` admits every deduction

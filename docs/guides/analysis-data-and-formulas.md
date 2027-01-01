@@ -66,7 +66,7 @@ print(schema.cardinalities)           # {"Verb": 17, "Subject": 50}
 obs = schema.observations_dict()      # {"verb_idx": tensor, "subj_idx": tensor, ...}
 ```
 
-The schema gives two things:
+The schema gives the following:
 
 - [`declarations()`](../api/data/schema.md#quivers.data.schema.DatasetSchema.declarations)
   returns `.qvr` source with one `object X : FinSet N` line per categorical column. The
@@ -108,7 +108,7 @@ record ProjectedRow {values : ReadingRow, records : D.List[String], alignments :
 ```
 
 In this example `project_rows` in `study.qvr` returns a `D.List[ProjectedRow]`.
-The Python caller names the columns that together identify a row and uses
+The Python caller specifies the columns that together identify a row and uses
 the same mappings as the dataframe workflow to bind data to the model.
 
 ```python
@@ -205,33 +205,33 @@ gives a `Module` that compiles to the same program.
 
 ### R / brms conventions
 
-- **Orthogonal polynomials by default.** `poly(x, k)` produces $k$
+- Polynomials are orthogonal by default. `poly(x, k)` produces $k$
   orthonormal centered columns, matching R's
   [`stats::poly`](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/poly.html).
   Raw monomials remain available via `I(x**k)`.
-- **One coefficient per column of the design matrix** (matches brms
+- One coefficient per column of the design matrix (matches brms
   display). `poly(x, 2)` produces two named coefficients
   `beta_poly_x_2_1` and `beta_poly_x_2_2`, and `x*z` produces three
   named coefficients (`beta_x`, `beta_z`, `beta_x_z`). Each column's values reach the
   program as a [data input](inference-foundations.md#host-data-per-row-covariates-and-index-arrays).
-- **R-style transforms** are available in formulas without registration: `log`, `exp`,
+- R-style transforms are available in formulas without registration: `log`, `exp`,
   `sqrt`, `abs`, `sin`, `cos`, `tan`, `log10`, `log2`, `log1p`, `expm1`, `asin`, `acos`,
   `atan`, `sinh`, `cosh`, `tanh`.
-- **Random-effect groups** `(1 | g)`, `(1 + x | g)`, `(x | g)`,
+- Random-effect groups `(1 | g)`, `(1 + x | g)`, `(x | g)`,
   `(0 + x | g)` use one group coefficient per design column. Coefficients within
   a single-bar block share an LKJ correlation prior; `(1 + x || g)` makes them
   independent. Explicit IDs, as in `(1 + x | effects | g)`, can share a
   correlation block across location and auxiliary formulas.
-- **Interactions** `x:z` (elementwise product, one coefficient) and
+- Interactions `x:z` (elementwise product, one coefficient) and
   `x*z` (expands to `x + z + x:z`, three coefficients).
-- **Ordered factors use polynomial contrasts.** A pandas ordered
+- Ordered factors use polynomial contrasts. A pandas ordered
   categorical is R's ordered factor, which `model.matrix` codes by
   [orthogonal polynomial](https://en.wikipedia.org/wiki/Orthogonal_polynomials)
   contrasts (`contr.poly`). Its coefficients are the linear, quadratic,
   cubic, and higher trends, named `income.L`, `income.Q`, `income.C`, and
   `incomeE4` as brms names them. An unordered factor keeps treatment
   coding, and so does the indicator coding of a formula without intercept.
-- **`factor(x)` reads a column as an unordered factor.** As in R,
+- `factor(x)` reads a column as an unordered factor. As in R,
   `factor(k)` and `as.factor(k)` code a numeric or string column by
   treatment contrasts against its first level. The levels are the sorted
   distinct training values, or `factor(k, levels = c(3, 1, 2))` in the order
@@ -239,11 +239,11 @@ gives a `Module` that compiles to the same program.
   The training levels are retained, so new rows are coded against them and
   a value outside them is refused. `factor(k, ordered = TRUE)` is refused:
   an ordered pandas categorical column carries the polynomial contrasts.
-- **An unknown name is reported with the formula.** A variable that is not
+- An unknown name is reported with the formula. A variable that is not
   a data column, or a call to a function the formula layer does not know,
-  raises a `ValueError` that quotes the formula, names the variable or the
+  raises a `ValueError` that quotes the formula, identifies the variable or the
   function, and lists the data columns.
-- **Addition-term arguments are evaluated in the data.** An argument that
+- Addition-term arguments are evaluated in the data. An argument that
   is not a column or a number is an R expression over columns, so
   `y | se(sqrt(1 / (n - 3))) ~ 1` computes the standard error from `n`, on
   the training rows and on new rows.
@@ -575,7 +575,7 @@ closed form, and for an unbounded range of a law without a finite mean.
 `cens` and `trunc` are admitted for exactly the families whose brms family
 list admits them; every other family, including `bernoulli`, `xbeta`,
 `zero_one_inflated_beta`, `wiener`, the ordinal families, and the
-compositional families, refuses them with an error naming the family and the
+compositional families, refuses them with an error that identifies the family and the
 term. Every admitted family scores both tails of its law directly, so the
 far tails stay finite at any data scale. Weibull and lognormal tails are
 those of the exponential and Normal laws they transform. Student-t tails use
@@ -591,7 +591,7 @@ $\log\sum_k w_k\,P_k(\text{event})/P_k(\text{lb}\leq Y\leq\text{ub})$, and
 truncated predictions draw a component and then its truncated Normal law.
 
 `se(error)` supports Gaussian, Student-t, and skew-normal responses and is
-refused, naming the family, elsewhere. As in brms, the known errors alone
+refused elsewhere, with an error that identifies the family. As in brms, the known errors alone
 scale the likelihood by default: `se(error)` requires strictly positive
 errors and omits the residual-scale latent and prior.
 `se(error, sigma=True)` keeps the residual `sigma` and combines the two
@@ -655,7 +655,7 @@ assert model.included_rows == (0, 2, 3, 4, 5, 7)
 ```
 
 Fresh rows passed as `new_data` must have every required value: a missing
-predictor or factor level is refused with an error naming the term. A
+predictor or factor level is refused with an error that identifies the term. A
 missing grouping identity is a new level, so it needs
 `allow_new_levels=True`.
 
@@ -1291,7 +1291,7 @@ other responses.
 A factor response has one scalar code per row, even though its family assigns probabilities
 across categories. `ResponseLayout` records the declared category order, including unobserved
 pandas categories. `BayesianFit.category_labels` maps codes to the corresponding categories, and
-`coefficient_labels` names the fitted non-reference coordinates. For three categories the
+`coefficient_labels` labels the fitted non-reference coordinates. For three categories the
 predictive draw is still a scalar, with three probabilities defining its law.
 
 `cbind(a, b, c)` instead declares one joint vector event in the authored
@@ -2057,7 +2057,7 @@ The link registry includes `identity`, `logit`, `log`, `softmax`, `inverse`,
 parameter admits exactly the links brms admits for it: the location links of
 the brms family lists and the `links_dpars` table for auxiliary parameters
 (for instance `log`, `identity`, `softplus`, and `squareplus` for `sigma`).
-Any other choice is refused with an error naming the family, the parameter,
+Any other choice is refused with an error that lists the family, the parameter,
 and the admissible links, so `families["lognormal"].with_links(mu="log")`
 fails while `families["gaussian"].with_links(mu="logit")` is accepted, as in
 brms. As a stated extension beyond brms, the real-valued location of
@@ -2579,7 +2579,7 @@ asymmetric Laplace predictor specifies a quantile, while its expected response
 is the distribution's mean. Mixture expectations include component weights, and
 inflated-beta expectations include boundary mass.
 
-`parameter=` names the predictor to return, the location `mu` by default. An
+`parameter=` selects the predictor to return, the location `mu` by default. An
 auxiliary parameter without a formula, such as `sigma` in `y ~ x`, has no
 predictor and is constant over the rows. `posterior_linpred(parameter="sigma")`
 then repeats each draw of the parameter for every row, on the parameter's own

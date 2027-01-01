@@ -92,7 +92,7 @@ line for `Normal`, $\exp$ for `HalfNormal` / `Gamma` /
 / `LogitNormal`, a shifted and scaled sigmoid for arbitrary
 `Uniform(low, high)` / `TruncatedNormal`, and
 [`StickBreakingTransform`](https://docs.pytorch.org/docs/stable/distributions.html#torch.distributions.transforms.StickBreakingTransform)
-for `Dirichlet`. The learnable parameters $(\mu_i, \sigma_i)$ live in the
+for `Dirichlet`. The learnable parameters $(\mu_i, \sigma_i)$ are in the
 unconstrained space, and the constrained draw $v_i = T_i(z_i)$ is always inside the
 prior's support, so `prior.log_prob(v_i)` never raises a support error.
 
@@ -159,7 +159,7 @@ guide families have their own initialization interfaces.
 
 A delta guide puts all its mass on one fitted value, a
 [Dirac measure](https://en.wikipedia.org/wiki/Dirac_measure), so repeated draws return
-that value, and fitting it gives a MAP estimate. The point lives in the unconstrained
+that value, and fitting it gives a MAP estimate. The point is in the unconstrained
 space and passes through `biject_to(support)` when it is evaluated, so it lies inside
 the prior's support:
 
@@ -250,7 +250,7 @@ kernel applied to the data, $q_\phi(z \mid y) = e_\phi(y)$, as in the
 encoder of a variational autoencoder [@kingma2014autoencoding]. One set
 of encoder weights then serves every datum, new ones included.
 [`AmortizedGuide`](../api/inference/guide.md#quivers.inference.guides.AmortizedGuide)
-runs such kernels: each binding names a latent site, an encoder (any
+runs such kernels: each binding gives a latent site, an encoder (any
 [`ContinuousMorphism`](../api/continuous/morphisms.md#quivers.continuous.morphisms.ContinuousMorphism) with an exact
 density, such as a declared morphism or deterministic layers followed by
 one stochastic kernel), and the datum it reads.
@@ -392,8 +392,8 @@ $\mathbb{E}_q[w^{2n}]$ is.
 Not every pair has an unbiased estimator. Dropping the score term, as
 sticking the landing does, is unbiased only when that term has mean zero:
 for the ELBO, or for a single draw. The objectives check the pair at
-construction and on every call, and raise `ValueError` naming a valid
-estimator instead of silently using another one:
+construction and on every call, and raise a `ValueError` that reports a valid
+estimator instead of using another one:
 
 | Objective | `Reparameterized` | `StickingTheLanding` | `DoublyReparameterized` | `ScoreFunction` |
 |---|---|---|---|---|
@@ -509,10 +509,10 @@ for step in range(100):
 `step` computes the loss, backpropagates, and steps the optimizer. Each input row is
 an [independent run](inference-foundations.md#input-rows-are-independent-runs) with its
 own guide draws, so a minibatch of input rows is a minibatch of runs, and a program
-whose observations live in a plate takes an input with one row.
+whose observations are in a plate takes an input with one row.
 
 `SVI.run(x, observations, num_steps=n)` repeats `step` and returns the losses. A
-non-finite objective raises an error naming the step. At the first step the objective
+non-finite objective raises an error that reports the step. At the first step the objective
 is drawn again instead, up to 100 times and without a parameter update, because a draw
 of the untrained guide may fall outside the support of the model. The
 [MCMC driver](inference-mcmc.md) redraws a non-finite initial position in the same way.
@@ -531,7 +531,7 @@ gradient; every other step runs as written.
 
 ## Minibatches: subsampled plates
 
-A program whose records live in a plate scores every record on every
+A program whose records are in a plate scores every record on every
 step. Stochastic variational inference [@hoffman2013svi] scores a random
 subset of the records instead and multiplies their contribution by the
 number of records over the subset's size. The minibatch estimate of the

@@ -51,7 +51,7 @@ Linear regression ([chapter 1](01-first-model.md)) is the case with identity lin
         numpyro.sample("y", dist.Bernoulli(logits=logit), obs=y)
     ```
 
-`Bernoulli` also accepts the log odds directly: `observe y : Item <- Bernoulli(logits=logit)` drops the `sigmoid` step. Scoring from the logits keeps the log density accurate where the linear predictor is large, whereas `sigmoid(logit)` in single precision rounds to one once `logit` exceeds about 17. Which [transpile targets](../../transpile-support.md) accept the `logits` form is listed there.
+`Bernoulli` also accepts the log odds directly: `observe y : Item <- Bernoulli(logits=logit)` drops the `sigmoid` step. Scoring from the logits keeps the log density accurate where the linear predictor is large, whereas `sigmoid(logit)` in single precision rounds to one once `logit` exceeds about 17. The [transpile targets](../../transpile-support.md) page lists the targets that accept the `logits` form.
 
 `let` expressions provide the usual inverse links and nonlinearities, among them:
 
@@ -68,7 +68,7 @@ Linear regression ([chapter 1](01-first-model.md)) is the case with identity lin
 | `sum(x)`, `prod(x)`, `logsumexp(x)` | $\mathbb{R}^K$ | $\mathbb{R}$ | reduce the last axis |
 | `cumsum(x)` | $\mathbb{R}^K$ | $\mathbb{R}^K$ | cumulative sum along the last axis |
 
-The [checked primitive reference](../../guides/dsl-programs-and-lets.md#checked-primitive-reference) lists the rest. The following component-level fit exposes the SVI machinery. [Checked model fitting](00-model-interface.md) packages the guide, optimizer, and training loop and infers the external names from QVR:
+The [checked primitive reference](../../guides/dsl-programs-and-lets.md#checked-primitive-reference) lists the rest. [Checked model fitting](00-model-interface.md) packages the guide, optimizer, and training loop and infers the external names from QVR. The component-level fit below uses the SVI components directly:
 
 ```python
 import torch
@@ -169,15 +169,15 @@ The fitting code is the logistic code with this source and count data in place o
 
 ## Common mistakes
 
-1. **A missing data input.** `Model.bind` reports missing checked inputs before fitting. The component-level `AutoNormalGuide` workflow above also needs every external name in `observed_names`; the reusable interface derives this list from the program.
-2. **A data input of the wrong length or element type.** `Model.bind` validates the checked shape and dtype. Use `object Item : FinSet _` to infer the row count. Bernoulli observations have checked element type `Bool`, so pass a boolean tensor through the checked interface.
-3. **Rebinding a name.** A name bound by `sample` cannot be bound again: `let beta_0 = beta_0 + 1` fails with `variable 'beta_0' already bound in program`. Use a fresh name.
+1. `Model.bind` reports missing checked inputs before fitting. The component-level `AutoNormalGuide` workflow above also needs every external name in `observed_names`; the reusable interface derives this list from the program.
+2. `Model.bind` validates the checked shape and dtype of each data input, so an input of the wrong length or element type is rejected. Use `object Item : FinSet _` to infer the row count. Bernoulli observations have checked element type `Bool`, so pass a boolean tensor through the checked interface.
+3. A name bound by `sample` cannot be bound again: `let beta_0 = beta_0 + 1` fails with `variable 'beta_0' already bound in program`. Use a fresh name.
 
 ## Comparison with Pyro and NumPyro
 
-1. **Plates come from types.** The annotation `y : Item` on the observe statement makes it a [plate](https://en.wikipedia.org/wiki/Plate_notation) over `Item`, so there is no `pyro.plate` block. [Chapter 3](03-hierarchical.md) draws a group effect `v : G <- Normal(loc=0, scale=sigma)` the same way.
-2. **`let` does not sample.** It plays the part of `pm.Deterministic` in PyMC and `numpyro.deterministic` in NumPyro.
-3. **One file, several entry points.** A `.qvr` file may declare several programs and computations. `Program.entry_points()` lists them, and `export` selects the one exposed as `program.morphism`.
+1. The annotation `y : Item` on the observe statement makes it a [plate](https://en.wikipedia.org/wiki/Plate_notation) over `Item`, so there is no `pyro.plate` block. [Chapter 3](03-hierarchical.md) draws a group effect `v : G <- Normal(loc=0, scale=sigma)` the same way.
+2. A `let` statement does not sample. It corresponds to `pm.Deterministic` in PyMC and `numpyro.deterministic` in NumPyro.
+3. A `.qvr` file may declare several programs and computations. `Program.entry_points()` lists them, and `export` selects the one exposed as `program.morphism`.
 
 ## Try this
 

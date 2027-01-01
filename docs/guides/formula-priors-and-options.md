@@ -71,7 +71,7 @@ brms's empty prior: a constant density, that is, the
 site's domain. It has no normalizing constant, so the posterior can be proper
 while the prior is not. Fitting with NUTS, HMC, or SVI accepts it. Prior
 draws, `sample_prior="yes"` or `"only"`, prior initialization, and SMC
-evidence refuse it with an error naming the flat sites, as brms refuses prior
+evidence refuse it with an error that lists the flat sites, as brms refuses prior
 sampling with improper priors. A lower bound of zero gives the flat prior on
 the positive half line, and two finite bounds give the uniform distribution
 on the interval.
@@ -463,7 +463,7 @@ script. A script may thus call `fit(..., cores=k)` at its top level, and it
 needs no `if __name__ == "__main__":` block. Two conditions follow from
 this. Every argument of the fit must be picklable (a function as `init`, for
 instance, and not a lambda). A function or class given as an argument must
-also live in an importable module, not in the script that calls `fit`,
+also be defined in an importable module, not in the script that calls `fit`,
 because the workers never run that script. `fit` raises an error that states
 this before any worker starts. When a worker fails, the other workers are
 stopped and the worker's error is raised in the calling process.

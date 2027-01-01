@@ -3,7 +3,7 @@
 ## 1. An object names the possible values
 
 The elements of a finite object are the values it can hold. In Python,
-[`FinSet`](../api/core/objects.md) names such a set. In a tensor representing a
+[`FinSet`](../api/core/objects.md) represents such a set. In a tensor representing a
 morphism, its elements index an axis. A morphism `f : A -> B` between finite
 objects stores one weight per input-output pair in a tensor of shape `(|A|, |B|)`.
 A morphism can also use [continuous spaces](../api/continuous/spaces.md), such as the

@@ -25,7 +25,7 @@ passes the `Real` `3.0`, a list literal passed for a `Real[Place]` parameter lis
 element of `Place`, and `D.None` passed for a `D.Option[Int]` parameter is that option, with no
 annotation. A record literal passed for an open record parameter, such as the weights of a
 relation query, elaborates each field the callee requires against that field's type. An argument
-of another type is refused, naming the call and the argument.
+of another type is refused, and the refusal reports the call and the argument.
 
 ## Declaration form
 
@@ -265,7 +265,7 @@ Effectful maps on different components can depend on their order.
 
 ## Requests
 
-A request names an instance and an operation and may give the operation's static arguments:
+A request specifies an instance and an operation and may give the operation's static arguments:
 
 <!-- compile: qiec -->
 ```qvr
@@ -392,7 +392,7 @@ This computation returns the law of a two-coordinate event with an empty effect 
 in `reinterpreted_batch_ndims` is an argument to the family, and the declaration's static `[...]`
 telescope and runtime `(...)` parameters retain their ordinary staging rules.
 
-A family application names the fields of one complete parameterization. Thus `Normal(loc=0.0)`
+A family application gives the fields of one complete parameterization. Thus `Normal(loc=0.0)`
 is a compile error, and a Bernstein hazard must give exactly one of `rate` and `log_rate`.
 The family specifies which fields may be omitted. In a pure computation, the arguments are
 evaluated in source order before a target adapts them to the surrounding family's distribution
@@ -533,7 +533,7 @@ define right(c : Category) : String !{} =
             left(y)
 ```
 
-A cycle with no decrease is refused, naming the call and the cycle, and so is one that
+A cycle with no decrease is refused with the call and the cycle reported, and so is one that
 shrinks one argument while it grows another. An abstract computation, which a functor's
 checking program holds for a module parameter's member, is taken as total, and its result
 is unrelated to its arguments.

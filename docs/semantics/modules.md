@@ -16,7 +16,7 @@ A *module* is a triple $(\iota, I, B)$ [@rabe2013scalable]:
 * its *body* $B$, its declarations in source order.
 
 A module *graph* has an edge $\iota \to \iota'$ for each import in $\iota$ of $\iota'$. Loading
-refuses a graph with a cycle; the refusal names the cycle's modules and imports, so every graph
+refuses a graph with a cycle; the refusal lists the cycle's modules and imports, so every graph
 that is interpreted is acyclic and has a topological order.
 
 ## Scopes

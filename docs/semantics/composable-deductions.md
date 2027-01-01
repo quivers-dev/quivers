@@ -20,11 +20,11 @@ A deduction's rules present a
 with premises $p_1, \dots, p_k$ and conclusion $c$ contributes the term
 $c \leftarrow p_1 \times \dots \times p_k$, and the rules together are the sum of their terms. The
 chart is the [least weighted fixed point](https://en.wikipedia.org/wiki/Least_fixed_point) of that functor, the [initial algebra](https://ncatlab.org/nlab/show/initial+algebra+of+an+endofunctor) of the presentation
-over the [semiring](https://en.wikipedia.org/wiki/Semiring) the deduction declares. Two consequences shape everything below. Adding rules
+over the [semiring](https://en.wikipedia.org/wiki/Semiring) the deduction declares. Two consequences are used in the sections below. First, adding rules
 adds terms, so a deduction with the rules of $S$ and the rules of $T$ is the sum
-$P_S + P_T$ of their presentations. And an algebra of a sum on a carrier is exactly a pair of
-algebras on that carrier, one for each summand, which is what makes the copaired folds of
-section 6 well defined.
+$P_S + P_T$ of their presentations. Second, an algebra of a sum on a carrier is exactly a pair of
+algebras on that carrier, one for each summand, so the copaired folds of
+section 6 are well defined.
 
 ## 2. Composition by origin
 
@@ -38,9 +38,9 @@ exactly when they have one origin. A signature reached along two paths is theref
 once.
 
 Names play no part in this identification. Two elements of different origins that share a
-spelling are two atoms of the colimit, and the item family of $G$ names its constructors by
+spelling are two atoms of the colimit, and the item family of $G$ identifies its constructors by
 spelling, so the colimit has no faithful item family; composition refuses it rather than renaming
-one of them. The refusal names both declarations. Rules are treated alike.
+one of them. The refusal identifies both declarations. Rules are treated alike.
 
 An explicit item constructor fixes the arity and the types of its fields in
 the generated item family. Its declaration contributes even if every occurrence
@@ -254,9 +254,9 @@ $\mathrm{fold}_q : \mathrm{Item} \to T$ the morphism's clauses induce, the uniqu
 morphism out of the item term algebra [@swierstra2008data; @hubers2023generic]. For an extension,
 section 1 gives the algebra on $T$ as a copair: the core's algebra $q_S$ on the constructors of
 $S$ and the extension's algebra $q_\rho$ on those of $\rho$, with the extension's own clause for a
-core constructor, if it gives one, taking precedence. A clause names its constructor through a
+core constructor, if it gives one, taking precedence. A clause refers to its constructor through a
 part, and since the composite identifies a constructor by its origin (section 2), every part
-reaching it, whether the part declaring it or a signature extending that part, names the same
+reaching it, whether the part declaring it or a signature extending that part, refers to the same
 constructor. Thus the algebras are keyed by origin. If the component algebras leave a
 constructor uncovered, the copair is undefined and the checker rejects it.
 
@@ -353,7 +353,7 @@ The laws of a deduction are those of every view on its own `extends` line and on
 line of each signature it includes, keyed by the view: a deduction $D$ including signatures
 $S_1, \dots, S_k$ has $E_D = E_{\mathrm{own}} \cup \bigcup_i E_{S_i}$, a union, so a view reached
 along several paths contributes once. A bound naming a signature $S$ admits only deductions
-including $S$, whose laws therefore contain $E_S$.
+including $S$, whose laws thus contain $E_S$.
 
 Every law must be permutative or a unit law. The sides of a *permutative* law contain the same
 multiset of operations and the same multiset of variables. A *unit law* is $\tau_f(e, x) = x$ or
@@ -447,7 +447,7 @@ $h(d) = h(d')$ whenever $d$ and $d'$ differ only in which member of a class a te
 The checker establishes this by a sufficient condition: no operation binds a term of a sort a law
 rewrites and no result type depends on one, so $h$ reads each premise only through its value. An
 index map $m$ must satisfy $m(\tau(l)) = m(\tau(r))$ for each law. A rule guard may read only
-natural-number coordinates. Each condition is sound and incomplete, and a failure names the law
+natural-number coordinates. Each condition is sound and incomplete, and a failure reports the law
 and its theory.
 
 ## 9. Schematic rules

@@ -46,7 +46,7 @@ index map. A handler can be nullary or take the matched word as a `String`.
 
 An axiom handler for an eagerly expanded polymorphic entry applies to every specialization.
 Quivers checks its result type at each category. A rule handler named for a rule schema applies
-to all its instances unless an instance names its own handler.
+to all its instances unless an instance specifies its own handler.
 
 ## Category sets
 
@@ -55,7 +55,7 @@ categories Arg = NP, N, Bwd(S, NP)
 categories Conj = S, N, Bwd(Conj, Arg), Fwd(Conj, Arg)
 ```
 
-A set is the least set of categories that holds each member, where a member names a declared set
+A set is the least set of categories that holds each member, where a member refers to a declared set
 at every position it may take any category of that set. A declaration is thus a
 [regular tree grammar](https://en.wikipedia.org/wiki/Regular_tree_grammar) whose nonterminals are
 the sets: `Conj` holds `S`, `N`, and every category built from them by applying `Bwd` or `Fwd` to
@@ -75,7 +75,7 @@ A polymorphic entry is one entry for every assignment of categories to its varia
 * a variable over an infinite set takes the members the grammar *attests* up to a bound: the
   categories the deduction's rules derive from the categories of its monomorphic entries, and every
   part of one, of constructor depth at most the entry's `#[bound=n]`, else the deduction's `depth`.
-  Without either, the entry is refused, naming the set.
+  Without either, the entry is refused, and the refusal reports the set.
 
 The instances of one entry read one learned weight, the family the entry stands for, so a
 `#[learnable]` polymorphic entry trains one weight on every use of any of its instances.
@@ -130,7 +130,7 @@ category pattern matches gives the type, each pattern variable standing for the 
 category it matched. The types are terms of the syntax that the judgment `Ty(ctx, term, type)`
 types ([Object languages](object-languages.md#judgments)), and every meaning the lexicon
 assigns, written or synthesized, must have a derivation of `Ty` in the empty context at the
-semantic type of its category; otherwise the entry is refused, naming the type, the category, and
+semantic type of its category; otherwise the entry is refused, and the refusal reports the type, the category, and
 the constraint that failed.
 
 A meaning `coord[X]` calls the [meta computation](meta-and-deriving.md) `coord` on the semantic
@@ -173,7 +173,7 @@ lexicon
     "cat" : noun = cat
 ```
 
-An entry whose category names a template takes the template's category and the template's meaning
+An entry whose category refers to a template takes the template's category and the template's meaning
 with the parameter replaced by the entry's meaning, and the template's options followed by its own.
 A template's category may be polymorphic. Options of an entry or a template:
 
@@ -277,7 +277,7 @@ rule keeps parameters of its own: restating is how a refinement opts out of shar
 The *forgetful map* sends `NP[sg]` to `NP` and every other symbol to itself. The compiler checks
 that a refinement only restricts its base: the image of every refined rule must be an instance of
 a base rule, and the image of every refined entry must be an entry of the base, else the rule or
-entry is refused, naming its image. The image of every derivation of the refinement is then a
+entry is refused, and the refusal reports its image. The image of every derivation of the refinement is then a
 derivation of the base. The map is generated as the derived instance `Agree.Item.forget` (class
 `Forget` of the meta library), and on host derivations as
 [`Refinement.forget_derivation`][quivers.dsl.lexical.Refinement.forget_derivation], with

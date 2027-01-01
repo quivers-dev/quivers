@@ -96,7 +96,7 @@ Modules with holes can be used as mixins. A module can provide definitions for
 other modules and import definitions that the package will link later.
 
 The filler must match the hole's signature. A missing item is refused at link time and a mistyped
-one by the checking program, each naming the item (`signature-mismatch`). Linking a path that is
+one by the checking program, and each refusal reports the item (`signature-mismatch`). Linking a path that is
 no hole is refused with the package's holes (`link-unknown-hole`), as is a filler that is itself a
 hole; linking one hole to two modules is refused (`link-conflict`).
 
@@ -211,10 +211,10 @@ sides (`qiec-share`).
 | target | the transpiled identifier, by the injective spelling of [`target_identifier`][quivers.qiec.names.target_identifier] |
 
 `qvr run --json` writes the table as `"sites"` beside the values it conditioned on
-(`"site_values"`), so the record carries the reverse map from target spellings to addresses.
+(`"site_values"`), so the record contains the reverse map from target spellings to addresses.
 `qvr run --replay RECORD` conditions a program on a stored record's values, matched by identity:
 renaming a module, a declaration, or a site leaves the record readable, while a record of a
-declaration whose content changed is refused naming the site (`qiec-run-site`).
+declaration whose content changed is refused, and the refusal reports the site (`qiec-run-site`).
 
 `--site` takes a site key or a *path pattern*. Within a segment `*` matches any characters, so
 `Discourse(*)` matches every instantiation of `Discourse`; `**` matches any number of segments; and

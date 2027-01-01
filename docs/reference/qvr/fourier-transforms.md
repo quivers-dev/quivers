@@ -53,7 +53,7 @@ A result axis whose length a transform changes is stated from the literal extent
 | --- | --- |
 | `kernel:<name>:element` | entries outside `Real` and `Complex`, or a `Complex` signal for `rdft` or `analytic`, which take real samples |
 | `kernel:<name>:rank` | the signal has no axis to transform |
-| `kernel:<name>:axis` | `axis` names no axis of the signal |
+| `kernel:<name>:axis` | `axis` is no axis of the signal |
 | `kernel:<name>:n` | a transform length below its least value (`irdft` needs at least one sample), or a frequency grid's length that is not an index |
 | `kernel:<name>:extent` | a result length that depends on an abstract extent, or an `irdft` whose coefficient axis does not hold `n / 2 + 1` entries |
 | `kernel:<name>:spacing` | a frequency grid's spacing that is not positive |

@@ -8,7 +8,7 @@ These rules form the AB core of the
 [Lambek calculus](https://doi.org/10.2307/2310058) [@lambek1958mathematics].
 The unary schema changes `X/Y` to `X\Y`. Exchange in the commutative
 Lambek calculus (LP) licenses this change and its converse. Only the
-first direction appears in this parser. A `bundle` names the three rules, and
+first direction appears in this parser. A `bundle` groups the three rules, and
 `parser(...)` expands it into a
 [`ChartParser`](../api/stochastic/parsers.md#quivers.stochastic.parsers.ChartParser).
 The lexical category assignments and per-rule weights are learnable log weights.
@@ -26,7 +26,7 @@ A schema is a reusable [rule template](custom-rules.md#understanding-the-model):
 The [phrase categories](https://www.nltk.org/book/ch08.html#context-free-grammar)
 `NP` and `N` denote noun phrases and nouns [@nltkSyntax2019]. Instantiating
 `X = NP` and `Y = N` gives the combination of `the : NP/N` with `dog : N`.
-A bundle names a list of templates. The finite category inventory determines
+A bundle is a named list of templates. The finite category inventory determines
 which substitutions the compiler tries.
 
 The parser returns one aggregate score for all derivations reaching the

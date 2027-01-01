@@ -71,7 +71,7 @@ parameters, and the module holds it as `NAME.member`:
 [mass function](https://en.wikipedia.org/wiki/Probability_mass_function) of a discrete one.
 `log_cdf` is $\log P(X \le y)$ and `log_ccdf` is $\log P(X > y)$. A declaration may give the
 tails together or not at all. A declaration without `sample` gives a family that can be
-observed and scored but not drawn from: a draw from it is refused when it runs, naming the
+observed and scored but not drawn from: a draw from it is refused when it runs, and the refusal reports the
 missing member.
 
 ### A waiting time that may be infinite
@@ -104,7 +104,7 @@ the predicted one, including the jump at infinity.
 
 ## Checking
 
-The checker refuses a declaration, naming the member at fault, when:
+The checker refuses a declaration, and reports the member at fault, when:
 
 * `log_density` is missing, a member is given twice, or a member has a role outside the table;
 * a member's parameters, result, or row differ from its role's (only `sample` may perform, and
@@ -112,7 +112,7 @@ The checker refuses a declaration, naming the member at fault, when:
 * a member binds static binders of its own;
 * a binder is fixed by no parameter's or value's shape, so a law at given arguments would not
   determine it;
-* an option names no parameter and is not `support`;
+* an option refers to no parameter and is not `support`;
 * a parameter's constraint takes values of another type than the parameter's, as
   `[n=positive]` does for `n : Int`, whose constraint is an integer one such as
   `nonnegative_integer`.
@@ -205,7 +205,7 @@ distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1]
 A `bijector` declaration gives a [bijection](https://en.wikipedia.org/wiki/Bijection) in QVR, by
 its map, its inverse, and the log absolute determinant of the map's
 [Jacobian](https://en.wikipedia.org/wiki/Jacobian_matrix_and_determinant).
-A pushforward names it as it names a registered bijector
+A pushforward refers to it as it does to a registered bijector
 ([pushforwards and bijectors](pushforwards.md)), alone, applied to parameters, or as a link of a
 chain.
 

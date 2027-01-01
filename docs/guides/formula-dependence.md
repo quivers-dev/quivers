@@ -359,7 +359,7 @@ brms's message.
    the matrix as given, so in brms the matrix rows of a conditional ARMA term
    beside `sar` or `fcor` are the sorted rows. The two agree for data sorted
    by `gr` and then `time`. QVR keeps the row identities of the data, because
-   a matrix row then names the same observation whatever the row order.
+   a matrix row then refers to the same observation whatever the row order.
 4. brms's intrinsic CAR (`icar`, `bym2`) uses a soft sum-to-zero over all
    locations, and its `esicar` and BYM2 scaling assume one connected graph.
    QVR constrains each connected component exactly and scales each component

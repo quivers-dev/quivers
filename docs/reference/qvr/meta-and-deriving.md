@@ -30,7 +30,7 @@ generates, such as a deduction's item family, exists at run time only; the meta 
 through its [description](#descriptions).
 
 Run-time code never depends on meta code. A run-time declaration that calls a meta computation or
-names a meta family is refused with the code `qiec-phase`:
+refers to a meta family is refused with the code `qiec-phase`:
 
 ```text
 test.qvr:5:0: [qiec-phase] 'square' is a meta declaration (line 1) and exists only while the
@@ -61,7 +61,7 @@ fails the check rather than hanging it.
 
 `static assert VALUE` evaluates a Boolean while the module is checked. The value may call meta
 computations; each call is evaluated before the value that uses it. A false assertion fails the
-check at its own location, naming the condition and the values it was computed from:
+check at its own location and reports the condition and the values it was computed from:
 
 ```text
 test.qvr:5:0: [qiec-static-assert] static assertion failed: square(3) == 10 evaluated to false
@@ -262,7 +262,7 @@ its notations, which must read back in the root module and so writes constructor
 every target. An indexed family has no derived `Arbitrary`, since which constructors build a value
 depends on its indices.
 
-A field whose type has no instance of the class fails the derivation, naming the field and the
+A field whose type has no instance of the class fails the derivation, which reports the field and the
 missing instance:
 
 ```text
@@ -567,10 +567,10 @@ filler into the program and the checker verifies it against the hole's signature
 | `qiec-static-assert` | a static assertion is false, or its evaluation failed |
 | `qiec-rule-assert` | the rules of a deduction fail a static assertion, or the assertion is not total |
 | `qiec-splice` | a splice's generator does not return declarations, or refused |
-| `qiec-deriving` | a handler refused, the class names no meta computation, or the family is unknown |
-| `qiec-phase` | run-time code names a meta declaration |
+| `qiec-deriving` | a handler refused, the class refers to no meta computation, or the family is unknown |
+| `qiec-phase` | run-time code refers to a meta declaration |
 | `qiec-meta-name` | a declaration reuses a meta-prelude name, or two generators produced different declarations of one name |
-| `qiec-meta` | a splice or deriving class names something other than a meta computation |
+| `qiec-meta` | a splice or deriving class refers to something other than a meta computation |
 
 The semantics of the phase and of descriptions are stated in
 [The meta phase and deriving](../../semantics/meta.md).

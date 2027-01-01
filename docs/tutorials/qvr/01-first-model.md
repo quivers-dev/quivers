@@ -84,7 +84,7 @@ $$
         numpyro.sample("y", dist.Normal(mu, sigma), obs=y)
     ```
 
-The QVR declarations, in order:
+The table lists the QVR declarations in order:
 
 | Declaration | Meaning |
 |---|---|
@@ -173,9 +173,9 @@ for step in range(50):                        # bump to ~2000 for real fits
     loss = svi.step(x_tensor, observations)
 ```
 
-The loop has Pyro's structure: a [`Guide`](../../api/inference/guide.md) holds the variational family, an [`Objective`](../../api/inference/elbo.md) such as the [evidence lower bound](https://en.wikipedia.org/wiki/Evidence_lower_bound) (ELBO) is the loss, and an [`SVI`](../../api/inference/svi.md) driver takes the gradient steps. `x_tensor` is the program's input. Each row of the input is one independent run of the program, and a program whose observations live on `Item` takes an input with one row ([input rows are independent runs](../../guides/inference-foundations.md#input-rows-are-independent-runs)).
+The loop has Pyro's structure: a [`Guide`](../../api/inference/guide.md) holds the variational family, an [`Objective`](../../api/inference/elbo.md) such as the [evidence lower bound](https://en.wikipedia.org/wiki/Evidence_lower_bound) (ELBO) is the loss, and an [`SVI`](../../api/inference/svi.md) driver takes the gradient steps. `x_tensor` is the program's input. Each row of the input is one independent run of the program, and a program whose observations are indexed by `Item` takes an input with one row ([input rows are independent runs](../../guides/inference-foundations.md#input-rows-are-independent-runs)).
 
-[`AutoNormalGuide`](../../api/inference/guide.md) is a [mean-field](https://en.wikipedia.org/wiki/Variational_Bayesian_methods) Gaussian guide: each latent variable, mapped to an unconstrained scale, gets an independent Normal factor [@blei2017variational]. SVI trains it with the [reparameterization (pathwise) gradient](https://en.wikipedia.org/wiki/Reparameterization_trick) [@kingma2014autoencoding]. A mean-field guide cannot represent posterior correlation between the intercept and the slope. A [full-covariance guide](06-inference-zoo.md#step-2-which-variational-guide) can.
+[`AutoNormalGuide`](../../api/inference/guide.md) is a [mean-field](https://en.wikipedia.org/wiki/Variational_Bayesian_methods) Gaussian guide: each latent variable, mapped to an unconstrained scale, gets an independent Normal factor [@blei2017variational]. SVI trains it with the [reparameterization (pathwise) gradient](https://en.wikipedia.org/wiki/Reparameterization_trick) [@kingma2014autoencoding]. A mean-field guide cannot represent posterior correlation between the intercept and the slope, which a [full-covariance guide](06-inference-zoo.md#step-2-which-variational-guide) can.
 
 ## Inspect the posterior
 
@@ -201,4 +201,4 @@ print("predictive mean y[0] =", draws["y"][:, 0].mean().item())   # draws["y"]: 
 
 ## Next
 
-[Chapter 2](02-glms.md) replaces the Normal likelihood with Bernoulli and Poisson likelihoods: logistic and Poisson regression.
+[Chapter 2](02-glms.md) replaces the Normal likelihood with Bernoulli and Poisson likelihoods, which gives logistic and Poisson regression.

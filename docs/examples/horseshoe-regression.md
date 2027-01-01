@@ -164,15 +164,15 @@ A [mean-field](../guides/inference-svi.md) [`AutoNormalGuide`](../api/inference/
 of the latents. Least squares on the same data is the baseline. Three checks
 follow from what the horseshoe is for:
 
-1. **Signals are kept.** Each nonzero coefficient's posterior mean lies within
+1. Signals are kept. Each nonzero coefficient's posterior mean lies within
    0.3 of its true value, about three least-squares standard errors.
-2. **Nulls are shrunk.** For standardized columns, the shrinkage factor
+2. Nulls are shrunk. For standardized columns, the shrinkage factor
    `kappa_p = 1 / (1 + N * tau**2 * lambda_p**2 / sigma**2)` is the weight the
    posterior mean puts on zero [@piironen2016hyperprior]: near 0 for a
    coefficient left alone, near 1 for one shrunk away. The posterior mean of
    `kappa_p` should stay below 0.05 for every signal and average above 0.4
    over the seventeen nulls.
-3. **Estimation improves.** The squared error of the posterior-mean
+3. Estimation improves. The squared error of the posterior-mean
    coefficients, summed over all twenty, is at most 0.6 times that of least
    squares.
 

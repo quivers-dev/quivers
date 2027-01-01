@@ -1337,7 +1337,7 @@ The compiler checks the number of positional arguments of each such call: a morp
 argument, a [`MonadicProgram`](../api/continuous/programs.md) with named parameters takes one per
 parameter, and another callable takes as many as its positional parameters without defaults (the
 check is skipped when it accepts `*args`). A shape mismatch or a `TypeError` inside the callee is
-reported as a [`CompileError`](../api/dsl/compiler.md) that names the call.
+reported as a [`CompileError`](../api/dsl/compiler.md) that identifies the call.
 
 ### 2.4 Plates {#24-indexed-bind-plate}
 
@@ -1389,7 +1389,7 @@ $$
 $$
 
 An argument written `theta[N]` reads the value of the plate variable `theta` at $n$. The optional
-`via = idx` names an *index map*, a function from the rows to the groups of an enclosing grouped
+`via = idx` gives an *index map*, a function from the rows to the groups of an enclosing grouped
 `marginalize`
 ([§2.7](#27-grouped-marginalize-with-multi-observe-fibration)).
 
@@ -1479,7 +1479,7 @@ $\bigl(\sum_k \pi_{0k} p(y_0 \mid k)\bigr)\bigl(\sum_k \pi_{0k} p(y_1 \mid k)\bi
 rows may have different classes. Transpilation preserves this grouping
 ([Transpilation correctness §5](transpile-correctness/index.md#5-plates-marginalization-and-via)).
 
-The grouping is declared on the block, and each observation in it names its index map:
+The grouping is declared on the block, and each observation in it gives its index map:
 
 ```
 marginalize c : K <- F(args) [over = G, reduction = R]
@@ -1488,13 +1488,13 @@ marginalize c : K <- F(args) [over = G, reduction = R]
     ⋮
 ```
 
-`over = G` names the group set (or `over = product(G_1, G_2, ...)`, also written
-`over = [G_1, G_2, ...]`, for a product of groups), and `via = idx_m` names the index map
+`over = G` gives the group set (or `over = product(G_1, G_2, ...)`, also written
+`over = [G_1, G_2, ...]`, for a product of groups), and `via = idx_m` gives the index map
 $\iota_m : N_m \to G$ of the $m$-th observation, given as an integer array (role `index_map` in the
 API). An observation plated over the group set itself, `observe r : G <- F(...)`, takes no `via`:
 its index map is the identity on $G$, each row its own group. For a product of groups the plate is
 the product of the same factors in the same order, written `G_1 * G_2` or as an object declared to
-be that product, and row $n$ is the group at position $n$ counted row-major. Any other plate names
+be that product, and row $n$ is the group at position $n$ counted row-major. Any other plate gives
 its map: an object with as many elements as $G$ is another object, and the product with its factors
 in another order sends the rows to other groups. The block contributes the log weight
 
@@ -1540,7 +1540,7 @@ The model in which every row has its own class drawn from its group's row,
 $\sum_n \log \sum_k \theta(\iota(n), k)\, p(r_n \mid k)$, is a different block, whose latent is
 indexed by the rows: `let theta_row = theta[idx]` gathers each row's prior, and
 `marginalize z : K <- Categorical(probs=theta_row) [over=N]` sums out one class per row, its
-observation naming the identity map on $N$ with `via`.
+observation giving the identity map on $N$ with `via`.
 
 A grouped block scores one run of the program at a time
 ([independent runs](../guides/inference-foundations.md#input-rows-are-independent-runs)). An
@@ -1730,7 +1730,7 @@ The compiler computes the set $\mathcal E(P)$ of effects the body performs and c
 $\mathcal E(P) \subseteq \mathcal E_{\mathrm{decl}}$. `Pure` requires $\mathcal E(P)$ to be empty and
 so rejects every `sample`, `observe`, `score`, and `marginalize`. A program whose body is `Pure`
 denotes a deterministic kernel, one with only `Sample` a Markov kernel, and one with `Score` an
-s-finite kernel. The QIEC effect row after elaboration is a finer type: it names the built-in
+s-finite kernel. The QIEC effect row after elaboration is a finer type: it lists the built-in
 effect instances `random` and `score` and the effects of every reachable call
 ([Typing and checking §6](typing.md#6-computations-and-rows)).
 
@@ -2018,7 +2018,7 @@ Write $\eta$ for the deterministic kernel $\phi \mapsto \delta_\phi$ and $;$ for
 For the steps `sample`, `let`, and `return`, which denote Markov kernels, the first three equations
 are the laws of the [Kleisli category](https://ncatlab.org/nlab/show/Kleisli+category) of the Giry monad, and commutativity holds because the Giry
 monad is commutative, which is Fubini's theorem for probability measures
-[@giry1982categorical; @kock1972strong]. The commutation is what lets two independent draws be
+[@giry1982categorical; @kock1972strong]. The commutation lets two independent draws be
 reordered without changing the denotation.
 
 For bodies with `observe` and `score`, all four equations hold for s-finite kernels: Staton proves

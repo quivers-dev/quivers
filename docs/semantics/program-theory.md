@@ -39,7 +39,7 @@ interface a handler handles (`handles`), the instances a computation's row names
 body does: the computations it calls (`calls`), the instances it sends requests to (`performs`), and
 the handlers it installs (`installs`).
 
-A `program` elaborates to a computation and a `program_entry` vertex, whose `body` edge names the
+A `program` elaborates to a computation and a `program_entry` vertex, whose `body` edge refers to the
 computation. Its `parameter` children carry the role of each parameter (`domain`, `scalar`, `data`,
 `observation`, `index_map` for an index map from observation rows to groups, `weight`, `bias`, `table`, or `kernel-input`), its
 `site` children the kind, family, and plate axes of each probabilistic step, and its `random` and

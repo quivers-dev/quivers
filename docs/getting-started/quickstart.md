@@ -27,7 +27,7 @@ coins/
     flips.json
 ```
 
-`qvr.toml` names the package, its version, and the modules other packages may import:
+`qvr.toml` gives the package's name, its version, and the modules other packages may import:
 
 ```toml
 [package]
@@ -76,8 +76,8 @@ test "seven heads in ten flips" =
 
 `define` declares a computation, and `!{}` says that it performs no effects. A declaration is
 private to its module unless `export` precedes it, and a `#!` comment documents the declaration
-that follows it, which `qvr doc` renders. The `test` sits beside the code it checks, but it is not
-part of that code: compiling the module never reads it. `qvr test` runs it on the
+that follows it, which `qvr doc` renders. The `test` is declared in the same
+module as the code it checks, and compiling the module never reads it. `qvr test` runs it on the
 [reference machine](../developer/qiec.md#reference-evaluator) over exact rational numbers, so
 `expect ... == 9/14 exactly` compares the posterior mean with nine fourteenths exactly rather
 than within a tolerance ([Tests, properties, and examples](../reference/qvr/testing.md)).
@@ -118,7 +118,8 @@ program, the run binds it as a
 
 The experiment reads `y` from `flips.json`, relative to `coins/model.qvr`. The
 No-U-Turn Sampler (NUTS) [@hoffman2014nuts] runs two chains, each with 300 adaptation
-steps and 500 retained draws. [Experiments](../reference/qvr/experiments.md)
+steps and 500 retained draws. [Experiments](../reference/qvr/experiments.md) gives the form
+of the declaration.
 
 ## 5. Check, lock, and test
 
@@ -176,8 +177,8 @@ of sweep values. Use `--json` to get the full run ID under `run.record` when pin
 
 The posterior mean of the bias lies within Monte Carlo error of the exact mean that the test
 checked, $9/14 \approx 0.643$, and its standard deviation lies near the exact one,
-$\sqrt{9 \cdot 5 / (14^2 \cdot 15)} \approx 0.124$. `coins/model.qvr:posterior` names the
-module file and, after the colon, the experiment.
+$\sqrt{9 \cdot 5 / (14^2 \cdot 15)} \approx 0.124$. `coins/model.qvr:posterior` gives the
+module file and, after the colon, the name of the experiment.
 
 Run the same command again to read the stored record from `.qvr/cache`.
 The stored result has the same run ID.

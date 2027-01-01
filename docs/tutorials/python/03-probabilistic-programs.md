@@ -239,7 +239,7 @@ The squared error here only shows the gradient path. [Chapter 5](05-variational-
 
 ## Shared latent variables
 
-Two observations that share one latent variable:
+The program below has two observations that share one latent variable:
 
 ```python
 Unit = FinSet(name="Unit", cardinality=1)

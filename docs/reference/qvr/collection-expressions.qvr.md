@@ -159,7 +159,7 @@ A `fold` over a symbolic extent keeps one accumulator type (its initial value's)
 another with `qiec-primitive`. A `traverse` over one may `resume` a handler clause's
 continuation once per item, as `traverse(options, o -> resume(o))` does; since the number of
 resumptions is then fixed only by the data, the clause has to be declared `resumes omega`, and a
-clause of any other grade is refused with `qiec-resumption`, naming the clause and its grade. A
+clause of any other grade is refused with `qiec-resumption`, which reports the clause and its grade. A
 data-sized traversal runs on the reference machine; a transpile target refuses it with the
 capability `symbolic-traverse`. A fold or scan, at any extent, is a loop that the host-language
 targets and Stan run as a loop ([Loops](#loops)).

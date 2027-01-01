@@ -118,7 +118,7 @@ the null space, so the term has no unpenalized columns and no centering
 constraint. Exactly one covariate is a factor, and `k` and `m` belong to the
 base. A fresh row whose factor level was not fitted is refused, as in brms.
 
-`xt` names a base other than the thin plate, as `xt = 'cr'` or
+`xt` selects a base other than the thin plate, as `xt = 'cr'` or
 `xt = list(bs = 'cr')`. The bases `tp`, `cr`, `cc`, `ps`, `bs`, and `gp` are
 accepted: each has one penalty whose null space is the polynomials below its
 penalty order. The shrinkage bases `ts` and `cs` have a penalty of full rank,
@@ -449,7 +449,7 @@ QVR fixes them and says so here.
    constraint, which differs from the constraint absorbed in its training
    design, so brms's fresh-row design does not reproduce its own training
    rows. QVR uses the training constraint for both.
-3. `id` shares smoothing scales, as described above.
+3. `id` shares smoothing scales.
 4. A low-rank `mrf` basis keeps the eigenvectors of the smallest eigenvalues
    of the rescaled penalty. When the cut falls between two equal eigenvalues,
    as for `k = 4` on a ring of six regions, the kept space depends on
@@ -463,7 +463,7 @@ QVR fixes them and says so here.
    generator. With `m = -1`, knots that lie on one circle do not identify
    the null space and are refused.
 6. mgcv replaces an `m[2]` of a `ds` smooth that violates Duchon's
-   conditions and warns. QVR refuses it and names a valid value. Thus
+   conditions and warns. QVR refuses it and reports a valid value. Thus
    `s(x, z, bs = 'ds', m = 1)`, which mgcv fits as `m = c(1, 0.5)`, must be
    written with both values. Knots of a `tp`, `ts`, or `ds` smooth that
    mgcv ignores (fewer knots than `k`, more knots than rows, or knots for
@@ -708,7 +708,7 @@ Every argument of brms's `gp()` is accepted.
   $5/4$. As in brms, $L_d = c_d \max(1, r)$, where $r$ is the range of all
   centered (and scaled) covariate values together. The exact GP ignores
   `c`, as brms does.
-- `cov` names the kernel: `exp_quad` (the default), `matern32`, `matern52`,
+- `cov` selects the kernel: `exp_quad` (the default), `matern32`, `matern52`,
   or `exponential` (alias `matern12`).
 - `iso = FALSE` gives each covariate of a multivariate term its own length
   scale. With one covariate it has no effect.

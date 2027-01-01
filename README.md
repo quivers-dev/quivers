@@ -41,17 +41,17 @@ sequence models, weighted parsing, and models of structured data.
 
 ## Features
 
-- **Composable models:** build weighted relations and discrete or continuous
+- Build weighted relations and discrete or continuous
   probabilistic computations through the Python API or QVR.
-- **Learning and inference:** train differentiable components with PyTorch
+- Train differentiable components with PyTorch
   optimizers, or fit probabilistic programs with variational inference and
   Markov chain Monte Carlo (MCMC).
-- **Statistical modeling:** write mixed-effects regressions with formulas,
+- Write mixed-effects regressions with formulas,
   work with dataframes, and inspect fits with posterior predictive checks,
   convergence diagnostics, and ArviZ integration.
-- **Structured models:** define weighted deduction systems, including parsers,
+- Define weighted deduction systems, including parsers,
   and encoders and decoders for recursively structured data.
-- **Language tools and interoperability:** check QVR programs from the command
+- Check QVR programs from the command
   line, use editor and notebook integrations, and transpile supported models
   to other probabilistic programming languages. See the
   [target support matrix](https://quivers.dev/transpile-support/) for supported

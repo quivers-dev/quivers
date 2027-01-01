@@ -35,7 +35,7 @@ nor a numeral, whatever its spelling, and single uppercase letters are the conve
 symbol always denotes itself, in the agenda's chart and in the search computation of the
 [Quivers Indexed Effect Core](../reference/qvr/index.md) (QIEC) alike, so a
 variable must not be spelled like a symbol. A symbol is a valid ground pattern in a category slot.
-In a chart position slot (§2.1) it is a compile error naming the rule and the identifier, since a
+In a chart position slot (§2.1) it is a compile error that reports the rule and the identifier, since a
 position slot holds a position variable or an integer.
 
 ## 2. Rules
@@ -283,7 +283,7 @@ ways:
   `"word" : Cat #[entry=word_entry]` for category-only span items, looked up by word;
 - `lexicon from "path.tsv"`, the same table read from a file, whose logical forms get the same
   tagging of constants, renaming of binders, and scope checks as inline entries;
-- the option `axioms = m`, naming a declared morphism from the input to weighted items.
+- the option `axioms = m`, which gives a declared morphism from the input to weighted items.
 
 ## 5. Goal, depth, and convergence
 
@@ -883,7 +883,7 @@ A foreign handler's clause behavior is given at run time by a provider, an arran
 elaborated core, a foreign handler may declare what its clauses compute as data on its declaration,
 [`HandlerDef.foreign`](../api/qiec/effects.md#quivers.qiec.effects.HandlerDef): the enumeration
 of a finite draw, or a semiring sum, a semiring product, or a settlement, each of the last three
-naming its semiring as a [`KernelSemiring`](../api/qiec/foreign.md#quivers.qiec.foreign.KernelSemiring).
+giving its semiring as a [`KernelSemiring`](../api/qiec/foreign.md#quivers.qiec.foreign.KernelSemiring).
 The runtime builds such a handler from that declaration and the laws the semiring establishes,
 never from the handler's name, and refuses a semiring that does not establish the laws the handler
 relies on. The handlers of a deduction $D$ are declared this way: `D.search` sums the derivations,
@@ -968,7 +968,7 @@ for primitive and derived relations alike.
 
 A `string_graph` declares nominal variables and orders its sparse factor
 occurrences. A variable can hold a fixed word, including the empty
-word. Each factor names a primitive or derived relation and lists
+word. Each factor refers to a primitive or derived relation and lists
 one distinct variable per tape. A typed score binding can name this
 graph as the operand of a tree query.
 
@@ -993,7 +993,7 @@ queries are the relation queries of the components: $Z$ is the product of
 the components' weights, and the counts and entropy are sums. A graph
 with a cycle has no such join, and its queries are refused.
 
-When a typed score binding names an authored relation, its identity fixes
+When a typed score binding refers to an authored relation, its identity fixes
 the ordered topology, scalar algebra, and weight identities. The host
 passes the observation and binds those parameters under checking. Path entropy and additive expected loss
 are taken under the normalized distribution over accepting paths

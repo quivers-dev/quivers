@@ -86,7 +86,7 @@ export define copies_of_a(said : String) : Real !{} =
 
 `R.tapeK(text)` reads text as the one sequence of symbol names that spells it. An alphabet in which
 some text spells two sequences (such as `{a, b, ab}`) is not uniquely decodable, and its
-`R.tapeK` is refused where it is applied, naming the two readings; `R.tapeK_split` reads symbol
+`R.tapeK` is refused where it is applied, and the refusal reports the two readings; `R.tapeK_split` reads symbol
 names separated by spaces over any alphabet.
 
 ```qvr example
@@ -186,7 +186,7 @@ imported module reads its tables beside its own file). A content pin `@blake3:HE
 refuses a file whose content changed, and the content enters the relation's identity whether or
 not it is pinned; `qvr experiment lock` records the table's pin in the
 [lockfile](experiments.md#data-and-lockfiles), and `qvr experiment run --locked` refuses a table
-pinned in neither place. The body names the
+pinned in neither place. The body gives the
 tapes and one clause:
 
 | Clause | Reads |

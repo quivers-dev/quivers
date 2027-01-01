@@ -56,7 +56,7 @@ Extension never overwrites. A field is replaced by removing it and adding it aga
 `(j \ response) ++ {response = 1.0}`, so every record operation has one meaning whatever row its
 operands have. `\` binds as tightly as `*`, and `++` as loosely as `+`. Extending a record by a
 label it has, or concatenating two records that share one, is refused with `qiec-row-overlap`,
-naming the shared labels.
+which reports the shared labels.
 
 A `record` declaration names a closed record type, with an optional static telescope:
 
@@ -196,7 +196,7 @@ assert float(invoke_entry(study.qiec, "total", ()).value) == 2.0 + 2.5 + 0.25
 ```
 
 If the library later adds an alternative that the study also handles, the join is refused at the
-study's `++`, naming the alternative both sides handle.
+study's `++`, and the refusal reports the alternative both sides handle.
 
 ## Row polymorphism
 
@@ -247,7 +247,7 @@ expect merged() == 33 exactly
 
 A body that concatenates records at open rows needs the combination predicate that makes the
 result well formed; without it the checker asks for the combination to be stated. A call whose rows
-fail a predicate is refused at the call, naming the shared or missing labels.
+fail a predicate is refused at the call, and the refusal reports the shared or missing labels.
 
 ## Iterating over labels
 
@@ -290,7 +290,7 @@ The body at each label is checked at that label's types, so `v == get_field(y, l
 a `Real` field and integers at an `Int` field. Labels are visited in sorted order, whatever order a
 record was written in. Each iteration expands once per label, so the row must be closed where the
 iteration runs: a call that passes a generic computation a row ending in a row variable, or a field
-type that is still a static variable, is refused with `qiec-row-open` at the call, naming what is not
+type that is still a static variable, is refused with `qiec-row-open` at the call, which reports what is not
 yet known:
 
 ```text

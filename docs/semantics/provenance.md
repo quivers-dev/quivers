@@ -66,7 +66,7 @@ $$p_0 \to p_1 \to \cdots \to p_k,$$
 the **lineages**, whose last publication $p_k$ is the **head**. Two established successors or two
 established predecessors of one publication make the lineage ambiguous
 (`package-succession-ambiguous`), and a cycle makes it undefined (`package-succession-cycle`);
-both are refused, naming the claims.
+both are refused, and the refusal lists the claims.
 
 ```mermaid
 flowchart LR
@@ -165,7 +165,7 @@ A claim is **consistent** when:
 | D7, coverage | every source declared complete is covered (see [coverage](#coverage)) | `provenance-incomplete` |
 | D8, export digests | each release's recorded export count and digest are those of $\mathrm{Exp}(r)$ | `provenance-exports-mismatch` |
 
-D5 is what keeps identity from being hidden or invented. Content identity is a fact the checker
+D5 keeps identity from being hidden or invented. Content identity is a fact the checker
 sees whether or not the author states it, so a claim may not omit an identical pair, nor call one
 `adapted`. Together with D4, it makes `same` and `renamed` pairs exactly the content-identical
 pairs.
@@ -258,7 +258,7 @@ lineage with $v(r) \le v(t)$.
 ## The workspace relation as an image
 
 Let $\mathrm{mem}$ relate each workspace release to the member releases it pins. A **workspace
-derivation claim** names its sources $A_W$ (workspace releases, or package releases for a gathered
+derivation claim** gives its sources $A_W$ (workspace releases, or package releases for a gathered
 workspace), one target workspace release $T$, a kind, and **witnesses**: the established package
 claims it rests on. Write $M_A = \bigcup_{W \in A_W} \mathrm{mem}(W)$ for workspace sources and
 $M_A = A_W$ for package sources, and $\Pi_{\mathrm{wit}}$ for the package projection of the

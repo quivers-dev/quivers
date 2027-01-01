@@ -153,7 +153,7 @@ type's at their types, and which omits only defaulted fields, is completed with 
 the declaration that names the type, instantiated at the expected type. A declaration names a
 type rather than introducing one, so the defaults apply to every value expected at the type,
 whether it is written `Opts` or spelled out. Two declarations that name one type with different
-defaults leave the completion ambiguous, and a value relying on it is refused naming both. A
+defaults leave the completion ambiguous, and a value relying on it is refused, and the refusal lists both. A
 default anywhere other than a field of a `record` declaration is refused.
 
 ## 4. Evidence {#4-evidence}
@@ -181,7 +181,7 @@ so each offset is a constant and no evidence value exists in the translated prog
 $\mathrm{pos}_\rho$ is a function of $\rho$ alone, and each evidence tuple is determined by the
 predicate's rows. $\square$
 
-Coherence is what makes the translation independent of how a predicate was derived: any two
+Coherence makes the translation independent of how a predicate was derived: any two
 derivations of $\Theta \vdash \pi$ at closed rows give the same offsets, so the translated program
 does not depend on the choices of the checker. This would fail with scoped labels, where a row may
 repeat a label; QVR rows do not admit them, and a repeated label is refused with
@@ -323,7 +323,7 @@ reaches export or an iteration open is refused. Second, polymorphic recursion ov
 since it has no finite set of copies. Third, a function type must be closed once templates are
 specialized: a template called where a fixed binder's argument is a skolem a pattern binds, or a
 lambda whose own type mentions such a skolem, has no closure family, and the translation refuses
-it, naming the computation and the call or the function. This restriction
+it and reports the computation and the call or the function. This restriction
 also applies to a function type in an operation signature. If the type mentions
 a binder of the operation or its effect, the translation refuses the request
 with `qiec-open-operation`. Such a program still runs on the
