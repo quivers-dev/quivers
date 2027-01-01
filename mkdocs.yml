@@ -639,6 +639,7 @@ nav:
       - Workspaces: api/packages/workspace.md
       - Interfaces and versions: api/packages/bump.md
       - Dependency lenses: api/packages/lenses.md
+      - Names and records: api/packages/records.md
       - Repository CI and continuity: api/packages/ci.md
       - Provenance: api/packages/provenance.md
     - Experiments:

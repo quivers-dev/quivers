@@ -12,21 +12,22 @@ the commands.
 The two relations differ in what they join:
 
 1. A **succession** says that two publications, a package record under one DID and a package
-   record of the same name under another, are one package. Their version histories join into a
+   record of the same member name under another DID or in another workspace, are one package. Their version histories join into a
    *lineage*, which a build resolves as one package.
 2. A **derivation** says that the exported symbols of some releases were taken, renamed, or
    adapted into the exported symbols of other releases. Histories never join; a derivation
    relates components, and doubles as a cross-package
    [dependency lens](packages.md#dependency-lenses).
 
-Identity is an intent of the two publishers that content equality cannot establish. A package
+Identity is an intent of the publishers that content equality cannot establish. A package
 that moves after a breaking release is still the same package though its interface changed, and a
 byte-identical copy under another name is a different package. Succession therefore records the
 intent, and the component checker of derivations checks the content it implies.
 
 ## Objects
 
-A **publication** $p$ is a package record, with a DID $d(p)$ and a name $n(p)$. A **release** $r$
+A **publication** $p$ is a package record, with a DID $d(p)$, a member name $n(p)$, and a
+workspace $w(p)$, which is empty for a package of no workspace. A **release** $r$
 is a version record of a publication $\mathrm{pub}(r)$ with version $v(r)$. Releases are named by
 strong reference, an AT-URI and a CID; a reference is *live* when the record at that URI has that
 CID. The same definitions apply to workspaces, with workspace releases in place of package
@@ -51,7 +52,7 @@ $$X_A = \coprod_{r \in A} \mathrm{Exp}(r) = \{(r, x) : r \in A,\ x \in \mathrm{E
 
 ## Lineages
 
-A succession is an ordered pair of publications $(p, q)$ with $n(p) = n(q)$ and $d(p) \ne d(q)$,
+A succession is an ordered pair of publications $(p, q)$ with $n(p) = n(q)$ and $(d(p), w(p)) \ne (d(q), w(q))$,
 together with the set $C(p, q)$ of releases of $p$ it **carries** and a set of **within-version
 pairs** $W(p, q) \subseteq C(p, q) \times \mathrm{Rel}(q)$. Let $S$ be the set of established
 successions (see [trust](#trust)).

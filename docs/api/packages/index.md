@@ -13,6 +13,7 @@ migrate dependents through a dependency lens. The
 | [Lockfiles and indexes](lockfile.md) | `qvr.lock`, data pins, index repositories, atproto packages and grants, the git cache |
 | [Workspaces](workspace.md) | building packages, pins, and the package boundary |
 | [Interfaces and versions](bump.md) | semantic interfaces, interface diffs, releases |
+| [Names and records](records.md) | writing whole package names into sources, checking and changing published records |
 | [Dependency lenses](lenses.md) | lenses and the migration of dependents and run records |
 
 ::: quivers.packages

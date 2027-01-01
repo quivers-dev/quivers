@@ -353,8 +353,7 @@ qvr migrate --derivation at://did:plc:lab/dev.quivers.package.derivation/3mbx4k2
    `migration-ambiguous`, with each symbol and its images listed. A `--to` that gives a package that is not a
    target is refused as `migration-target-unknown`.
 4. Manifest. The command edits `qvr.toml`. It adds each target package some use maps to, at the
-   target release's version: by name when an index in `[indexes]` grants that name to the target's
-   publication, by publisher reference (`package = "@did:plc:.../name"`) otherwise; a target the
+   target release's version: by its whole name when an index in `[indexes]` makes the target official, by publisher reference (`package = "@did:plc:.../<workspace>/<name>"`, without the workspace for a standalone package) otherwise; a target the
    manifest already names through an index or a publisher has its minimum raised. It removes each
    source package that no module left on it still names. The edited manifest is resolved before
    anything is written, and its build must select exactly the target releases

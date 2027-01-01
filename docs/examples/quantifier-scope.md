@@ -26,7 +26,7 @@ simulated truth-value judgments, a step that the paper does not take.
 ## QVR source
 
 The manifest exposes the root module and declares the dependency on the
-[`ccg`](https://github.com/quivers-dev/ccg) package.
+[`grammars/ccg`](https://github.com/quivers-dev/grammars) package.
 
 ```toml
 --8<-- "docs/examples/source/quantifier_scope/qvr.toml"
@@ -189,7 +189,7 @@ log joint.
 ### Check the logical forms of the readings
 
 Run `qvr lock` and `qvr fetch` in `docs/examples/source/quantifier_scope`
-to fetch the `ccg` dependency, then run the Python blocks from the
+to fetch the `grammars/ccg` dependency, then run the Python blocks from the
 repository root.
 
 The first block parses seven sentences: three with two quantifiers,
@@ -521,9 +521,9 @@ generalized coordination that Barker analyzes in his §3 and §4.
 
 The directional categories relate this fragment to the
 [type-logical example](type-logical.md). The
-[`tlg`](https://github.com/quivers-dev/tlg/blob/main/tlg.qvr.md#application-and-composition)
+[`grammars/tlg`](https://github.com/quivers-dev/tlg/blob/main/tlg.qvr.md#application-and-composition)
 package takes its application rules from the signatures of the
-[`categorial`](https://github.com/quivers-dev/categorial/blob/main/categorial.qvr.md#building-a-deduction)
+[`grammars/categorial`](https://github.com/quivers-dev/categorial/blob/main/categorial.qvr.md#building-a-deduction)
 package, which likewise distinguish the side on which a functor finds
 its argument. The logical forms that `reading` returns could also serve
 as premises for a prover of the kind in

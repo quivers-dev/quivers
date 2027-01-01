@@ -68,7 +68,7 @@ The [`lm`](https://github.com/quivers-dev/lm) package, installed with `qvr add l
 
 ## Weighted parsing { #weighted-deductions }
 
-The categorial examples below extend the bundled [`std.grammar`](../reference/stdlib/index.md) modules. The packages [`categorial`](https://github.com/quivers-dev/categorial), [`ccg`](https://github.com/quivers-dev/ccg), [`tlg`](https://github.com/quivers-dev/tlg), and [`mg`](https://github.com/quivers-dev/mg) build on [`grammar`](https://github.com/quivers-dev/grammar) to provide [the full formalisms](../reference/qvr/packages.md#grammar-and-language-model-packages), and each installs with `qvr add`.
+The categorial examples below extend the bundled [`std.grammar`](../reference/stdlib/index.md) modules. The packages [`grammars/categorial`](https://github.com/quivers-dev/grammars), [`grammars/ccg`](https://github.com/quivers-dev/grammars), [`grammars/tlg`](https://github.com/quivers-dev/grammars), and [`grammars/mg`](https://github.com/quivers-dev/grammars) build on [`grammars/grammar`](https://github.com/quivers-dev/grammars) to provide [the full formalisms](../reference/qvr/packages.md#grammar-and-language-model-packages), and each installs with `qvr add`.
 
 - [Probabilistic Context-Free Grammar](pcfg.md): a normalized grammar fitted by maximum likelihood and, with Dirichlet priors, sampled against its conjugate posterior.
 - [Custom Sequent Rules](custom-rules.md): an AB grammar with harmonic composition declared as sequents in the DSL.

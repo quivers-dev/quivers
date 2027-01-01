@@ -153,6 +153,11 @@ that would change. Omit `--dry-run` to rewrite their imports of the bundled
 `std.grammar` modules to the package imports. This library migration is opt-in,
 and the bundled modules remain available.
 
+`qvr migrate --manifests DIR... [--name WORKSPACE] [--from-workspace DIR]` writes the
+[whole name](../reference/qvr/packages.md#write-whole-names) of every package the manifests,
+claims, READMEs, and literate prose of a workspace or package name, and locks it again.
+`--dry-run` lists the files that would change.
+
 ## `qvr lock`, `qvr build`, `qvr bump`, `qvr publish`, `qvr grant`
 
 The package commands ([packages, lockfiles, and versions](../reference/qvr/packages.md)) work on
@@ -160,15 +165,15 @@ the package containing the working directory, or the one `--package DIR` names.
 
 - `qvr new DIR` and `qvr init [DIR]` create a package. Pass `--literate` to
   write a `.qvr.md` starter with a checked example. `init` retains an existing module.
-- `qvr request-grant NAME [--index AT_URL]` asks an index to review a package
-  published by the signed-in account.
+- `qvr request-grant NAME [--index AT_URL]` asks an index to grant a standalone package of the
+  signed-in account its name, and `qvr request-grant --workspace WORKSPACE` a workspace.
 - `qvr notify-grants --dry-run` lists pending requests. Use `--email ADDRESS`
   or `--mention HANDLE --bot AT_URL` for
   [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
 - `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of the root
   package and every exposed module of each path or git dependency as `qvr test` and
-  `quivers.dsl.load` check a module, and write `qvr.lock` with each module's content hashes, the atproto grants and
-  handles resolution read, the [successions](../reference/qvr/packages.md#moving-a-package) a
+  `quivers.dsl.load` check a module, and write `qvr.lock` with each module's content hashes, the atproto grants,
+  workspace listings, and handles resolution read, the [successions](../reference/qvr/packages.md#moving-a-package) a
   build crosses with their evidence, and the
   [workspace releases](../reference/qvr/packages.md#depending-on-a-workspace) it selects. A
   resolution failure prints its derivation. `--check` also warns
@@ -178,7 +183,7 @@ the package containing the working directory, or the one `--package DIR` names.
   lockfile (`package-lock-stale`) or a module whose hashes differ from their pins
   (`package-pin-mismatch`), and check every module of the package.
 - `qvr bump --against REF`: compare the package's interface with the version at `REF` (a
-  directory, a published release `@<handle-or-did>/<name>@<version>`, a version the signed-in
+  directory, a published release `@<handle-or-did>/[<workspace>/]<name>@<version>`, a version the signed-in
   account published, or a git revision of its repository; see
   [versions from interface diffs](../reference/qvr/packages.md#versions-from-interface-diffs))
   and print every change with the version it requires. `--to VERSION` checks a version, `--write` writes the required one into `qvr.toml`,
@@ -190,13 +195,23 @@ the package containing the working directory, or the one `--package DIR` names.
   When `INDEX` is `at://<did-or-handle>`, the version becomes a record of its package in that
   atproto repository instead, signed in through `QVR_ATPROTO_IDENTIFIER` and
   `QVR_ATPROTO_APP_PASSWORD` or a saved `lairs login` session; the version is compared with the
-  newest earlier version of its publication's lineage, and `--republish @<publisher>/<name>@<version>`
+  newest earlier version of its publication's lineage, and `--republish @<publisher>/[<workspace>/]<name>@<version>`
   publishes the successor's side of a within-version pair. `--cache DIR` names the git cache.
-- `qvr grant INDEX @PUBLISHER/NAME [--status STATUS]`: write the atproto index `INDEX`'s grant of
-  a published package's name, replacing any grant of that name, signed in as for `qvr publish`.
+- `qvr grant [INDEX] (@PUBLISHER/NAME | --workspace @PUBLISHER/WORKSPACE) [--status STATUS]`: write
+  the atproto index `INDEX`'s grant of a standalone package's name, or of a workspace's, which
+  makes every package its releases list official. It replaces an earlier grant of that name of the
+  same kind, signed in as for `qvr publish`.
   `STATUS` is `active` (the default), `deprecated`, or `transferred`; an unknown status exits 2.
 
 Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
+
+## `qvr records ACTION`
+
+List, check, and change the `dev.quivers.*` records of accounts
+([reference](../reference/qvr/packages.md#records-commands)). `ACTION` is one of `list`, `check`,
+`rename`, `delete`, `apply`. The first four read public records: `rename` and `delete` write a plan
+file with `--plan FILE` or print it with `--dry-run`, and `apply FILE` makes its writes, signed in as
+the plan's account. `check` exits with 1 on any finding.
 
 ## `qvr ci MODE`
 

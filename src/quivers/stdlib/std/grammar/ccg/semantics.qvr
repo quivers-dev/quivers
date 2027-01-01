@@ -29,9 +29,9 @@
 # determine.
 #
 # The [`ccg.semantics`](https://github.com/quivers-dev/ccg/blob/main/ccg/semantics.qvr.md)
-# module of the [`ccg`](https://github.com/quivers-dev/ccg) package declares
+# module of the [`grammars/ccg`](https://github.com/quivers-dev/grammars) package declares
 # these signatures together with the lambda terms of substitution and type
-# raising. Add the package with `qvr add ccg` from the
+# raising. Add the package with `qvr add grammars/ccg` from the
 # [package index](https://quivers.dev/packages/).
 
 import std.data as D

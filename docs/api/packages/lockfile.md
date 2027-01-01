@@ -2,7 +2,8 @@
 
 A lockfile records the resolved package versions, the content identities needed to reproduce
 their selection, and the content pins of the data packages ship. Packages come from git indexes
-or from atproto publishers, whose packages indexes grant names.
+or from atproto publishers, where an index grants
+names to workspaces and standalone packages.
 
 ::: quivers.packages.lockfile
 
@@ -11,6 +12,8 @@ or from atproto publishers, whose packages indexes grant names.
 ::: quivers.packages.index
 
 ::: quivers.packages.atindex
+
+::: quivers.packages.official
 
 ::: quivers.packages.atnames
 
