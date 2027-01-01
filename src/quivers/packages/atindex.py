@@ -1,14 +1,18 @@
 """Packages and package indexes as atproto records.
 
 A package published to atproto lives in its publisher's repository. Its
-identity is the publisher's DID and its name: the record
-``dev.quivers.package.package/<name>`` (`PACKAGE_COLLECTION`) is the
-package, and nobody else can publish under that DID::
+identity is the publisher's DID and its name
+(`quivers.packages.atnames.PackageName`): the record
+``dev.quivers.package.package/<workspace>.<member>`` (`PACKAGE_COLLECTION`),
+or ``.../<name>`` for a package of no workspace, is the package, and nobody
+else can publish under that DID::
 
-    at://did:plc:abc123/dev.quivers.package.package/worlds
+    at://did:plc:abc123/dev.quivers.package.package/logics.worlds
 
-Each published version is one record of `COLLECTION` in the same
-repository, under the record key ``<name>:<version>``. It carries what a git
+A member's package record names the record of its workspace, in the same
+repository (`quivers.packages.atworkspace`). Each published version is one
+record of `COLLECTION` in the repository, under the package's key, a colon,
+and the version. It carries what a git
 index entry carries (see `quivers.packages.index`): the repository and commit
 of the version's source, the content hashes of its modules, and the pins of
 its data. It names its package by strong reference (AT-URI and CID), and
@@ -17,32 +21,36 @@ version resolves from the publisher's repository alone::
 
     {
       "$type": "dev.quivers.package.version",
-      "package": {"uri": "at://did:plc:abc123/dev.quivers.package.package/worlds", "cid": "bafy..."},
+      "package": {"uri": "at://did:plc:abc123/dev.quivers.package.package/logics.worlds", "cid": "bafy..."},
       "name": "worlds",
       "version": "1.2.0",
       "git": "https://example.org/worlds.git",
       "commit": "3f0c...e1",
-      "dependencies": [{"package": "at://did:plc:def456/dev.quivers.package.package/logic", "name": "logic", "minimum": "1.0.0"}],
+      "dependencies": [{"package": "at://did:plc:def456/dev.quivers.package.package/logics.frames", "name": "frames", "minimum": "1.0.0"}],
       "modules": [{"path": "worlds.boolean", "core": "9a1f...", "interface": "51c0..."}],
       "data": [{"name": "norms", "source": "file", "location": "data/norms.csv", "blake3": "7c2e..."}],
       "createdAt": "2026-12-09T14:00:00Z"
     }
 
-An index is any account that grants short names to packages: one
-``dev.quivers.index.entry/<name>`` record (`ENTRY_COLLECTION`) per name,
-naming the package's AT-URI and the grant's status. A manifest reaches a
+An index is any account that grants names. A workspace is granted its name
+by one ``dev.quivers.index.workspaceEntry/<name>`` record
+(`WORKSPACE_ENTRY_COLLECTION`), and every package a release of the workspace
+lists is then official under ``<workspace>/<member>``. A package of no
+workspace is granted its name by one ``dev.quivers.index.entry/<name>``
+record (`ENTRY_COLLECTION`). Each names the granted record's AT-URI and the
+grant's status, and a name is granted to a package or to a workspace, never
+to both. A manifest reaches a
 package through an index, or names it directly by its publisher::
 
     [indexes]
     main = "at://index.example"
 
     [dependencies]
-    grammar = { version = "1.4.0", index = "main" }
-    worlds = { version = "1.2.0", package = "@alice.example/worlds" }
+    counts = { version = "1.4.0", index = "main" }
+    worlds = { version = "1.2.0", package = "@alice.example/logics/worlds" }
 
-A grant names a package by its own name, since a package's name is the
-first segment of its module paths. The status says where the grant stands
-(`GRANT_STATUSES`); resolution follows the granted package whatever the
+A grant names a package or a workspace by its own name. The status says where the grant stands
+(`GRANT_STATUSES`); resolution follows the granted record whatever the
 status, and ``qvr lock`` reports a deprecated or transferred grant. A
 published version is never rewritten: publishing creates a record and refuses
 a key that exists, and a locked build checks that each version record still
@@ -56,7 +64,8 @@ before and reaching an atproto account raises `PackageIndexError`.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
+from typing import Literal
 
 import didactic.api as dx
 
@@ -67,19 +76,24 @@ from quivers.packages.atnames import (
     ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
     SCHEME,
+    WORKSPACE_ENTRY_COLLECTION,
     YANK_COLLECTION,
     GrantStatus,
+    PackageName,
     grant_status,
+    package_name_of_key,
     package_uri,
     split_package_uri,
+    split_version_key,
 )
 from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
     RecordRepository,
     StoredRecord,
+    record_time,
 )
-from quivers.packages.atworkspace import split_workspace_uri
+from quivers.packages.atworkspace import WorkspacePublisher, split_workspace_uri
 from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
@@ -159,12 +173,12 @@ def remove_publisher_login() -> bool:
     return delete_login()
 
 
-def record_key(name: str, version: Version) -> str:
+def record_key(name: PackageName, version: Version) -> str:
     """The record key of a published version.
 
     Parameters
     ----------
-    name : str
+    name : PackageName
         The package.
     version : Version
         The version.
@@ -172,15 +186,11 @@ def record_key(name: str, version: Version) -> str:
     Returns
     -------
     str
-        ``<name>:<version>``, a valid atproto record key since package
-        names are ``[a-z_][a-z0-9_]*`` and versions ``N.N.N``.
+        ``<workspace>.<member>:<version>``, or ``<name>:<version>`` for a
+        package of no workspace: a valid atproto record key since names are
+        ``[a-z_][a-z0-9_]*`` and versions ``N.N.N``.
     """
-    return f"{name}:{version.render()}"
-
-
-def _now(created: datetime | None) -> str:
-    moment = created if created is not None else datetime.now(UTC)
-    return moment.isoformat().replace("+00:00", "Z")
+    return f"{name.key()}:{version.render()}"
 
 
 class PublishedPackage(dx.Model):
@@ -188,8 +198,8 @@ class PublishedPackage(dx.Model):
 
     Attributes
     ----------
-    name : str
-        The package's name.
+    name : PackageName
+        The package's name, with its workspace.
     uri : str
         The record's AT-URI in DID form, the package's identity.
     cid : str
@@ -198,7 +208,7 @@ class PublishedPackage(dx.Model):
         The repository its versions' sources are published from.
     """
 
-    name: str
+    name: PackageName
     uri: str
     cid: str
     source: str
@@ -222,38 +232,103 @@ class PublishedVersion(dx.Model):
     cid: str
 
 
+type GrantKind = Literal["package", "workspace"]
+"""What an index grants a name to."""
+
+_GRANT_COLLECTIONS: dict[GrantKind, str] = {
+    "package": ENTRY_COLLECTION,
+    "workspace": WORKSPACE_ENTRY_COLLECTION,
+}
+"""The collection holding the grants of each kind; the kind is also the record's
+field naming the granted record."""
+
+
+def _granted_subject(uri: str) -> tuple[GrantKind, str]:
+    """What kind of record a granted AT-URI names, and the name it is granted.
+
+    Parameters
+    ----------
+    uri : str
+        A package's or a workspace's AT-URI in DID form.
+
+    Returns
+    -------
+    tuple[GrantKind, str]
+        The kind and the record's own name.
+
+    Raises
+    ------
+    ValueError
+        If the URI names neither, or names a package of a workspace, which is
+        official through the workspace's grant.
+    """
+    if f"/{PACKAGE_COLLECTION}/" not in uri:
+        return "workspace", split_workspace_uri(uri)[1]
+    _did, name = split_package_uri(uri)
+    if name.workspace:
+        raise ValueError(
+            f"{uri} belongs to the workspace {name.workspace}; an index grants the "
+            "workspace its name, not its members theirs"
+        )
+    return "package", name.member
+
+
 class Grant(dx.Model):
-    """An index's grant of a name to a package.
+    """An index's grant of a name to a package of no workspace or to a workspace.
 
     Attributes
     ----------
     name : str
-        The name, the record key of the grant and the package's own name.
-    package : str
-        The package's AT-URI in DID form.
+        The name, the record key of the grant and the own name of what it is
+        granted to.
+    subject : str
+        The AT-URI, in DID form, of the package or the workspace.
     status : GrantStatus
         Where the grant stands: ``active``, ``deprecated`` (resolution
         follows it, and ``qvr lock`` reports it), or ``transferred`` (the
         name was granted before an established succession joined the
-        package to another publication).
+        subject to another publication).
     """
 
     name: str
-    package: str
+    subject: str
     status: GrantStatus = "active"
+
+    def kind(self) -> GrantKind:
+        """Whether the name is granted to a package or to a workspace.
+
+        Returns
+        -------
+        GrantKind
+            The kind, read from the subject's URI.
+
+        Raises
+        ------
+        ValueError
+            If the subject is neither a package of no workspace nor a
+            workspace.
+        """
+        return _granted_subject(self.subject)[0]
 
 
 def package_record(
-    name: str, source: str, *, created: datetime | None = None
+    name: PackageName,
+    source: str,
+    *,
+    workspace: str = "",
+    created: datetime | None = None,
 ) -> JsonObject:
     """A package as a record value.
 
     Parameters
     ----------
-    name : str
+    name : PackageName
         The package's name.
     source : str
         The repository its versions' sources are published from.
+    workspace : str
+        The AT-URI of the workspace record the package belongs to, in the
+        same repository; empty exactly when the name has no workspace.
     created : datetime | None
         The ``createdAt`` time; now when ``None``.
 
@@ -261,14 +336,60 @@ def package_record(
     -------
     JsonObject
         The record `parse_package_record` reads back.
+
+    Raises
+    ------
+    PackageIndexError
+        If the workspace record is not the one the name needs.
     """
+    _check_workspace(name, workspace, name.render())
     return {
         "$type": PACKAGE_COLLECTION,
         "registry": DISCOVERY_ANCHOR,
-        "name": name,
+        "name": name.member,
+        **({"workspace": workspace} if workspace else {}),
         "source": source,
-        "createdAt": _now(created),
+        "createdAt": record_time(created),
     }
+
+
+def _check_workspace(name: PackageName, workspace: str, where: str) -> None:
+    """Refuse a package record whose workspace disagrees with its name.
+
+    Parameters
+    ----------
+    name : PackageName
+        The package's name.
+    workspace : str
+        The workspace record's AT-URI, or empty for none.
+    where : str
+        The record diagnostics name.
+
+    Raises
+    ------
+    PackageIndexError
+        If one has a workspace and the other none, or they name two.
+    """
+    if not workspace:
+        if name.workspace:
+            raise PackageIndexError(
+                f"{where} belongs to the workspace {name.workspace}, but its record "
+                "names no workspace record"
+            )
+        return
+    try:
+        _did, named = split_workspace_uri(workspace)
+    except ValueError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
+    if named != name.workspace:
+        raise PackageIndexError(
+            f"{where} names the workspace record {workspace}, but its key "
+            + (
+                f"names the workspace {name.workspace}"
+                if name.workspace
+                else "names no workspace"
+            )
+        )
 
 
 def parse_package_record(record: StoredRecord, *, did: str) -> PublishedPackage:
@@ -289,18 +410,30 @@ def parse_package_record(record: StoredRecord, *, did: str) -> PublishedPackage:
     Raises
     ------
     PackageIndexError
-        If the value is not a package record, or names a package other than
-        its record key.
+        If the value is not a package record, its key is not a package's,
+        or it names a package, or a workspace record of this repository,
+        other than the ones its key names.
     """
-    uri = package_uri(did, record.rkey)
+    uri = f"{SCHEME}{did}/{PACKAGE_COLLECTION}/{record.rkey}"
+    try:
+        name = package_name_of_key(record.rkey)
+    except ValueError as error:
+        raise PackageIndexError(f"{uri}: {error}") from error
     value = record.value
     if not isinstance(value, dict):
         raise PackageIndexError(f"{uri}: a record value must be a JSON object")
     _check_type(value, PACKAGE_COLLECTION, uri)
-    name = _text(value, "name", uri)
-    if name != record.rkey:
+    member = _text(value, "name", uri)
+    if member != name.member:
         raise PackageIndexError(
-            f"{uri} names the package {name}; a package record is keyed by its name"
+            f"{uri} names the package {member}; a package record is keyed by its name, "
+            "after its workspace's"
+        )
+    workspace = _text(value, "workspace", uri) if "workspace" in value else ""
+    _check_workspace(name, workspace, uri)
+    if workspace and split_workspace_uri(workspace)[0] != did:
+        raise PackageIndexError(
+            f"{uri} names the workspace record {workspace} of another repository"
         )
     return PublishedPackage(
         name=name, uri=uri, cid=record.cid, source=_text(value, "source", uri)
@@ -333,11 +466,12 @@ def entry_record(
     ------
     PackageIndexError
         If the entry belongs to another package, or a dependency names no
-        package AT-URI.
+        package AT-URI or the AT-URI of another package.
     """
-    if entry.name != package.name:
+    if entry.identity() != package.name:
         raise PackageIndexError(
-            f"{entry.name} {entry.version.render()} is not a version of {package.uri}"
+            f"{entry.identity().render()} {entry.version.render()} is not a version "
+            f"of {package.uri}"
         )
     for requirement in entry.dependencies:
         if not requirement.package:
@@ -345,6 +479,13 @@ def entry_record(
                 f"{entry.name} {entry.version.render()} depends on {requirement.name} "
                 "without its package's AT-URI; a version record names every "
                 "dependency by its publisher's DID"
+            )
+        where = f"{entry.name} {entry.version.render()}: dependency {requirement.name}"
+        named = _package_uri(requirement.package, where)[1]
+        if named != requirement.identity():
+            raise PackageIndexError(
+                f"{where} is {requirement.identity().render()}, but names the package "
+                f"{requirement.package}"
             )
     return {
         "$type": COLLECTION,
@@ -389,7 +530,7 @@ def entry_record(
             _data_record(datum)
             for datum in sorted(entry.data, key=lambda item: item.name)
         ],
-        "createdAt": _now(created),
+        "createdAt": record_time(created),
     }
 
 
@@ -493,7 +634,7 @@ def _check_type(value: Mapping[str, JsonValue], collection: str, where: str) -> 
         raise PackageIndexError(f"{where}: a {kind} record, not a {collection}")
 
 
-def _package_uri(text: str, where: str) -> tuple[str, str]:
+def _package_uri(text: str, where: str) -> tuple[str, PackageName]:
     try:
         return split_package_uri(text)
     except ValueError as error:
@@ -515,13 +656,16 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
     Returns
     -------
     IndexEntry
-        The entry, every dependency naming its package's AT-URI.
+        The entry, every dependency naming its package's AT-URI. The
+        workspaces of the package and of each dependency are the ones their
+        AT-URIs name.
 
     Raises
     ------
     PackageIndexError
-        If the value is not a version record, belongs to another package, or
-        names a dependency by anything but a package AT-URI of the same name.
+        If the value is not a version record, belongs to another package,
+        has another name than its package, or names a dependency by anything
+        but the AT-URI of a package of the same member name.
     """
     if not isinstance(value, dict):
         raise PackageIndexError(f"{where}: a record value must be a JSON object")
@@ -535,6 +679,10 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
     owner = _text(reference, "uri", f"{where}: package")
     if owner != package:
         raise PackageIndexError(f"{where} belongs to {owner}, not to {package}")
+    _owner, identity = _package_uri(owner, where)
+    member = _text(value, "name", where)
+    if member != identity.member:
+        raise PackageIndexError(f"{where} names the package {member}, not {owner}")
     dependencies: list[IndexRequirement] = []
     try:
         version = Version.parse(_text(value, "version", where))
@@ -545,7 +693,7 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
             name = _text(item, "name", where)
             uri = _text(item, "package", f"{where}: dependency {name}")
             _did, named = _package_uri(uri, f"{where}: dependency {name}")
-            if named != name:
+            if named.member != name:
                 raise PackageIndexError(
                     f"{where}: dependency {name} names the package {uri}; a "
                     "package is depended on by its own name"
@@ -555,6 +703,7 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
                     name=name,
                     minimum=parse_requirement(_text(item, "minimum", where)),
                     package=uri,
+                    workspace=named.workspace,
                 )
             )
     except VersionError as error:
@@ -594,7 +743,8 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
     except ManifestError as error:
         raise PackageIndexError(f"{where}: {error}") from error
     return IndexEntry(
-        name=_text(value, "name", where),
+        name=identity.member,
+        workspace=identity.workspace,
         version=version,
         url=_text(value, "git", where),
         commit=_text(value, "commit", where),
@@ -626,18 +776,60 @@ def grant_record(grant: Grant, *, created: datetime | None = None) -> JsonObject
     Returns
     -------
     JsonObject
-        The record `parse_grant` reads back.
+        The record `parse_grant` reads back, of the collection for what the
+        name is granted to.
+
+    Raises
+    ------
+    PackageIndexError
+        If the subject is neither a package of no workspace nor a workspace,
+        or has another name.
     """
+    kind = _check_grant(grant.name, grant.subject, "the grant")
     return {
-        "$type": ENTRY_COLLECTION,
+        "$type": _GRANT_COLLECTIONS[kind],
         "name": grant.name,
-        "package": grant.package,
+        kind: grant.subject,
         "status": grant.status,
-        "createdAt": _now(created),
+        "createdAt": record_time(created),
     }
 
 
-def parse_grant(value: JsonValue, *, where: str) -> Grant:
+def _check_grant(name: str, subject: str, where: str) -> GrantKind:
+    """Refuse a grant of a name to anything but what bears it.
+
+    Parameters
+    ----------
+    name : str
+        The granted name.
+    subject : str
+        The granted AT-URI.
+    where : str
+        The record diagnostics name.
+
+    Returns
+    -------
+    GrantKind
+        What the name is granted to.
+
+    Raises
+    ------
+    PackageIndexError
+        If the subject is neither a package of no workspace nor a workspace,
+        or has another name.
+    """
+    try:
+        kind, named = _granted_subject(subject)
+    except ValueError as error:
+        raise PackageIndexError(f"{where}: {error}") from error
+    if named != name:
+        raise PackageIndexError(
+            f"{where} grants {name} to {subject}; an index grants a {kind} its own name"
+        )
+    return kind
+
+
+def parse_grant(value: JsonValue, *, where: str, kind: GrantKind) -> Grant:
     """Read a grant record.
 
     Parameters
@@ -646,6 +838,8 @@ def parse_grant(value: JsonValue, *, where: str) -> Grant:
         The record's value.
     where : str
         The record diagnostics name.
+    kind : GrantKind
+        What the record's collection grants names to.
 
     Returns
     -------
@@ -655,25 +849,22 @@ def parse_grant(value: JsonValue, *, where: str) -> Grant:
     Raises
     ------
     PackageIndexError
-        If the value is not a grant, its status is unknown, or it grants a
-        name to a package of another name.
+        If the value is not a grant of that kind, its status is unknown, or
+        it grants a name to a record of another name or to a package of a
+        workspace.
     """
     if not isinstance(value, dict):
         raise PackageIndexError(f"{where}: a record value must be a JSON object")
-    _check_type(value, ENTRY_COLLECTION, where)
+    _check_type(value, _GRANT_COLLECTIONS[kind], where)
     name = _text(value, "name", where)
-    package = _text(value, "package", where)
-    _did, named = _package_uri(package, where)
-    if named != name:
-        raise PackageIndexError(
-            f"{where} grants {name} to {package}; an index grants a package its own "
-            "name, the first segment of its module paths"
-        )
+    subject = _text(value, kind, where)
+    if _check_grant(name, subject, where) != kind:
+        raise PackageIndexError(f"{where}: {subject} is not a {kind}'s AT-URI")
     try:
         status = grant_status(_text(value, "status", where))
     except ValueError as error:
         raise PackageIndexError(f"{where}: {error}") from error
-    return Grant(name=name, package=package, status=status)
+    return Grant(name=name, subject=subject, status=status)
 
 
 class Publisher:
@@ -725,12 +916,12 @@ class Publisher:
             }
         return self._versions
 
-    def package(self, name: str) -> PublishedPackage | None:
+    def package(self, name: PackageName) -> PublishedPackage | None:
         """The package record of a name.
 
         Parameters
         ----------
-        name : str
+        name : PackageName
             The package's name.
 
         Returns
@@ -739,37 +930,49 @@ class Publisher:
             The package, or ``None`` when the publisher has none of that
             name.
         """
-        record = self.repository.get_record(PACKAGE_COLLECTION, name)
+        record = self.repository.get_record(PACKAGE_COLLECTION, name.key())
         if record is None:
             return None
         return parse_package_record(record, did=self.did)
 
-    def versions(self, name: str) -> tuple[Version, ...]:
+    def versions(self, name: PackageName) -> tuple[Version, ...]:
         """Every published version of a package.
 
         Parameters
         ----------
-        name : str
+        name : PackageName
             The package's name.
 
         Returns
         -------
         tuple[Version, ...]
-            Its versions, ascending.
+            Its versions, ascending. A record whose key is not a version's
+            is a version of no package.
         """
         found: list[Version] = []
         for rkey in self._records():
-            package, _, text = rkey.partition(":")
-            if package != name:
-                continue
             try:
-                found.append(Version.parse(text))
-            except VersionError:
+                package, text = split_version_key(rkey)
+                version = Version.parse(text)
+            except ValueError:
                 continue
+            if package == name:
+                found.append(version)
         return tuple(sorted(found, key=Version.key))
 
-    def available(self, name: str) -> tuple[Version, ...]:
-        """List the published versions of a package that are available to resolve."""
+    def available(self, name: PackageName) -> tuple[Version, ...]:
+        """List the published versions of a package that are available to resolve.
+
+        Parameters
+        ----------
+        name : PackageName
+            The package's name.
+
+        Returns
+        -------
+        tuple[Version, ...]
+            The versions that are not yanked, ascending.
+        """
         if self._yanks is None:
             self._yanks = {}
             for record in self.repository.list_records(YANK_COLLECTION):
@@ -782,7 +985,7 @@ class Publisher:
             if not self._is_yanked(name, version)
         )
 
-    def _is_yanked(self, name: str, version: Version) -> bool:
+    def _is_yanked(self, name: PackageName, version: Version) -> bool:
         assert self._yanks is not None
         key = record_key(name, version)
         value = self._yanks.get(key)
@@ -796,27 +999,47 @@ class Publisher:
             and reference.get("cid") == record.cid
         )
 
-    def yank(self, name: str, version: Version, *, yanked: bool) -> str:
-        """Set one published version's availability and return the status record URI."""
+    def yank(self, name: PackageName, version: Version, *, yanked: bool) -> str:
+        """Set one published version's availability.
+
+        Parameters
+        ----------
+        name : PackageName
+            The package's name.
+        version : Version
+            The version.
+        yanked : bool
+            Whether to withdraw it from new resolutions or to restore it.
+
+        Returns
+        -------
+        str
+            The status record's AT-URI.
+
+        Raises
+        ------
+        PackageIndexError
+            If the publisher has no such version, or cannot write the record.
+        """
         published = self.version(name, version)
         key = record_key(name, version)
         value: JsonObject = {
             "$type": YANK_COLLECTION,
             "version": {"uri": published.uri, "cid": published.cid},
             "yanked": yanked,
-            "createdAt": _now(None),
+            "createdAt": record_time(),
         }
         self.repository.put_record(YANK_COLLECTION, key, value)
         if self._yanks is not None:
             self._yanks[key] = value
         return f"{SCHEME}{self.did}/{YANK_COLLECTION}/{key}"
 
-    def version(self, name: str, version: Version) -> PublishedVersion:
+    def version(self, name: PackageName, version: Version) -> PublishedVersion:
         """One published version.
 
         Parameters
         ----------
-        name : str
+        name : PackageName
             The package's name.
         version : Version
             The version.
@@ -840,19 +1063,19 @@ class Publisher:
         entry = parse_record(
             record.value, where=uri, package=package_uri(self.did, name)
         )
-        if entry.name != name or entry.version != version:
+        if entry.version != version:
             raise PackageIndexError(
-                f"{uri} describes {entry.name} {entry.version.render()}, not "
-                f"{name} {version.render()}"
+                f"{uri} describes {entry.identity().render()} "
+                f"{entry.version.render()}, not {name.render()} {version.render()}"
             )
         return PublishedVersion(entry=entry, uri=uri, cid=record.cid)
 
-    def entry(self, name: str, version: Version) -> IndexEntry:
+    def entry(self, name: PackageName, version: Version) -> IndexEntry:
         """The entry of one published version.
 
         Parameters
         ----------
-        name : str
+        name : PackageName
             The package's name.
         version : Version
             The version.
@@ -866,6 +1089,9 @@ class Publisher:
 
     def publish(self, entry: IndexEntry) -> PublishedVersion:
         """Publish a version, creating its package record when it has none.
+
+        The package record of a member names its workspace's record, which is
+        created first when the publisher has none.
 
         Parameters
         ----------
@@ -882,22 +1108,30 @@ class Publisher:
         PackageIndexError
             If the publisher already has a record at the version's key.
         """
-        rkey = record_key(entry.name, entry.version)
+        name = entry.identity()
+        rkey = record_key(name, entry.version)
         uri = f"{SCHEME}{self.did}/{COLLECTION}/{rkey}"
         if rkey in self._records() or (
             self.repository.get_record(COLLECTION, rkey) is not None
         ):
             raise PackageIndexError(f"{uri} exists; a published version never changes")
-        package = self.package(entry.name)
+        package = self.package(name)
         if package is None:
+            workspace = (
+                WorkspacePublisher(self.repository)
+                .establish(name.workspace, entry.url)
+                .uri
+                if name.workspace
+                else ""
+            )
             try:
                 created = self.repository.create_record(
                     PACKAGE_COLLECTION,
-                    entry.name,
-                    package_record(entry.name, entry.url),
+                    name.key(),
+                    package_record(name, entry.url, workspace=workspace),
                 )
             except PackageIndexError:
-                package = self.package(entry.name)
+                package = self.package(name)
                 if package is None:
                     raise
             else:
@@ -910,7 +1144,7 @@ class Publisher:
 
 
 class AtprotoIndex:
-    """A package index: the names one atproto account grants.
+    """A package index: the names one atproto account grants to packages and workspaces.
 
     Parameters
     ----------
@@ -955,11 +1189,59 @@ class AtprotoIndex:
             name, url, repository if repository is not None else connect_repository(url)
         )
 
-    def _where(self, name: str) -> str:
-        return f"index {self.name} ({self.url}): {ENTRY_COLLECTION}/{name}"
+    def _found(self, name: str, kind: GrantKind) -> Grant | None:
+        """The index's grant of a name to one kind of record.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        kind : GrantKind
+            What it is granted to.
+
+        Returns
+        -------
+        Grant | None
+            The grant, or ``None`` when the index has none of that kind.
+
+        Raises
+        ------
+        PackageIndexError
+            If the grant record is malformed or has another name.
+        """
+        record = self.repository.get_record(_GRANT_COLLECTIONS[kind], name)
+        return None if record is None else self._read(record, kind)
+
+    def _read(self, record: StoredRecord, kind: GrantKind) -> Grant:
+        """Read a grant record and check its key.
+
+        Parameters
+        ----------
+        record : StoredRecord
+            The record.
+        kind : GrantKind
+            What its collection grants names to.
+
+        Returns
+        -------
+        Grant
+            The grant.
+
+        Raises
+        ------
+        PackageIndexError
+            If the record is malformed or grants another name than its key.
+        """
+        where = (
+            f"index {self.name} ({self.url}): {_GRANT_COLLECTIONS[kind]}/{record.rkey}"
+        )
+        grant = parse_grant(record.value, where=where, kind=kind)
+        if grant.name != record.rkey:
+            raise PackageIndexError(f"{where} grants {grant.name}, not {record.rkey}")
+        return grant
 
     def grant(self, name: str) -> Grant:
-        """The index's grant of a name.
+        """The index's grant of a name to a package of no workspace.
 
         Parameters
         ----------
@@ -974,32 +1256,73 @@ class AtprotoIndex:
         Raises
         ------
         PackageIndexError
-            If the index grants no such name, or its record is malformed.
+            If the index grants no package the name, saying so when a
+            workspace has it, or its record is malformed.
         """
-        where = self._where(name)
-        record = self.repository.get_record(ENTRY_COLLECTION, name)
-        if record is None:
-            raise PackageIndexError(f"index {self.name} ({self.url}) grants no {name}")
-        grant = parse_grant(record.value, where=where)
-        if grant.name != name:
-            raise PackageIndexError(f"{where} grants {grant.name}, not {name}")
-        return grant
+        grant = self._found(name, "package")
+        if grant is not None:
+            return grant
+        if self._found(name, "workspace") is not None:
+            raise PackageIndexError(
+                f"index {self.name} ({self.url}) grants {name} to a workspace, not to "
+                f"a package: name one of its members, {name}/<member>, or the whole "
+                f"workspace with --workspace {name}"
+            )
+        raise PackageIndexError(f"index {self.name} ({self.url}) grants no {name}")
+
+    def workspace_grant(self, name: str) -> Grant:
+        """The index's grant of a name to a workspace.
+
+        Parameters
+        ----------
+        name : str
+            The workspace's name.
+
+        Returns
+        -------
+        Grant
+            The grant.
+
+        Raises
+        ------
+        PackageIndexError
+            If the index grants no workspace the name, saying so when a
+            package has it, or its record is malformed.
+        """
+        grant = self._found(name, "workspace")
+        if grant is not None:
+            return grant
+        if self._found(name, "package") is not None:
+            raise PackageIndexError(
+                f"index {self.name} ({self.url}) grants {name} to a package of no "
+                "workspace, not to a workspace"
+            )
+        raise PackageIndexError(
+            f"index {self.name} ({self.url}) grants no workspace {name}"
+        )
 
     def grants(self) -> tuple[Grant, ...]:
-        """List the index's grants, by name."""
-        grants: list[Grant] = []
-        for record in self.repository.list_records(ENTRY_COLLECTION):
-            where = self._where(record.rkey)
-            grant = parse_grant(record.value, where=where)
-            if grant.name != record.rkey:
-                raise PackageIndexError(
-                    f"{where} grants {grant.name}, not {record.rkey}"
-                )
-            grants.append(grant)
+        """List the index's grants to packages and to workspaces.
+
+        Returns
+        -------
+        tuple[Grant, ...]
+            The grants, by name.
+
+        Raises
+        ------
+        PackageIndexError
+            If a grant record is malformed.
+        """
+        grants = [
+            self._read(record, kind)
+            for kind, collection in _GRANT_COLLECTIONS.items()
+            for record in self.repository.list_records(collection)
+        ]
         return tuple(sorted(grants, key=lambda grant: grant.name))
 
     def put(self, grant: Grant) -> str:
-        """Write a grant, replacing the index's grant of the same name.
+        """Write a grant, replacing the index's grant of the same name and kind.
 
         Parameters
         ----------
@@ -1010,9 +1333,26 @@ class AtprotoIndex:
         -------
         str
             The grant record's AT-URI.
+
+        Raises
+        ------
+        PackageIndexError
+            If the grant is malformed, or the index grants the name to a
+            record of the other kind.
         """
-        self.repository.put_record(ENTRY_COLLECTION, grant.name, grant_record(grant))
-        return f"{SCHEME}{self.repository.did}/{ENTRY_COLLECTION}/{grant.name}"
+        value = grant_record(grant)
+        kind = grant.kind()
+        for other in _GRANT_COLLECTIONS:
+            held = self._found(grant.name, other) if other != kind else None
+            if held is not None:
+                raise PackageIndexError(
+                    f"index {self.name} ({self.url}) grants {grant.name} to the "
+                    f"{other} {held.subject}; a name is granted to a package or to a "
+                    "workspace, not to both"
+                )
+        collection = _GRANT_COLLECTIONS[kind]
+        self.repository.put_record(collection, grant.name, value)
+        return f"{SCHEME}{self.repository.did}/{collection}/{grant.name}"
 
 
 # -- the lairs transport --------------------------------------------------------
@@ -1076,6 +1416,7 @@ def connect_owned_repository(url: str | None = None) -> RecordRepository:
 __all__ = [
     "AtprotoIndex",
     "Grant",
+    "GrantKind",
     "PublishedPackage",
     "PublishedVersion",
     "Publisher",

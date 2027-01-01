@@ -13,6 +13,7 @@ can import the transport at module top.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime
 from typing import Protocol
 
 import didactic.api as dx
@@ -100,6 +101,33 @@ class RecordRepository(Protocol):
         """Create or replace the record, optionally requiring its current CID."""
         ...
 
+    def delete_record(
+        self, collection: str, rkey: str, *, swap_record: str | None = None
+    ) -> None:
+        """Delete the record, optionally requiring its current CID."""
+        ...
+
+    def collections(self) -> tuple[str, ...]:
+        """Every collection the repository holds a record of."""
+        ...
+
+
+def record_time(created: datetime | None = None) -> str:
+    """A ``createdAt`` value.
+
+    Parameters
+    ----------
+    created : datetime | None
+        The time; now when ``None``.
+
+    Returns
+    -------
+    str
+        The time in ISO 8601, with ``Z`` for UTC.
+    """
+    moment = created if created is not None else datetime.now(UTC)
+    return moment.isoformat().replace("+00:00", "Z")
+
 
 def is_atproto_index(url: str) -> bool:
     """Whether an index URL names an atproto repository.
@@ -155,4 +183,5 @@ __all__ = [
     "StoredRecord",
     "actor_of",
     "is_atproto_index",
+    "record_time",
 ]

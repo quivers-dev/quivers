@@ -12,7 +12,7 @@ import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from quivers.packages.atindex import Publisher, _now, record_key
+from quivers.packages.atindex import Publisher, record_key
 from quivers.packages.atnames import COLLECTION, DISCOVERY_ANCHOR, is_did
 from quivers.packages.atworkspace import WorkspacePublisher
 from quivers.packages.atrepo import (
@@ -20,6 +20,7 @@ from quivers.packages.atrepo import (
     JsonValue,
     RecordRepository,
     StoredRecord,
+    record_time,
 )
 from quivers.packages.git import GitCache, run_git, same_repository
 from quivers.packages.index import IndexEntry, PackageIndexError, documentation_url
@@ -73,7 +74,7 @@ def _create(
     value: JsonObject,
 ) -> StoredRecord:
     try:
-        return repo.create_record(collection, key, {**value, "createdAt": _now(None)})
+        return repo.create_record(collection, key, {**value, "createdAt": record_time()})
     except PackageIndexError:
         # A retry can follow either a concurrent write or a response that was lost.
         existing = repo.get_record(collection, key)
