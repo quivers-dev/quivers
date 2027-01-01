@@ -37,17 +37,14 @@ export function packageOrder(nodes, sort) {
     return (a, b) => Number(Boolean(b.status)) - Number(Boolean(a.status)) || byUse(a, b) || byName(a, b);
 }
 
-// The packages of one workspace stand together, as do the official and the
-// community packages of none. Each group takes the place of its first package.
-export function packageGroups(items) {
-    const groups = new Map();
-    for (const item of items) {
-        const key = item.workspace ? item.did + "/" + item.workspace : item.status ? "official" : "community";
-        if (!groups.has(key)) groups.set(key, { workspace: workspaceURI(item), name: item.workspace,
-            did: item.did, official: Boolean(item.status), items: [] });
-        groups.get(key).items.push(item);
-    }
-    return [...groups.values()];
+// The packages of one workspace stand together, in the order they arrive. The
+// workspaces and the standalone packages follow one another by name, those with
+// an official package first.
+export function groupByWorkspace(items) {
+    const place = item => workspaceURI(item) ?? item.uri;
+    const official = new Set(items.filter(item => item.status).map(place));
+    return [...items].sort((a, b) => Number(official.has(place(b))) - Number(official.has(place(a))) ||
+        (a.workspace ?? a.name).localeCompare(b.workspace ?? b.name) || place(a).localeCompare(place(b)));
 }
 
 export function shortDescription(value, limit = 180) {

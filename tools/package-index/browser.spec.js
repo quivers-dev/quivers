@@ -3,7 +3,7 @@ import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
 import { ALICE, BOB, SHA, respond, fixture, grammarFamily } from "./fixtures.js";
-import { METADATA } from "./catalog.js";
+import { METADATA, reference } from "./catalog.js";
 
 test.use({ channel: "chrome", serviceWorkers: "block" });
 const root = process.env.QVR_SITE_DIR || fileURLToPath(new URL("../../site/", import.meta.url));
@@ -2212,16 +2212,26 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     expect(errors).toEqual([]);
 });
 
-test("the listing groups official packages under the workspace that makes them official", async ({ page }, testInfo) => {
+test("the listing is one flat list ordered by workspace, official packages first", async ({ page }, testInfo) => {
     const { provenanceNetwork } = await import("./fixtures.js");
     const network = provenanceNetwork();
+    const { did } = reference(network.records.oldPackage.uri);
+    network.publish(did, "lexicon", "0.1.0", { git: "https://github.com/quivers-dev/lexicon", commit: SHA });
     await serveProvenance(page, network);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("https://quivers.dev/packages/");
-    const groups = page.locator(".qv-catalog-groups > section");
-    await expect(groups.first().getByRole("heading", { level: 2 })).toHaveText("recordings");
-    await expect(groups.first().locator(".qv-package-link")).toContainText(["recordings/eeg", "recordings/fmri"]);
-    await expect(groups.first().locator(".qv-granted")).toHaveCount(6);
+    const results = page.locator("[data-results]");
+    const rows = results.getByRole("listitem");
+    const places = async () => {
+        const names = await rows.locator(".qv-package-link").allTextContents();
+        return names.map(name => name.split("/")[0]).filter((place, i, all) => place !== all[i - 1]);
+    };
+    await expect.poll(places).toEqual(["recordings", "grammars", "lexicon", "parser_linking"]);
+    await expect(results.getByRole("heading")).toHaveCount(0);
+    await expect(results.getByRole("list")).toHaveCount(1);
+    await expect(rows.filter({ hasText: "recordings/" }).locator(".qv-granted")).toHaveCount(6);
+    await expect(rows.first().locator(".qv-by")).toHaveText("@quivers.dev");
+    await expect(rows.filter({ hasText: "lexicon" }).locator(".qv-by")).toHaveText("@aaronstevenwhite.io");
     // A grant to one workspace makes no other publication official.
     await expect(page.locator(".qv-granted")).toHaveCount(6);
     for (const width of [1280, 375]) {
@@ -2230,7 +2240,8 @@ test("the listing groups official packages under the workspace that makes them o
         if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("listing-" + width + ".png"), fullPage: true });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
-    await groups.first().getByRole("heading", { level: 2 }).getByRole("link").click();
+    await page.getByRole("link", { name: "Workspaces", exact: true }).click();
+    await results.getByRole("link", { name: "recordings", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
     await expect(page.locator(".qv-install code").first()).toHaveText("qvr add --workspace recordings");
     await expect(page.locator(".qv-member").first()).toContainText("qvr add recordings/timecourse");

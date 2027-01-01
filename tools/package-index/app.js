@@ -6,9 +6,9 @@ import { evaluateClaims, parseClaims, parseEvidence, provenanceGraph, recordView
 import { edgeDetails, labelEdges, packageHistory, provenancePane, sourceModules,
     workspaceGraph, workspaceProvenance } from "./provenance-view.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
-import { empty, pageSlice, pagination, packageGroupRows, packageRows, publisherRows, editProfile } from "./browse.js";
+import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
 import { installName, officialStanding, standingLabel } from "./official.js";
-import { latestRelease, packageConnections, packageGroups, packageOrder, profileFields } from "./discovery.js";
+import { groupByWorkspace, latestRelease, packageConnections, packageOrder, profileFields } from "./discovery.js";
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
 import { packageMetadataEditor } from "./package-metadata.js";
@@ -435,8 +435,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     }
 
     function rowOptions(nodes) {
-        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)),
-            openWorkspace, workspace: uri => workspaceResults.get(uri) };
+        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)) };
     }
 
     // A publisher as prose names it: its handle without the at sign, or its DID.
@@ -676,11 +675,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 ].some(value => value.toLowerCase().includes(needle))))).sort(packageOrder(nodes, sort.value));
             if (catalogView === "graph") drawGraph = graphListing(container, list, nodes);
             else if (list.length) {
-                // Ranked by dependents, packages keep one sequence across workspaces.
-                const ranked = sort.value === "used";
-                const page = pageSlice(ranked ? list : packageGroups(list).flatMap(group => group.items), pageNumber);
-                container.append(ranked ? packageRows(page.items, rowOptions(nodes)) :
-                    packageGroupRows(packageGroups(page.items), rowOptions(nodes)));
+                const page = pageSlice(sort.value === "recommended" ? groupByWorkspace(list) : list, pageNumber);
+                container.append(packageRows(page.items, rowOptions(nodes)));
                 withPagination(container, page);
                 container.append(el("p", "Used by counts direct dependents in the discovered index.", "qv-count-note"));
             } else {
@@ -825,8 +821,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             title.append(edit);
         }
         page.append(editor, el("h2", "Packages"));
-        const paged = pageSlice(packageGroups(releases).flatMap(group => group.items), pageNumber);
-        page.append(releases.length ? packageGroupRows(packageGroups(paged.items), rowOptions(nodes)) :
+        const paged = pageSlice(releases, pageNumber);
+        page.append(releases.length ? packageRows(paged.items, rowOptions(nodes)) :
             empty(finished.has("selected") ? "No published packages found for this account." : "Reading published packages…"));
         withPagination(page, paged);
         const ownedWorkspaces = workspacesFor(did);
