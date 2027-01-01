@@ -373,8 +373,8 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
     dependencies = document.get("dependencies", {})
     if not isinstance(dependencies, dict):
         raise PackageIndexError(f"{where}: [dependencies] must be a table")
-    for name, value in sorted(dependencies.items()):
-        requirements.append(_requirement(name, value, where))
+    for dependency, value in sorted(dependencies.items()):
+        requirements.append(_requirement(dependency, value, where))
     modules_value = document.get("module", [])
     if not isinstance(modules_value, list):
         raise PackageIndexError(f"{where}: module must be an array of tables")

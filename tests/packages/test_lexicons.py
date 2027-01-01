@@ -20,6 +20,7 @@ from pathlib import Path
 import panproto
 import pytest
 
+from quivers.packages.atnames import COLLECTIONS
 from quivers.packages.atrepo import JsonObject, JsonValue
 from tests.packages._lexicons import (
     LEXICONS,
@@ -192,7 +193,43 @@ def _workspace_derivation() -> JsonObject:
     }
 
 
+WORKSPACE_URI = f"at://{DID}/dev.quivers.workspace.workspace/logics"
+
+
 VALID: dict[str, Callable[[], JsonObject]] = {
+    "dev.quivers.package.package": lambda: {
+        "$type": "dev.quivers.package.package",
+        "name": "worlds",
+        "workspace": WORKSPACE_URI,
+        "source": "https://example.org/logics.git",
+        "createdAt": NOW,
+    },
+    "dev.quivers.index.entry": lambda: {
+        "$type": "dev.quivers.index.entry",
+        "name": "worlds",
+        "package": PACKAGE_URI,
+        "status": "active",
+        "createdAt": NOW,
+    },
+    "dev.quivers.index.workspaceEntry": lambda: {
+        "$type": "dev.quivers.index.workspaceEntry",
+        "name": "logics",
+        "workspace": WORKSPACE_URI,
+        "status": "active",
+        "createdAt": NOW,
+    },
+    "dev.quivers.package.grantRequest": lambda: {
+        "$type": "dev.quivers.package.grantRequest",
+        "index": DID,
+        "package": _ref(PACKAGE_URI),
+        "createdAt": NOW,
+    },
+    "dev.quivers.workspace.grantRequest": lambda: {
+        "$type": "dev.quivers.workspace.grantRequest",
+        "index": DID,
+        "workspace": _ref(WORKSPACE_URI),
+        "createdAt": NOW,
+    },
     "dev.quivers.package.version": _version,
     "dev.quivers.package.derivation": _derivation,
     "dev.quivers.package.succession": _succession,
@@ -240,6 +277,12 @@ def test_every_lexicon_lives_at_its_nsid() -> None:
     assert "dev.quivers.package.version" in named
     assert "dev.quivers.provenance.endorsement" in named
     assert named <= set(names), sorted(named - set(names))
+
+
+def test_every_record_lexicon_has_a_named_collection() -> None:
+    records = {nsid for nsid in nsids() if _table(lexicon(nsid), "defs").get("main")}
+    assert set(COLLECTIONS) == records
+    assert len(COLLECTIONS) == len(records)
 
 
 def test_a_misplaced_lexicon_is_refused(tmp_path: Path) -> None:
@@ -306,6 +349,34 @@ def _delete(path: tuple[str | int, ...]) -> Callable[[JsonObject], None]:
 
 
 _MUTATIONS: dict[str, tuple[str, Callable[[JsonObject], None]]] = {
+    "workspace of a package": (
+        "dev.quivers.package.package",
+        _set(("workspace",), "logics"),
+    ),
+    "workspace of a workspace grant": (
+        "dev.quivers.index.workspaceEntry",
+        _delete(("workspace",)),
+    ),
+    "package in a workspace grant": (
+        "dev.quivers.index.workspaceEntry",
+        _set(("package",), PACKAGE_URI),
+    ),
+    "workspace in a package grant": (
+        "dev.quivers.index.entry",
+        _set(("workspace",), WORKSPACE_URI),
+    ),
+    "name length of a workspace grant": (
+        "dev.quivers.index.workspaceEntry",
+        _set(("name",), "w" * 129),
+    ),
+    "unpinned workspace of a grant request": (
+        "dev.quivers.workspace.grantRequest",
+        _set(("workspace",), WORKSPACE_URI),
+    ),
+    "index of a workspace grant request": (
+        "dev.quivers.workspace.grantRequest",
+        _set(("index",), "index.example"),
+    ),
     "required property": ("dev.quivers.package.version", _delete(("commit",))),
     "required property of a nested object": (
         "dev.quivers.package.version",
