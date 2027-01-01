@@ -28,25 +28,7 @@ export function pagination({ count, page, total }, move) {
     return row;
 }
 
-export function packageGroupRows(groups, options) {
-    const listing = el("div", null, "qv-catalog-groups");
-    for (const group of groups) {
-        const section = el("section");
-        const head = el("header", null, "qv-catalog-group");
-        const title = el("h2");
-        const workspace = group.workspace && options.workspace(group.workspace);
-        if (!group.workspace) title.append((group.official ? "Official" : "Community") + " standalone packages");
-        else title.append(workspace ? options.openWorkspace(workspace, workspace.versions[0]) : group.name);
-        head.append(title);
-        if (workspace?.displayName && workspace.displayName !== group.name) head.append(el("code", group.name));
-        if (group.workspace) head.append(options.publisherLink(group.did));
-        section.append(head, packageRows(group.items, { ...options, publisher: !group.workspace }));
-        listing.append(section);
-    }
-    return listing;
-}
-
-export function packageRows(items, { nodes, summary, publisherLink, open, versionState, publisher = true }) {
+export function packageRows(items, { nodes, summary, publisherLink, open, versionState }) {
     const table = el("ul", null, "qv-catalog");
     for (const item of items) {
         const newest = latestRelease(item);
@@ -56,12 +38,9 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
         title.replaceChildren(packageLabel(item.name));
         title.className = "qv-package-link";
         const heading = el("div", null, "qv-list-heading");
-        heading.append(title);
-        if (publisher) {
-            const by = publisherLink(item.did);
-            by.classList.add("qv-by");
-            heading.append(by);
-        }
+        const by = publisherLink(item.did);
+        by.classList.add("qv-by");
+        heading.append(title, by);
         main.append(heading);
         const description = newest ? summary(item, newest) : item.metadata?.description;
         if (description) main.append(el("p", description));

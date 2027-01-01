@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { INDEX, PACKAGE, RELEASE, SUCCESSION, WORKSPACE, WORKSPACE_ENTRY, WORKSPACE_RELEASE, asGrant, asWorkspaceGrant,
     packageName, publications, reference, releaseReference, workspacePublications } from "./catalog.js";
-import { packageGroups } from "./discovery.js";
+import { groupByWorkspace } from "./discovery.js";
 import { ALICE, MOVER, fixture, provenanceNetwork } from "./fixtures.js";
 import { installName, officialStanding, standingLabel } from "./official.js";
 import { evaluateClaims, parseClaims, recordView } from "./provenance.js";
@@ -86,15 +86,24 @@ test("a granted workspace that moved stays official under its current publisher"
     assert.equal(standing.packages.has(network.records.oldPackage.uri), false);
 });
 
-test("packages group by workspace, and a reference names an unofficial one under its publisher", () => {
-    const item = (key, status) => ({ ...reference(uri(key)), status });
-    const groups = packageGroups([item("timeseries.observation", "active"), item("lm", "active"),
-        item("timeseries.kernels", "active"), item("grammar")]);
-    assert.deepEqual(groups.map(group => [group.name, group.official, group.items.map(entry => entry.name)]), [
-        ["timeseries", true, ["timeseries/observation", "timeseries/kernels"]],
-        [undefined, true, ["lm"]], [undefined, false, ["grammar"]],
-    ]);
-    assert.equal(groups[0].workspace, `at://${ALICE}/${WORKSPACE}/timeseries`);
+test("packages stand by workspace in name order, with standalone packages among the workspaces", () => {
+    const item = (key, status, did = ALICE) => ({ ...reference(`at://${did}/${PACKAGE}/${key}`), status });
+    const names = items => groupByWorkspace(items).map(entry => entry.name);
+    assert.deepEqual(names([item("timeseries.observation"), item("lm"), item("grammars.grammar"),
+        item("timeseries.kernels"), item("grammars.categorial")]),
+    ["grammars/grammar", "grammars/categorial", "lm", "timeseries/observation", "timeseries/kernels"]);
+    // A workspace with an official package comes first, its other packages included.
+    assert.deepEqual(names([item("timeseries.observation", "active"), item("grammar"), item("timeseries.kernels")]),
+        ["timeseries/observation", "timeseries/kernels", "grammar"]);
+    // Workspaces of one name stay apart when their publishers differ.
+    const shared = [item("grammars.grammar"), item("grammars.grammar", undefined, MOVER),
+        item("grammars.ccg"), item("grammars.ccg", undefined, MOVER), item("grammars")];
+    const places = groupByWorkspace(shared).map(entry => entry.did + "/" + (entry.workspace ?? ""));
+    assert.equal(places.filter((place, i) => place !== places[i - 1]).length, 3);
+});
+
+test("a reference names an unofficial package under its publisher", () => {
+    const item = key => reference(uri(key));
     assert.equal(installName(item("timeseries.observation"), "active", "alice.example"), "timeseries/observation");
     assert.equal(installName(item("timeseries.observation"), undefined, "alice.example"), "@alice.example/timeseries/observation");
     assert.deepEqual([standingLabel("active"), standingLabel("deprecated"), standingLabel()],

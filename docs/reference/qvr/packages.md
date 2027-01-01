@@ -1630,8 +1630,9 @@ existing assignment.
 ### Browsing the package index
 
 The [package index](../../packages/index.md) shows official packages first
-by default, grouped under their workspaces, with the standalone packages in a
-group of their own. An official package is listed under its name, qualified for a member of a
+by default, in one list ordered by workspace name. The members of a workspace
+are adjacent, and a standalone package takes its place by its own name. Each
+row names its publisher. An official package is listed under its name, qualified for a member of a
 workspace as in `timeseries/observation`, and is marked Official, with the grant's status when
 it is not active. A workspace's page shows `qvr add --workspace <name>`, and the install command of
 each member of the selected release. The index also discovers other publishers’ packages as their records become

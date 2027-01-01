@@ -62,11 +62,6 @@
 .qv-list-meta { justify-content: end; color: var(--qv-muted); font-size: .69rem; padding-top: .15rem; }
 #qv-packages .qv-list-main p { margin: .14rem 0 0; }
 .qv-namespace { color: var(--qv-muted); font-weight: 400; }
-.qv-catalog-groups { display: grid; gap: 1.5rem; }
-.qv-catalog-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1rem .6rem; margin: 0 0 .4rem; padding-inline: .25rem; }
-#qv-packages .qv-catalog-group h2 { margin: 0; padding: 0; border: 0; font-size: 1.12rem; font-weight: 600; overflow-wrap: anywhere; }
-#qv-packages .qv-catalog-group code { background: none; padding: 0; color: var(--qv-muted); font-size: .72rem; }
-#qv-packages .qv-catalog-group .qv-publisher-link { margin-inline-start: auto; color: var(--qv-muted); font-size: .7rem; }
 #qv-packages .qv-by { color: var(--qv-muted); font-size: .7rem; }
 #qv-packages .qv-publisher-row { align-items: center; }
 #qv-packages .qv-publisher-row > span { color: var(--qv-muted); font-size: .72rem; }
