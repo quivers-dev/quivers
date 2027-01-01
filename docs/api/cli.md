@@ -154,7 +154,7 @@ that would change. Omit `--dry-run` to rewrite their imports of the bundled
 and the bundled modules remain available.
 
 `qvr migrate --manifests DIR... [--name WORKSPACE] [--from-workspace DIR]` writes the
-[qualified name](../reference/qvr/packages.md#write-whole-names) of every package that the manifests,
+[qualified name](../reference/qvr/packages.md#write-qualified-names) of every package that the manifests,
 claims, READMEs, and literate prose of a workspace or package name, and locks it again.
 `--dry-run` lists the files that would change.
 

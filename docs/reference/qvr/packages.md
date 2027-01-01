@@ -493,7 +493,7 @@ Data dependencies are pinned too, the root's under `[[data]]` and a dependency's
 selection, the [successions](#moving-a-package) a build crosses, and the
 [workspace releases](#depending-on-a-workspace) it selects. Its first line,
 `lock-version = 6`, gives its layout. A lockfile of another layout is refused, and
-[`qvr migrate --manifests`](#write-whole-names) writes it again.
+[`qvr migrate --manifests`](#write-qualified-names) writes it again.
 
 ```toml
 [[workspace]]
@@ -723,8 +723,9 @@ A grant to a workspace covers its members. A package is official as `timeseries/
 the index grants `timeseries` to a workspace and some release of that workspace lists the package,
 at any version. A package the workspace's publisher publishes under the workspace's name is
 thus official once a [workspace release](#publish-a-workspace-release) lists it, and needs no
-grant of its own. A grant gives a workspace or a package its own name. Whether an index grants
-names on request or reviews each one is the index's policy.
+grant of its own. The name an index grants is the name of the workspace or the package itself, so an
+index cannot grant one under another name. Whether an index grants names on request or reviews each
+one is the index's policy.
 
 A manifest reaches an atproto package through an index, or names it directly by its publisher's
 handle or DID:
@@ -1115,8 +1116,8 @@ list official as `parser_tools/<member>`. The second grants a standalone
 package its name. Omit `at://index.example` to grant the name in the Quivers
 registry, and give `--status STATUS` to set the grant's status. The workspace
 must have a release, and the package a version. A member of a workspace is
-refused, since it takes no grant of its own, and so is a name the index grants
-to something else of the other kind. Without a grant, use the
+refused, since it takes no grant of its own. A name that the index grants to a
+workspace is refused for a package, and the reverse. Without a grant, use the
 publisher-qualified name to find or depend on the package.
 
 Publication options include an explicit destination, `--git URL`,
@@ -1875,7 +1876,7 @@ qvr: lib 1.1.0 understates the change from 1.0.0: it is a major change, so the v
 `lenses/<name>-<old>-to-<new>.json` in the package, which `qvr migrate --dependency` reads from the
 new version's source.
 
-## Write qualified names { #write-whole-names }
+## Write qualified names { #write-qualified-names }
 
 `qvr migrate --manifests DIR` takes a workspace or a package whose sources name
 a workspace's member by its member name alone, and writes the

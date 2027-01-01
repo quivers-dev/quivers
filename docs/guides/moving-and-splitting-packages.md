@@ -82,9 +82,11 @@ Existing lockfiles do not change: they keep their pins to the predecessor's reco
 later versions from the new account only; a release the predecessor publishes after the move is
 not a version of the package, and builds never select it.
 
-**Between workspaces of one account.** Publish the package from the workspace it joins, and claim
-the succession by both of its names, qualified or bare. No other account is a party, so the claim is established once
-it is published:
+**Within one account.** A package that joins a workspace, leaves one, or moves from one workspace
+to another of the same account is published from where it goes. The succession names the package
+before and after the move, each by its qualified or bare name. No other account is a party, so the
+claim is established once it is published. Here the standalone package `worlds` of `alice.example`
+joins the account's workspace `logics`:
 
 ```bash
 qvr provenance move logics/worlds --from @alice.example/worlds --republish 1.2.0
