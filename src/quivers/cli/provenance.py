@@ -210,12 +210,35 @@ class _DryRun:
     def delete_record(
         self, collection: str, rkey: str, *, swap_record: str | None = None
     ) -> None:
+        """Refuse a deletion, which no provenance command makes.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+        swap_record : str | None
+            The CID the record would need.
+
+        Raises
+        ------
+        CommandError
+            Always.
+        """
         raise CommandError(
             "provenance-refused",
             f"provenance commands never delete a record ({collection}/{rkey})",
         )
 
     def collections(self) -> tuple[str, ...]:
+        """The collections of the repository read through.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The collection NSIDs.
+        """
         return self._inner.collections()
 
 

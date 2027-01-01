@@ -149,7 +149,7 @@ _NAME_RULE = (
 class PackageName(dx.Model):
     """A package's name: its member name and its workspace, if it has one.
 
-    Attributes
+    Parameters
     ----------
     member : str
         The package's own name, the first segment of its module paths and

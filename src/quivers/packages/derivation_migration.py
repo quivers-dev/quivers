@@ -276,6 +276,18 @@ def _publisher_of(release: DerivationRelease) -> str:
 
 
 def _package_of(release: DerivationRelease) -> PackageName:
+    """The package a related release is a version of.
+
+    Parameters
+    ----------
+    release : DerivationRelease
+        The release.
+
+    Returns
+    -------
+    PackageName
+        The name its record key spells.
+    """
     return split_version_key(rkey_of(release.uri))[0]
 
 

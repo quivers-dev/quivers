@@ -104,7 +104,18 @@ class RecordRepository(Protocol):
     def delete_record(
         self, collection: str, rkey: str, *, swap_record: str | None = None
     ) -> None:
-        """Delete the record, optionally requiring its current CID."""
+        """Delete the record at a key.
+
+        Parameters
+        ----------
+        collection : str
+            The collection NSID.
+        rkey : str
+            The record key.
+        swap_record : str | None
+            The CID the record must have, or ``None`` to delete it whatever
+            its CID.
+        """
         ...
 
     def collections(self) -> tuple[str, ...]:

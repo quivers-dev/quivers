@@ -981,7 +981,20 @@ class Resolver:
         )
 
     def _is_available(self, publication: str, version: Version) -> bool:
-        """Whether a publication has a version and has not yanked it."""
+        """Whether a publication has a version and has not yanked it.
+
+        Parameters
+        ----------
+        publication : str
+            The package record's AT-URI.
+        version : Version
+            The version.
+
+        Returns
+        -------
+        bool
+            Whether a new resolution may select it.
+        """
         did, name = split_package_uri(publication)
         return version in self._publisher(did).available(name)
 

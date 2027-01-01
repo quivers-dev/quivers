@@ -52,7 +52,7 @@ from quivers.packages.versions import Version, VersionError
 class PublishedWorkspace(dx.Model):
     """A workspace record in its publisher's repository.
 
-    Attributes
+    Parameters
     ----------
     name : str
         The workspace's name.
