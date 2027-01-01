@@ -1,3 +1,4 @@
+import { reference, releaseReference } from "./catalog.js";
 import { el, facts } from "./dom.js";
 import { commitRecord, recordParts } from "./publishing.js";
 
@@ -196,5 +197,6 @@ export function editor(host, context, label, prepare) {
 
 export function describe(uri, name) {
     const { did, rkey } = recordParts(uri);
-    return rkey.replace(":", " ") + " · " + name(did);
+    const release = releaseReference(uri), named = release ?? reference(uri);
+    return (named ? named.name + (release ? " " + release.version : "") : rkey.replace(":", " ")) + " · " + name(did);
 }

@@ -38,10 +38,13 @@ export function neighborDependencies(incoming, outgoing, releaseFor, lineageOf =
 // declared on a predecessor publication reaches the package it moved to.
 export function packageGraph(item, release, catalog, lineageOf = uri => uri) {
     const items = new Map(Array.from(catalog, other => [other.uri, other]));
-    const outgoing = release.dependencies.map(d => {
+    const outgoing = release.dependencies.flatMap(d => {
         const uri = items.has(lineageOf(d.package)) ? lineageOf(d.package) : d.package;
-        const dependency = items.get(uri)?.versions.find(version => !version.yanked && accepts(d.minimum, version.version));
-        return { ...reference(uri), minimum: d.minimum, version: dependency?.version };
+        // A package whose record is not in the catalog has no node.
+        if (!items.has(uri)) return [];
+        const dependency = items.get(uri).versions.find(version => !version.yanked && accepts(d.minimum, version.version));
+        const { name, did } = reference(uri);
+        return [{ uri, name, did, minimum: d.minimum, version: dependency?.version }];
     });
     const incoming = [];
     const own = lineageOf(item.uri);

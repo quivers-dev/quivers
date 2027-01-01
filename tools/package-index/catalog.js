@@ -1,9 +1,11 @@
 // Public records only. A backlink or a relay response is a hint to read a
-// repository. Only the index's own entry can confer a short name.
+// repository. Only the index's own entries can make a name official.
 export const INDEX = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq";
 export const ANCHOR = "https://quivers.dev/packages/";
 export const REQUEST = "dev.quivers.package.grantRequest";
 export const ENTRY = "dev.quivers.index.entry";
+export const WORKSPACE_REQUEST = "dev.quivers.workspace.grantRequest";
+export const WORKSPACE_ENTRY = "dev.quivers.index.workspaceEntry";
 export const PACKAGE = "dev.quivers.package.package";
 export const METADATA = "dev.quivers.package.metadata";
 export const RELEASE = "dev.quivers.package.version";
@@ -22,7 +24,7 @@ export const ATTESTATION = "dev.quivers.index.attestation";
 // Collections a publisher's repository may hold about provenance. Each is
 // optional: a repository without one answers with an empty list or an error.
 export const PROVENANCE_COLLECTIONS = [SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION];
-export const NAME = /^[a-z_][a-z0-9_]{0,255}$/;
+export const NAME = /^[a-z_][a-z0-9_]{0,127}$/;
 export const VERSION = /^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})$/;
 export const TID = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 const PLC = /^did:plc:[a-z2-7]{24}$/;
@@ -54,15 +56,35 @@ export function identity(did) {
     return null;
 }
 
+// A package's name is workspace/member, or the member alone for a standalone
+// package. Its record key joins the same parts with a dot.
+function namedParts(parts, separator) {
+    if (typeof parts !== "string") return null;
+    const [member, workspace, extra] = parts.split(separator).reverse();
+    if (extra !== undefined || !NAME.test(member) || (workspace !== undefined && !NAME.test(workspace))) return null;
+    const prefix = mark => workspace === undefined ? member : workspace + mark + member;
+    return { name: prefix("/"), member, workspace, key: prefix(".") };
+}
+
+export function packageName(text) {
+    return namedParts(text, "/");
+}
+
 export function reference(uri) {
     if (typeof uri !== "string") return null;
-    const [, did, name] = /^at:\/\/([^/]+)\/dev\.quivers\.package\.package\/([^/]+)$/.exec(uri) || [];
-    return identity(did) && NAME.test(name) ? { did, name, uri } : null;
+    const [, did, key] = /^at:\/\/([^/]+)\/dev\.quivers\.package\.package\/([^/]+)$/.exec(uri) || [];
+    const named = identity(did) && namedParts(key, ".");
+    return named ? { did, ...named, uri } : null;
+}
+
+// The record of the workspace a package's key names, in the same repository.
+export function workspaceURI(pack) {
+    return pack.workspace && `at://${pack.did}/${WORKSPACE}/${pack.workspace}`;
 }
 
 export function packageMetadataURI(packageURI) {
     const pack = reference(packageURI);
-    return pack && `at://${pack.did}/${METADATA}/${pack.name}`;
+    return pack && `at://${pack.did}/${METADATA}/${pack.key}`;
 }
 
 export function workspaceReference(uri) {
@@ -76,12 +98,13 @@ function keyedRelease(uri, collection, owner) {
     const prefix = /^at:\/\/([^/]+)\//.exec(uri);
     const did = prefix?.[1];
     if (!identity(did) || !uri.startsWith(`at://${did}/${collection}/`)) return null;
-    const [name, version, extra] = uri.slice(`at://${did}/${collection}/`.length).split(":");
-    if (extra !== undefined || !NAME.test(name ?? "") || !VERSION.test(version ?? "")) return null;
-    return { did, name, version, uri, publication: `at://${did}/${owner}/${name}` };
+    const [key, version, extra] = uri.slice(`at://${did}/${collection}/`.length).split(":");
+    const publication = (owner === PACKAGE ? reference : workspaceReference)(`at://${did}/${owner}/${key}`);
+    if (extra !== undefined || !publication || !VERSION.test(version ?? "")) return null;
+    return { ...publication, version, uri, publication: publication.uri };
 }
 
-// A version record's key is <name>:<version> in its publisher's repository.
+// A version record's key is its package's key, a colon and the version.
 export function releaseReference(uri) {
     return keyedRelease(uri, RELEASE, PACKAGE);
 }
@@ -153,8 +176,17 @@ function newer(a, b) {
 export function asGrant(record) {
     const v = record?.value;
     if (v?.$type !== ENTRY || !["active", "deprecated", "transferred"].includes(v.status)) return null;
+    // A package of a workspace is official through its workspace's grant.
     const ref = reference(v.package);
-    if (!ref || ref.name !== v.name || record.uri !== `at://${INDEX}/${ENTRY}/${ref.name}`) return null;
+    if (!ref || ref.workspace || ref.name !== v.name || record.uri !== `at://${INDEX}/${ENTRY}/${ref.name}`) return null;
+    return { ...ref, status: v.status };
+}
+
+export function asWorkspaceGrant(record) {
+    const v = record?.value;
+    if (v?.$type !== WORKSPACE_ENTRY || !["active", "deprecated", "transferred"].includes(v.status)) return null;
+    const ref = workspaceReference(v.workspace);
+    if (!ref || ref.name !== v.name || record.uri !== `at://${INDEX}/${WORKSPACE_ENTRY}/${ref.name}`) return null;
     return { ...ref, status: v.status };
 }
 
@@ -249,24 +281,25 @@ export function publications(did, packages, releases, yanks, metadata = []) {
     }
     for (const { uri, value, cid } of packages) {
         const ref = reference(uri);
-        if (ref?.did !== did || ref.name !== value?.name || value.$type !== PACKAGE ||
+        if (ref?.did !== did || ref.member !== value?.name || value.$type !== PACKAGE ||
+            value.workspace !== workspaceURI(ref) ||
             typeof value.source !== "string" || typeof cid !== "string" || !cid) continue;
         byURI.set(uri, { ...ref, versions: [], cid });
     }
     for (const { uri, value } of metadata) {
         const owner = byURI.get(value?.package);
-        if (owner && value.$type === METADATA && uri === `at://${did}/${METADATA}/${owner.name}`)
+        if (owner && value.$type === METADATA && uri === `at://${did}/${METADATA}/${owner.key}`)
             owner.metadata = metadataFields(value);
     }
     for (const { uri, value: v, cid } of releases) {
         const owner = byURI.get(v?.package?.uri);
-        if (!owner || v.$type !== RELEASE || v.name !== owner.name ||
+        if (!owner || v.$type !== RELEASE || v.name !== owner.member ||
             typeof v.package.cid !== "string" || !v.package.cid ||
             typeof cid !== "string" || !cid || typeof v.version !== "string" || !VERSION.test(v.version) ||
-            uri !== `at://${did}/${RELEASE}/${owner.name}:${v.version}` ||
+            uri !== `at://${did}/${RELEASE}/${owner.key}:${v.version}` ||
             typeof v.git !== "string" || typeof v.commit !== "string" ||
             !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(v.commit)) continue;
-        const modulePath = p => typeof p === "string" && p.length <= 1024 && p.split(".")[0] === owner.name &&
+        const modulePath = p => typeof p === "string" && p.length <= 1024 && p.split(".")[0] === owner.member &&
             p.split(".").every(part => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part));
         const modules = array(v.modules).map(m => m?.path).filter(modulePath);
         // Module pins decide content identity between two version records.
@@ -275,10 +308,10 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             .map(({ path, core, interface: face }) => ({ path, core, interface: face }))
             .sort((a, b) => a.path.localeCompare(b.path));
         const dependencies = array(v.dependencies).filter(d =>
-            typeof d?.name === "string" && reference(d.package)?.name === d.name &&
+            typeof d?.name === "string" && reference(d.package)?.member === d.name &&
             typeof d.minimum === "string" && VERSION.test(d.minimum));
         owner.versions.push({
-            version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
+            version: v.version, name: owner.name, member: owner.member, git: v.git, commit: v.commit, uri, cid,
             createdAt: recordTimestamp(v.createdAt),
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
             documentation: publicURL(v.documentation)?.href, dependencies, data: dataPins(v.data),
@@ -297,7 +330,7 @@ function workspacePath(path) {
         path.split("/").every(part => part && part !== "." && part !== "..");
 }
 
-function workspaceMembers(did, members) {
+function workspaceMembers(did, workspace, members) {
     if (!Array.isArray(members) || !members.length || members.length > 128) return null;
     const paths = new Set(), names = new Set();
     const result = [];
@@ -305,14 +338,14 @@ function workspaceMembers(did, members) {
         const pack = reference(member?.package?.uri);
         const release = member?.release;
         const path = member?.path;
-        if (pack?.did !== did || typeof member.package.cid !== "string" || !member.package.cid ||
+        if (pack?.did !== did || pack.workspace !== workspace || typeof member.package.cid !== "string" || !member.package.cid ||
             typeof release?.uri !== "string" || typeof release.cid !== "string" || !release.cid ||
-            !workspacePath(path) || paths.has(path) || names.has(pack.name)) return null;
-        const prefix = `at://${did}/${RELEASE}/${pack.name}:`;
+            !workspacePath(path) || paths.has(path) || names.has(pack.member)) return null;
+        const prefix = `at://${did}/${RELEASE}/${pack.key}:`;
         const version = release.uri.slice(prefix.length);
         if (!release.uri.startsWith(prefix) || !VERSION.test(version)) return null;
         paths.add(path);
-        names.add(pack.name);
+        names.add(pack.member);
         result.push({ ...pack, version, path, cid: member.package.cid, release: { uri: release.uri, cid: release.cid } });
     }
     return result;
@@ -343,7 +376,7 @@ export function workspacePublications(did, workspaces, releases, metadata = []) 
             typeof value.commit !== "string" || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(value.commit) ||
             !workspacePath(value.subdir === undefined || value.subdir === "" ? "." : value.subdir)) continue;
         const git = publicURL(value.git);
-        const members = workspaceMembers(did, value.members);
+        const members = workspaceMembers(did, owner.name, value.members);
         if (!git || git.search || git.hash || !members) continue;
         owner.versions.push({
             version: value.version, uri, cid, git: git.href, commit: value.commit, members,
@@ -414,7 +447,7 @@ export function registry(fetcher, signal) {
         const pack = reference(packageURI);
         if (!pack) throw new Error("Invalid package");
         const { base } = await account(pack.did);
-        const query = new URLSearchParams({ repo: pack.did, collection: METADATA, rkey: pack.name });
+        const query = new URLSearchParams({ repo: pack.did, collection: METADATA, rkey: pack.key });
         let record;
         try {
             const fresh = (url, options) => fetcher(url, { ...options, cache: "no-store" });
@@ -541,7 +574,7 @@ export function registry(fetcher, signal) {
     async function* backlinks(collection) {
         for await (const rows of pages("https://constellation.microcosm.blue/links",
             { target: ANCHOR, collection, path: ".registry" }, "linking_records")) {
-            yield rows.filter(r => r.collection === collection && NAME.test(r.rkey)).map(r => r.did);
+            yield rows.filter(r => r.collection === collection && namedParts(r.rkey, ".")).map(r => r.did);
         }
     }
     async function* relay(collection) {
@@ -568,7 +601,15 @@ export function registry(fetcher, signal) {
             }
         }));
     }
+    async function readWorkspaces(did, update) {
+        try {
+            for (const item of await workspaces(did)) update({ kind: "workspace", item });
+        } catch {
+            update({ kind: "workspace-unavailable", did });
+        }
+    }
     async function scan(update) {
+        const hydrateWorkspaces = did => readWorkspaces(did, update);
         const seen = new Set();
         const hydrated = new Set();
         async function hydrate(did) {
@@ -587,14 +628,22 @@ export function registry(fetcher, signal) {
         async function official() {
             const workers = Array(5).fill(Promise.resolve());
             let next = 0;
-            for await (const page of records(INDEX, ENTRY)) {
-                const grants = page.map(asGrant).filter(Boolean);
-                update({ kind: "grants", grants });
-                for (const { did } of grants) {
-                    workers[next] = workers[next].then(() => !signal.aborted && hydrate(did));
-                    next = (next + 1) % workers.length;
+            function queue(work) {
+                workers[next] = workers[next].then(() => !signal.aborted && work());
+                next = (next + 1) % workers.length;
+            }
+            async function read(collection, parse, kind, work) {
+                for await (const page of records(INDEX, collection)) {
+                    const grants = page.map(parse).filter(Boolean);
+                    update({ kind, grants });
+                    for (const { did } of grants) queue(() => work(did));
                 }
             }
+            await Promise.all([
+                read(ENTRY, asGrant, "grants", hydrate),
+                // The releases of a granted workspace list its official packages.
+                read(WORKSPACE_ENTRY, asWorkspaceGrant, "workspace-grants", did => Promise.all([hydrate(did), hydrateWorkspaces(did)])),
+            ]);
             await Promise.all(workers);
         }
         // Claim authors are found like publishers, by the collections they
@@ -612,11 +661,7 @@ export function registry(fetcher, signal) {
     function scanWorkspaces(update) {
         const seen = new Set();
         async function hydrate(did) {
-            try {
-                for (const item of await workspaces(did)) update({ kind: "workspace", item });
-            } catch {
-                update({ kind: "workspace-unavailable", did });
-            }
+            await readWorkspaces(did, update);
             // Workspace claims live beside the workspace releases they target.
             await provenance(did).then(records => update({ kind: "provenance", did, records }), () => {});
         }

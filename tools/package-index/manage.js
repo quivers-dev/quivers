@@ -1,17 +1,17 @@
 import { ATTESTATION, DERIVATION, ENDORSEMENT, ENTRY, INDEX, METADATA, PACKAGE, PROFILE, RELEASE, REQUEST,
-    REVOCATION, SUCCESSION, WORKSPACE, WORKSPACE_DERIVATION, WORKSPACE_METADATA, WORKSPACE_RELEASE, YANK,
-    workspaceReference } from "./catalog.js";
+    REVOCATION, SUCCESSION, WORKSPACE, WORKSPACE_DERIVATION, WORKSPACE_ENTRY, WORKSPACE_METADATA, WORKSPACE_RELEASE,
+    WORKSPACE_REQUEST, YANK, reference, workspaceReference } from "./catalog.js";
 import { el, facts, iconAction } from "./dom.js";
 import { editCollections } from "./record-edit.js";
 import { button, describe, disclosure, download, editor, field, group, hint, link, restore, values } from "./editor.js";
-import { availability, evidenceRecord, grantRecord, moveRecord, pendingRequest, readRecord, recordParts, revocable,
+import { availability, evidenceRecord, grantKind, grantRecord, moveRecord, pendingRequest, readRecord, recordParts, revocable,
     workspaceClaim, workspaceMetadata } from "./publishing.js";
 import { sourceEditor, scaffold } from "./source-editor.js";
 
 const sections = [
     ["Publications", [["home", "My publications"], ["create", "Create a package"], ["package", "Publish a package version"],
         ["workspaceRelease", "Publish a workspace release"], ["workspace", "Edit workspace metadata"],
-        ["release", "Yank or restore a version"], ["request", "Request a short name"]]],
+        ["release", "Yank or restore a version"], ["request", "Request an official name"]]],
     ["Provenance", [["inbox", "Review inbox"], ["move", "Move a package or workspace"], ["retire", "Plan repository retirement"],
         ["derive", "Derive, split or merge packages"], ["mapping", "Edit a derivation draft"],
         ["members", "Split, gather or merge workspaces"], ["endorse", "Endorse a claim"],
@@ -24,6 +24,7 @@ const names = new Map(sections.flatMap(([, entries]) => entries));
 const recordActions = {
     [PACKAGE]: "package", [RELEASE]: "package", [WORKSPACE]: "workspace", [WORKSPACE_RELEASE]: "workspaceRelease",
     [WORKSPACE_METADATA]: "workspace", [YANK]: "release", [REQUEST]: "request", [ENTRY]: "grant",
+    [WORKSPACE_REQUEST]: "request", [WORKSPACE_ENTRY]: "grant",
     [SUCCESSION]: "move", [DERIVATION]: "mapping", [WORKSPACE_DERIVATION]: "members",
     [ENDORSEMENT]: "endorse", [ATTESTATION]: "attest",
 };
@@ -105,8 +106,8 @@ export async function manage(container, context) {
                     action("move", "Record move", "move", item.uri),
                 );
                 if (workspace) actions.append(action("members", "Member history", "members", latest.uri));
-                else actions.append(action("eye", "Manage availability", "release", latest.uri),
-                    action("tag", "Request short name", "request", item.uri),
+                if (grantKind(item.uri)) actions.append(action("tag", "Request official name", "request", item.uri));
+                if (!workspace) actions.append(action("eye", "Manage availability", "release", latest.uri),
                     action("download", "Export history", "show", latest.uri),
                     action("archive", "Plan retirement", "retire", latest.uri));
                 actions.setAttribute("role", "group");
@@ -120,29 +121,30 @@ export async function manage(container, context) {
     }
     function inbox(host, ctx) {
         const requests = el("div");
-        const scan = button("Find short name requests", async () => {
+        const scan = button("Find name requests", async () => {
             scan.disabled = true;
             requests.replaceChildren();
             const status = hint("Checking requests addressed to your index…");
             requests.append(status);
             let count = 0, failed = 0;
             try {
-                await client.discover(client.relay(REQUEST), new Set(), async owner => {
+                await Promise.all([[REQUEST, "package"], [WORKSPACE_REQUEST, "workspace"]].map(([type, kind]) =>
+                client.discover(client.relay(type), new Set(), async owner => {
                     if (ctx.signal.aborted) return;
                     try {
-                        const records = (await client.list(owner, REQUEST)).filter(r => r.value?.index === did);
+                        const records = (await client.list(owner, type)).filter(r => r.value?.index === did);
                         if (!records.length) return;
-                        const items = await client.publisher(owner);
+                        const items = await (kind === "workspace" ? client.workspaces(owner) : client.publisher(owner));
                         for (const record of records) {
                             const item = await pendingRequest(did, owner, record, items, client, ctx.signal);
                             if (!item || ctx.signal.aborted) continue;
-                            ctx.update({ kind: "package", item });
+                            ctx.update({ kind, item });
                             count++;
                             requests.append(row(packTitle(item), record.value.createdAt,
-                                link("Inspect package", context.route(item.uri)), jump("grant", item.uri, "Review grant")));
+                                link("Inspect " + kind, (kind === "workspace" ? context.workspaceRoute : context.route)(item.uri)), jump("grant", item.uri, "Review grant")));
                         }
                     } catch { failed++; }
-                });
+                })));
                 status.textContent = count + " pending" + (failed ? " · Some repositories did not respond." : "");
             } catch { status.textContent = "Could not finish checking requests. Try again."; }
             finally { scan.disabled = false; }
@@ -246,7 +248,10 @@ export async function manage(container, context) {
             fields.append(hint("Existing lockfiles and version documentation keep working."));
         } else if (action === "request" || action === "grant") {
             const fields = form(data => grantRecord(did, find(data.pack), data, client, ctx.signal));
-            choice(fields, "pack", "Package", (action === "grant" ? [...packages.values()] : mine).map(p => [p.uri, packTitle(p)]));
+            choice(fields, "pack", "Standalone package or workspace", (action === "grant" ?
+                [...workspaces.values(), ...packages.values()] : [...spaces, ...mine]).filter(p => grantKind(p.uri))
+                .map(p => [p.uri, packTitle(p) + (workspaceReference(p.uri) ? " · workspace" : "")]));
+            fields.append(hint("A workspace's grant makes each package its releases list official."));
             if (action === "request") field(fields, "index", "Index DID", { value: INDEX });
             else {
                 fields.append(hint("This grant applies only to the index operated by " + publisherName(did) + "."));
@@ -266,8 +271,10 @@ export async function manage(container, context) {
             };
             after.onchange = () => {
                 const current = find(after.value);
+                // A package keeps its own name when it moves to another workspace.
+                const own = uri => reference(uri)?.member ?? workspaceReference(uri)?.name;
                 const set = workspaceReference(after.value) ? workspaces : packages;
-                const matches = [...set.values()].filter(p => p.name === current?.name && p.did !== did);
+                const matches = [...set.values()].filter(p => current && own(p.uri) === own(current.uri) && p.uri !== current.uri);
                 before.replaceChildren(new Option("Choose…", ""), ...choices(matches).map(([v,t]) => new Option(t,v)));
                 before.value = draft.before || (matches.length === 1 ? matches[0].uri : "");
                 before.onchange();

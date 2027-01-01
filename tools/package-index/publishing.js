@@ -2,7 +2,7 @@
 // reference again immediately before writing it to the publisher's own PDS.
 import { TID } from "@atproto/common-web";
 import { ATTESTATION, DERIVATION, ENDORSEMENT, ENTRY, INDEX, REQUEST, REVOCATION, SUCCESSION,
-    WORKSPACE_DERIVATION, WORKSPACE_METADATA, YANK, identity, reference, releaseReference, workspaceReference } from "./catalog.js";
+    WORKSPACE_DERIVATION, WORKSPACE_ENTRY, WORKSPACE_METADATA, WORKSPACE_REQUEST, YANK, identity, reference, releaseReference, workspaceReference } from "./catalog.js";
 import { establish, memberRelation, parseClaims, parseEvidence, strongRef } from "./provenance.js";
 import { editCollections, putEditableRecord, recordWriteCollections } from "./record-edit.js";
 
@@ -88,33 +88,56 @@ export async function availability(repo, release, yanked, client, signal) {
     return newRecord(repo, YANK, { version: strongRef(release), yanked, createdAt: new Date().toISOString() }, key, current);
 }
 
+// An index grants a name to a standalone package or to a workspace, whose
+// grant covers its members. Each has its own request and grant records.
+export function grantKind(uri) {
+    const pack = reference(uri);
+    if (pack) return pack.workspace ? null : { ref: pack, field: "package", entry: ENTRY, request: REQUEST };
+    const ref = workspaceReference(uri);
+    return ref && { ref, field: "workspace", entry: WORKSPACE_ENTRY, request: WORKSPACE_REQUEST };
+}
+
+// A name is granted to a package or to a workspace, never to both.
+async function grantOf(index, name, client, signal) {
+    const [pack, workspace] = await Promise.all([ENTRY, WORKSPACE_ENTRY].map(type => client.record(index, type, name, signal)));
+    return pack ?? workspace;
+}
+
+const available = item => item?.versions.some(row => !row.yanked);
+
 export async function pendingRequest(index, owner, record, items, client, signal) {
     const value = record.value;
-    const ref = reference(value?.package?.uri);
-    if (value?.$type !== REQUEST || value.index !== index || ref?.did !== owner ||
+    const kind = grantKind((value?.package ?? value?.workspace)?.uri);
+    if (!kind) return;
+    const { ref, field, request } = kind;
+    if (value.$type !== request || value.index !== index || ref.did !== owner ||
         !Number.isFinite(Date.parse(value.createdAt)) || !/(Z|[+-]\d\d:\d\d)$/.test(value.createdAt) ||
-        record.uri !== "at://" + owner + "/" + REQUEST + "/" + await requestKey(index, ref.uri)) return;
-    const item = items.find(p => p.uri === ref.uri && p.cid === value.package.cid);
-    if (!item?.versions.some(row => !row.yanked) || await client.record(index, ENTRY, item.name, signal)) return;
+        record.uri !== "at://" + owner + "/" + request + "/" + await requestKey(index, ref.uri)) return;
+    const item = items.find(p => p.uri === ref.uri && p.cid === value[field].cid);
+    if (!available(item) || await grantOf(index, ref.name, client, signal)) return;
     return item;
 }
 
 export async function grantRecord(repo, pack, { index, status }, client, signal) {
-    const ref = reference(pack?.uri);
-    requireValue(ref && pack.versions.some(row => !row.yanked), "Choose a package with an available release.");
+    requireValue(!reference(pack?.uri)?.workspace, "A workspace's grant covers its members. Choose the workspace.");
+    const kind = grantKind(pack?.uri);
+    requireValue(kind && available(pack), "Choose a standalone package or a workspace with an available release.");
+    const { ref, field, entry, request } = kind;
     const createdAt = new Date().toISOString();
     if (status) {
         requireValue(["active", "deprecated", "transferred"].includes(status), "Choose a grant status.");
-        const current = await client.record(repo, ENTRY, ref.name, signal);
-        return newRecord(repo, ENTRY, { name: ref.name, package: ref.uri, status, createdAt }, ref.name, current);
+        const current = await client.record(repo, entry, ref.name, signal);
+        requireValue(current || !await grantOf(repo, ref.name, client, signal),
+            "This index already grants " + ref.name + " to a " + (field === "package" ? "workspace" : "package") + ".");
+        return newRecord(repo, entry, { name: ref.name, [field]: ref.uri, status, createdAt }, ref.name, current);
     }
-    requireValue(identity(index) && ref.did === repo, "Enter an index DID and choose your own package.");
-    requireValue(!await client.record(index, ENTRY, ref.name, signal), "That index already grants this name.");
+    requireValue(identity(index) && ref.did === repo, "Enter an index DID and choose your own publication.");
+    requireValue(!await grantOf(index, ref.name, client, signal), "That index already grants this name.");
     const key = await requestKey(index, pack.uri);
-    const current = await client.record(repo, REQUEST, key, signal);
-    requireValue(!current || current.value.package?.cid !== pack.cid || current.value.index !== index,
-        "This index already has a request for the current package.");
-    return newRecord(repo, REQUEST, { index, package: strongRef(pack), createdAt }, key, current);
+    const current = await client.record(repo, request, key, signal);
+    requireValue(!current || current.value[field]?.cid !== pack.cid || current.value.index !== index,
+        "This index already has a request for the current record.");
+    return newRecord(repo, request, { index, [field]: strongRef(pack), createdAt }, key, current);
 }
 
 export function moveRecord(repo, before, after, note, state) {

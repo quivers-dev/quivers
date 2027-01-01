@@ -18,7 +18,7 @@ export function packageChanges(sources, targets) {
         const original = ref(source);
         for (const target of targets) {
             const dest = ref(target);
-            if (original.name !== dest.name || original.did === dest.did) continue;
+            if ((original.member ?? original.name) !== (dest.member ?? dest.name) || original.publication === dest.publication) continue;
             const successor = moves.get(original.publication);
             if (successor && successor !== dest.publication) throw new Error("Choose one successor per publication.");
             moves.set(original.publication, dest.publication);
@@ -50,7 +50,7 @@ export async function reviewedCI(data, did, targets) {
     if (identity?.settings?.publisher !== did || !Array.isArray(members) || !Array.isArray(provenance) ||
         !targets.length || !targets.every(row => ref(row).did === did && row.commit === identity.commit &&
             tidy(row.git) === tidy(identity.git) && (row.members ? row.version === identity.version :
-                members.some(m => m.name === row.name && m.version === row.version && (m.path === "." ? "" : m.path) === row.subdir))))
+                members.some(m => (m.workspace ? m.workspace + "/" : "") + m.name === row.name && m.version === row.version && (m.path === "." ? "" : m.path) === row.subdir))))
         throw new Error("The approved plan does not cover these targets and publisher.");
     return { sha256: data.sha.trim(), identity, members, provenance };
 }

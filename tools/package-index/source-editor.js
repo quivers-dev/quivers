@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { stringify } from "smol-toml";
 import assets from "./build/publication.json" with { type: "json" };
-import { NAME, VERSION, identity } from "./catalog.js";
+import { NAME, VERSION, identity, packageName } from "./catalog.js";
 import { el } from "./dom.js";
 import { button, disclosure, download, editor, field, group, hint, link, values } from "./editor.js";
 import { checkWorkflow, checkedRecords, decodeResult, releaseRequest, repository, requestFile } from "./checks.js";
@@ -13,19 +13,29 @@ const example = name => fence + "qvr\nimport " + name + " as P\n" + fence + "\n\
 const pretty = value => JSON.stringify(value, null, 2);
 const lines = value => value.split("\n").map(s => s.trim()).filter(Boolean);
 
+// A dependency line names a package as qvr.toml does, with its version.
+function dependency(line) {
+    const [, publisher, reference, version] = /^(?:@([^/@\s]+)\/)?([^@\s]+)@([\d.]+)$/.exec(line) ?? [];
+    const named = packageName(reference);
+    if (!named || !VERSION.test(version)) throw new Error("Use one [@publisher/][workspace/]package@version per line.");
+    const text = (publisher ? "@" + publisher + "/" : "") + named.name;
+    return [named.member, text === named.member ? version : { version, package: text }];
+}
+
 export function filesFor(fields) {
     const { name, version, description, holder, layout, root, readme, changes, worked, dependencies } = fields;
     const { github, path } = repository(fields.git);
     if (!NAME.test(name) || !VERSION.test(version) || !description.trim() || !holder.trim())
         throw new Error("Enter a package identifier, version, short description and copyright holder.");
+    if (layout !== "standalone" && !NAME.test(fields.workspace))
+        throw new Error("Enter the workspace's name as a lowercase identifier.");
     const dir = layout === "standalone" ? "" : "packages/" + name + "/";
     const manifest = { package: { name, version, description, modules: [name], examples: ["start"],
-        source: "src", quivers: ">=0.92" } };
+        source: "src", quivers: ">=0.100" } };
     for (const line of lines(dependencies)) {
-        const match = /^@([^/]+)\/([a-z_][a-z0-9_]*)@([\d.]+)$/.exec(line);
-        if (!match || !VERSION.test(match[3])) throw new Error("Use one @publisher/package@version per line.");
+        const [member, requirement] = dependency(line);
         manifest.dependencies ??= Object.create(null);
-        manifest.dependencies[match[2]] = { version: match[3], package: "@" + match[1] + "/" + match[2] };
+        manifest.dependencies[member] = requirement;
     }
     const license = assets.license.replace(/^Copyright .+$/m, () => "Copyright (c) " + new Date().getFullYear() + " " + holder);
     const files = {
@@ -41,7 +51,7 @@ export function filesFor(fields) {
         files[path] = checkWorkflow(github, assets.runner);
     }
     if (layout === "workspace") {
-        files["qvr-workspace.toml"] = stringify({ workspace: { members: ["packages/" + name] } });
+        files["qvr-workspace.toml"] = stringify({ workspace: { name: fields.workspace, members: ["packages/" + name] } });
         files["README.md"] = "# " + fields.workspace + "\n\n[" + name + "](packages/" + name + "/README.md) · " + description + "\n";
         files["CHANGELOG.md"] = "# Changelog\n\n## 0.1.0\n\nAdded " + name + " " + version + ".\n";
         files.LICENSE = license;
@@ -58,9 +68,9 @@ export function scaffold(host, context) {
     host.append(el("h2", "Create a package"), form, files);
     const layout = field(form, "layout", "Layout", { choices: [["standalone", "Standalone package"],
         ["member", "Member of an existing workspace"], ["workspace", "New workspace with one member"]], value: "standalone" });
-    const workspace = field(form, "workspace", "Workspace name", { optional: true });
+    const workspace = field(form, "workspace", "Workspace name", { optional: true, placeholder: "timeseries" });
     layout.onchange = () => {
-        workspace.parentElement.hidden = layout.value !== "workspace";
+        workspace.parentElement.hidden = layout.value === "standalone";
         workspace.required = !workspace.parentElement.hidden;
     };
     layout.onchange();
@@ -69,7 +79,7 @@ export function scaffold(host, context) {
     field(form, "version", "Version", { value: "0.1.0" });
     field(form, "description", "Short description");
     field(form, "holder", "MIT copyright holder", { value: context.publisherName(context.did).replace(/^@/, "") });
-    field(form, "dependencies", "Dependencies", { optional: true, lines: 2, placeholder: "@publisher.example/package@0.1.0" });
+    field(form, "dependencies", "Dependencies", { optional: true, lines: 2, placeholder: "timeseries/observation@0.1.0" });
     field(form, "root", "Literate module", { lines: 6, value: starter });
     field(form, "worked", "Worked example", { optional: true, lines: 4, placeholder: "Leave blank to test the starter module’s value()." });
     field(form, "readme", "README", { optional: true, lines: 3, placeholder: "Defaults to the short description." });
@@ -91,7 +101,8 @@ export function scaffold(host, context) {
                     (data.layout === "member" ? "Add " + subdir + " to qvr-workspace.toml. " : "") +
                     "Use the commit ID to check and publish this version."),
                 group(download("Download ZIP", data.name + ".zip", archive), link("Open repository", repository(data.git).base),
-                    button("Prepare release", () => context.open("package", "", { git: data.git, name: data.name, version: data.version, subdir }))));
+                    button("Prepare release", () => context.open("package", "", { git: data.git,
+                        name: (subdir ? data.workspace + "/" : "") + data.name, version: data.version, subdir }))));
             files.scrollIntoView({ block: "nearest" });
         } catch (error) { files.replaceChildren(hint(error.message)); }
     };
@@ -218,7 +229,8 @@ export function sourceEditor(host, context, action, subject, { label, claimChoic
     field(fields, "git", isRelease ? "Source repository" : "Repository running the checks", {
         type: "url", value: draft.git ?? defaults, placeholder: "https://github.com/owner/repository" });
     if (isRelease) {
-        field(fields, "name", ws ? "Workspace name" : "Package name", { value: publication?.name ?? previous?.name });
+        field(fields, "name", ws ? "Workspace name" : "Package name", {
+            value: publication?.name ?? previous?.name, placeholder: ws ? "timeseries" : "timeseries/observation" });
         field(fields, "version", "New version", { value: previous ? "" : "0.1.0" });
         field(fields, "commit", "Full source commit", { placeholder: "Commit ID from the published branch" });
         field(fields, "subdir", "Source directory", { optional: true, value: previous?.subdir, placeholder: "Repository root" });

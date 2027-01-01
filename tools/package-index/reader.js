@@ -60,7 +60,7 @@ export async function repositoryDID(repository, fetcher, signal) {
 
 export function files(manifest, release) {
     const pkg = parse(manifest).package;
-    if (!pkg || pkg.name !== release.name || pkg.version !== release.version) throw new Error("Manifest mismatch");
+    if (!pkg || pkg.name !== release.member || pkg.version !== release.version) throw new Error("Manifest mismatch");
     const root = safePath(pkg.source ?? ".");
     if (root === null) throw new Error("Invalid source root");
     const prefix = root ? root + "/" : "";
@@ -71,7 +71,7 @@ export function files(manifest, release) {
     // The manifest's own catalog fields: a description the index shows, and
     // the examples in reading order (null when the manifest lists none).
     const catalog = { description: catalogDescription(pkg.description), examples: exampleNames(pkg.examples) };
-    return { paths: result, examples: prefix + release.name + "/examples/", catalog };
+    return { paths: result, examples: prefix + release.member + "/examples/", catalog };
 }
 
 // The examples a release has, read from its source host's directory listing.

@@ -64,8 +64,8 @@ function release(value) {
     const ref = strongRef(value?.ref);
     const parsed = releaseReference(ref?.uri);
     const name = required(value?.name, 256), version = required(value?.version, 64);
-    if (!parsed || parsed.name !== name || parsed.version !== version) return null;
-    const result = { ref, did: parsed.did, name, version, publication: parsed.publication };
+    if (!parsed || (parsed.member ?? parsed.name) !== name || parsed.version !== version) return null;
+    const result = { ref, did: parsed.did, name: parsed.name, member: parsed.member, version, publication: parsed.publication };
     if (value.exports !== undefined) {
         const { count, digest } = value.exports ?? {};
         if (!Number.isSafeInteger(count) || count < 0 || !required(digest, 128)) return null;
@@ -85,7 +85,8 @@ function successionClaim(did, { uri, cid, value }) {
     const read = packageScope ? reference : workspaceReference;
     const releaseOf = packageScope ? releaseReference : workspaceReleaseReference;
     const from = read(predecessor?.uri), to = read(successor?.uri);
-    if (!from || !to || to.did !== did || from.did === did || from.name !== to.name) return null;
+    if (!from || !to || to.did !== did || from.uri === to.uri ||
+        (packageScope ? from.member !== to.member : from.name !== to.name)) return null;
     const rows = array(value.carried, 1, 1024);
     const seen = new Set();
     const carried = rows && every(rows, row => {
@@ -103,7 +104,7 @@ function successionClaim(did, { uri, cid, value }) {
         kind: "succession", scope: packageScope ? "package" : "workspace", uri, cid, author: did,
         predecessor: { ...predecessor, did: from.did, name: from.name },
         successor: { ...successor, did: to.did, name: to.name },
-        carried, note, createdAt, parties: [from.did],
+        carried, note, createdAt, parties: from.did === did ? [] : [from.did],
     };
 }
 
@@ -276,7 +277,7 @@ export function contentDifferences(a, b, lineageOf = uri => uri) {
 }
 
 function workspaceDifferences(a, b, lineageOf) {
-    const members = release => canonical(release.members.map(m => [m.name, m.version, m.path, lineageOf(m.uri)]));
+    const members = release => canonical(release.members.map(m => [m.member, m.version, m.path, lineageOf(m.uri)]));
     return members(a) === members(b) ? [] : ["members"];
 }
 
@@ -349,7 +350,7 @@ function derivationProblems(claim, { view }) {
     // Every recorded symbol must name one of the claim's releases, under its
     // package's root module, and be recorded the same way everywhere.
     const fits = (item, releases) => item.release < releases.length &&
-        item.path.split(".")[0] === releases[item.release].name;
+        item.path.split(".")[0] === releases[item.release].member;
     const known = new Map();
     for (const [items, releases, side] of [[sources, claim.sources, "source"], [targets, claim.targets, "target"]]) {
         for (const item of items) {
@@ -635,11 +636,11 @@ export function evaluateClaims(claims, { endorsements = [], revocations = [], at
 // Publications joined by established successions. Each lineage is a chain
 // p0 → … → pk; its versions are the carried releases of each predecessor and
 // every release of the head, a within-version pair counting once.
-export function lineages(items, successions) {
+export function lineages(items, successions, scope = "package") {
     const publications = new Map(items.map(item => [item.uri, item]));
     const problems = [];
     const established = successions.filter(result => result.claim.kind === "succession" &&
-        result.claim.scope === "package" && result.state === "established" &&
+        result.claim.scope === scope && result.state === "established" &&
         publications.has(result.claim.predecessor.uri) && publications.has(result.claim.successor.uri));
     const outgoing = new Map(), incoming = new Map();
     for (const result of established) {

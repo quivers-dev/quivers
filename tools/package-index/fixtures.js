@@ -64,7 +64,7 @@ export function respond(url) {
     const { pkg, releases, yank } = fixture(did);
     return { records: ({
         [ENTRY]: [fixture(ALICE).grant], [PACKAGE]: [pkg], [RELEASE]: releases, [YANK]: [yank],
-    })[q.get("collection")] };
+    })[q.get("collection")] ?? [] };
 }
 
 // The records of the worked examples in sections 16 and 17 of the provenance
@@ -92,15 +92,19 @@ export function provenanceNetwork() {
     };
     const strong = record => ({ uri: record.uri, cid: record.cid });
     const packages = new Map();
-    function publish(did, name, version, { git, commit, subdir, modules = [name], dependencies = [], cid, createdAt } = {}) {
-        const key = did + "/" + name;
+    // A package of a workspace is published as workspace/member.
+    function publish(did, whole, version, { git, commit, subdir, modules, dependencies = [], cid, createdAt } = {}) {
+        const key = did + "/" + whole;
+        const [name, home] = whole.split("/").reverse();
+        const rkey = whole.replace("/", ".");
+        modules ??= [name];
         if (!packages.has(key)) packages.set(key, put(did, PACKAGE, {
-            uri: `at://${did}/${PACKAGE}/${name}`, cid: "package-" + name + "-" + did.slice(-4),
-            value: { $type: PACKAGE, name, source: git, registry: ANCHOR },
+            uri: `at://${did}/${PACKAGE}/${rkey}`, cid: "package-" + rkey + "-" + did.slice(-4),
+            value: { $type: PACKAGE, name, ...(home && { workspace: `at://${did}/${WORKSPACE}/${home}` }), source: git, registry: ANCHOR },
         }));
         const pkg = packages.get(key);
         return put(did, RELEASE, {
-            uri: `at://${did}/${RELEASE}/${name}:${version}`, cid: cid ?? "release-" + name + "-" + version + "-" + did.slice(-4),
+            uri: `at://${did}/${RELEASE}/${rkey}:${version}`, cid: cid ?? "release-" + rkey + "-" + version + "-" + did.slice(-4),
             value: { $type: RELEASE, package: strong(pkg), name, version, git, commit, subdir, createdAt, quivers: ">=0.89",
                 dependencies: dependencies.map(target => ({ package: target.value.package.uri, name: target.value.name,
                     minimum: target.value.version })),
@@ -125,28 +129,28 @@ export function provenanceNetwork() {
     }
     const old = { git: OLD_GIT, commit: OLD_COMMIT, createdAt: "2026-12-15T09:15:00Z" };
     const moved = ["timecourse", "timecourse.alignment", "timecourse.layers"];
-    const oldTimecourse = publish(MOVER, "timecourse", "0.1.0", { ...old, subdir: "packages/timecourse", modules: moved });
-    const responseModels = publish(MOVER, "response_models", "0.1.0", { ...old, subdir: "packages/response_models",
+    const oldTimecourse = publish(MOVER, "parser_linking/timecourse", "0.1.0", { ...old, subdir: "packages/timecourse", modules: moved });
+    const responseModels = publish(MOVER, "parser_linking/response_models", "0.1.0", { ...old, subdir: "packages/response_models",
         modules: ["response_models", "response_models.encoding", "response_models.electromagnetic", "response_models.hemodynamics",
             "response_models.likelihood"], dependencies: [oldTimecourse] });
     const parserLinking = workspace(MOVER, "parser_linking", "0.1.0", [oldTimecourse, responseModels], old);
     const fresh = { git: NEW_GIT, commit: NEW_COMMIT, createdAt: "2026-12-16T14:10:30Z" };
-    const newTimecourse = publish(INDEX, "timecourse", "0.1.0", { ...fresh, subdir: "packages/timecourse", modules: moved });
+    const newTimecourse = publish(INDEX, "recordings/timecourse", "0.1.0", { ...fresh, subdir: "packages/timecourse", modules: moved });
     // Published by the predecessor after the move: an orphan, not a version of the package.
-    const orphan = publish(MOVER, "timecourse", "0.2.0", { ...old, commit: ORPHAN_COMMIT, subdir: "packages/timecourse", modules: moved });
+    const orphan = publish(MOVER, "parser_linking/timecourse", "0.2.0", { ...old, commit: ORPHAN_COMMIT, subdir: "packages/timecourse", modules: moved });
     const targets = {
         eeg: ["eeg", "eeg.forward"], meg: ["meg", "meg.forward"], fmri: ["fmri", "fmri.hrf", "fmri.balloon"],
         reading: ["reading", "reading.durations"], response_core: ["response_core", "response_core.kernels"],
     };
     const targetReleases = Object.entries(targets).map(([name, modules]) =>
-        publish(INDEX, name, "0.1.0", { ...fresh, subdir: "packages/" + name, modules,
+        publish(INDEX, "recordings/" + name, "0.1.0", { ...fresh, subdir: "packages/" + name, modules,
             dependencies: name === "response_core" ? [newTimecourse] : [] }));
     const recordings = workspace(INDEX, "recordings", "0.1.0", [newTimecourse, ...targetReleases], fresh);
 
     const succession = put(INDEX, SUCCESSION, {
         uri: `at://${INDEX}/${SUCCESSION}/${tid(1)}`, cid: "claim-succession",
-        value: { $type: SUCCESSION, predecessor: strong(packages.get(MOVER + "/timecourse")),
-            successor: strong(packages.get(INDEX + "/timecourse")),
+        value: { $type: SUCCESSION, predecessor: strong(packages.get(MOVER + "/parser_linking/timecourse")),
+            successor: strong(packages.get(INDEX + "/recordings/timecourse")),
             carried: [{ release: strong(oldTimecourse), republished: strong(newTimecourse) }],
             note: "Time-course representation maintained by quivers.dev.", createdAt: "2026-12-16T12:00:00Z" },
     });
@@ -193,12 +197,20 @@ export function provenanceNetwork() {
             createdAt: "2026-12-16T15:00:00Z" },
     });
     endorsements.push(endorse(6, factored));
-    // Section 17: five packages gathered into a workspace by their own publisher.
+    // Section 17: five standalone packages gathered into a workspace by their
+    // own publisher, each continued by the workspace's package of the same name.
     const grammarCommit = "b77d07626e33" + "0".repeat(28);
     const grammars = ["grammar", "categorial", "ccg", "mg", "tlg"].map(name => publish(INDEX, name, "0.3.0",
         { git: "https://github.com/quivers-dev/" + name + ".git", commit: grammarCommit, modules: [name] }));
-    const grammarWorkspace = workspace(INDEX, "grammars", "0.1.0", grammars,
-        { git: "https://github.com/quivers-dev/grammars", commit: grammarCommit });
+    const grammarGit = { git: "https://github.com/quivers-dev/grammars", commit: NEW_COMMIT };
+    const grammarMembers = grammars.map(({ value: { name } }) => publish(INDEX, "grammars/" + name, "0.3.0",
+        { ...grammarGit, subdir: "packages/" + name, modules: [name] }));
+    const grammarMoves = grammars.map((release, i) => put(INDEX, SUCCESSION, {
+        uri: `at://${INDEX}/${SUCCESSION}/${tid(40 + i)}`, cid: "claim-move-" + release.value.name,
+        value: { $type: SUCCESSION, predecessor: release.value.package, successor: grammarMembers[i].value.package,
+            carried: [{ release: strong(release), republished: strong(grammarMembers[i]) }], createdAt: "2026-12-16T15:30:00Z" },
+    }));
+    const grammarWorkspace = workspace(INDEX, "grammars", "0.1.0", grammarMembers, grammarGit);
     const gathered = put(INDEX, WORKSPACE_DERIVATION, {
         uri: `at://${INDEX}/${WORKSPACE_DERIVATION}/${tid(7)}`, cid: "claim-gathered",
         value: { $type: WORKSPACE_DERIVATION, kind: "gathered", sources: grammars.map(strong), target: strong(grammarWorkspace),
@@ -208,8 +220,8 @@ export function provenanceNetwork() {
         repositories, strong, put, publish, workspace,
         list: (did, collection) => repositories.get(did)?.get(collection) ?? [],
         records: { oldTimecourse, newTimecourse, orphan, responseModels, targetReleases, parserLinking, recordings,
-            succession, derivation, factored, gathered, endorsements, grammars, grammarWorkspace,
-            oldPackage: packages.get(MOVER + "/timecourse"), newPackage: packages.get(INDEX + "/timecourse") },
+            succession, derivation, factored, gathered, endorsements, grammars, grammarMembers, grammarMoves, grammarWorkspace,
+            oldPackage: packages.get(MOVER + "/parser_linking/timecourse"), newPackage: packages.get(INDEX + "/recordings/timecourse") },
     };
 }
 

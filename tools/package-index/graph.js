@@ -1,4 +1,4 @@
-import { el, facts } from "./dom.js";
+import { el, facts, packageLabel } from "./dom.js";
 import { moveGraph } from "./graph-motion.js";
 import { graphNodeKey, moduleGraph, packageGraph } from "./connections.js";
 import { graphDimensions, radialLayout, routeArrow } from "./graph-layout.js";
@@ -302,7 +302,9 @@ export function networkDiagram(graph, urls, signal, options = {}) {
         if (node.identical) element.dataset.identical = "";
         const dot = el("span", null, "qv-network-dot");
         dot.setAttribute("aria-hidden", "true");
-        element.append(dot, el("strong", node.name));
+        const label = el("strong");
+        label.append(packageLabel(node.name));
+        element.append(dot, label);
         if (!module) element.append(el("small", node.version || "min " + node.minimum));
         else if (node.mark) element.append(el("small", node.mark));
         const data = details(node, sides, centered);
