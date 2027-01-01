@@ -64,7 +64,7 @@ from quivers.packages.atworkspace import workspace_record, workspace_uri
 from quivers.packages.lineage import collection_of, did_of, rkey_of
 from quivers.packages.records import (
     HeldRecord,
-    Reference,
+    RecordReference,
     quivers_record,
     read_account,
     references,
@@ -348,7 +348,9 @@ def parse_plan(text: str, *, where: str) -> RecordPlan:
         place = f"{where}: writes[{index}]"
         row = _table(item, place, {"action", "uri", "cid", "value"})
         uri = _string(row, "uri", place)
-        action = next((kind for kind in ACTIONS if kind == row.get("action")), None)
+        action: Action | None = next(
+            (kind for kind in ACTIONS if kind == row.get("action")), None
+        )
         if action is None:
             raise RecordPlanError(f"{place}: action must be {', '.join(ACTIONS)}")
         if not quivers_record(uri) or did_of(uri) != did:
@@ -383,7 +385,7 @@ def parse_plan(text: str, *, where: str) -> RecordPlan:
 # -- planning -------------------------------------------------------------------
 
 
-class Rename(dx.Model):
+class PackageRename(dx.Model):
     """A package to rename.
 
     Parameters
@@ -454,7 +456,7 @@ def _resolved(value: JsonValue, cids: Mapping[str, str]) -> JsonValue:
     return value
 
 
-def _named(value: JsonValue) -> tuple[Reference, ...]:
+def _named(value: JsonValue) -> tuple[RecordReference, ...]:
     """The records a planned value names, those without a CID included.
 
     Parameters
@@ -464,7 +466,7 @@ def _named(value: JsonValue) -> tuple[Reference, ...]:
 
     Returns
     -------
-    tuple[Reference, ...]
+    tuple[RecordReference, ...]
         The references.
     """
     pending = _pending(value)
@@ -607,7 +609,7 @@ def _deletions(
 
 def plan_rename(
     publisher: str,
-    renames: Sequence[Rename],
+    renames: Sequence[PackageRename],
     *,
     source: str = "",
     follow: Mapping[str, str] | None = None,
@@ -620,7 +622,7 @@ def plan_rename(
     ----------
     publisher : str
         The account's handle or DID.
-    renames : Sequence[Rename]
+    renames : Sequence[PackageRename]
         The packages. Two that depend on each other are renamed in one plan.
     source : str
         The repository of the workspace, for the workspace record when the plan
@@ -726,7 +728,7 @@ def plan_rename(
 
 
 def _require_version(
-    records: Mapping[str, HeldRecord], did: str, rename: Rename
+    records: Mapping[str, HeldRecord], did: str, rename: PackageRename
 ) -> None:
     """Refuse to keep a version a package does not have.
 
@@ -736,7 +738,7 @@ def _require_version(
         The records.
     did : str
         The account.
-    rename : Rename
+    rename : PackageRename
         The rename.
 
     Raises
@@ -926,8 +928,10 @@ def _unsatisfied(records: Mapping[str, HeldRecord], deleted: set[str]) -> list[s
             or not isinstance(value, Mapping)
         ):
             continue
-        dependencies = value.get("dependencies", ())
-        for item in dependencies if isinstance(dependencies, list | tuple) else ():
+        dependencies = value.get("dependencies")
+        if not isinstance(dependencies, list | tuple):
+            continue
+        for item in dependencies:
             if not isinstance(item, Mapping):
                 continue
             needed, minimum = item.get("package"), item.get("minimum")
@@ -1090,8 +1094,8 @@ def write_backup(
     if path.exists():
         needed = {(write.uri, write.cid) for write in left if write.cid}
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-            kept = {(row["uri"], row["cid"]) for row in document["records"]}
+            written = json.loads(path.read_text(encoding="utf-8"))
+            kept = {(row["uri"], row["cid"]) for row in written["records"]}
         except (ValueError, KeyError, TypeError) as error:
             raise RecordPlanError(f"{path} exists and is no backup") from error
         if not needed <= kept:
@@ -1184,11 +1188,9 @@ __all__ = [
     "RecordPlanError",
     "RecordWrite",
     "Referrer",
-    "Rename",
+    "PackageRename",
     "apply_plan",
     "parse_plan",
     "plan_deletion",
     "plan_rename",
-    "remaining_writes",
-    "write_backup",
 ]

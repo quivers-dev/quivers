@@ -53,7 +53,7 @@ from quivers.packages.lineage import StrongRef, rkey_of  # noqa: E402
 from quivers.packages.record_plans import (  # noqa: E402
     RecordPlan,
     RecordPlanError,
-    Rename,
+    PackageRename,
     apply_plan,
     parse_plan,
     plan_deletion,
@@ -61,7 +61,7 @@ from quivers.packages.record_plans import (  # noqa: E402
 )
 from quivers.packages.records import (  # noqa: E402
     FIELDS,
-    Finding,
+    RecordFinding,
     check_records,
     read_account,
     references,
@@ -186,7 +186,7 @@ def _edit(
     return f"at://{did}/{collection}/{key}"
 
 
-def _check(*staged: str) -> tuple[Finding, ...]:
+def _check(*staged: str) -> tuple[RecordFinding, ...]:
     return check_records(ACCOUNTS, index=INDEX, staged=staged)
 
 
@@ -207,7 +207,9 @@ def test_the_field_table_is_the_lexicons() -> None:
         defined = record["properties"]
         assert isinstance(defined, dict)
         assert {*required, *optional} == set(defined), collection
-        assert set(required) == set(record.get("required") or ()), collection
+        needed = record.get("required", [])
+        assert isinstance(needed, list)
+        assert set(required) == set(needed), collection
 
 
 # One change to the coherent network, with the code and the record it must report.
@@ -536,8 +538,8 @@ def _bare(network: FakeNetwork) -> None:
 
 
 RENAMES = (
-    Rename(old=PackageName(member="worlds"), new=WORLDS, version="0.2.0"),
-    Rename(old=PackageName(member="frames"), new=FRAMES, version="0.2.0"),
+    PackageRename(old=PackageName(member="worlds"), new=WORLDS, version="0.2.0"),
+    PackageRename(old=PackageName(member="frames"), new=FRAMES, version="0.2.0"),
 )
 SOURCE = "https://example.org/logics"
 
@@ -640,7 +642,7 @@ def test_a_release_is_rewritten_in_place_and_follows_another_account(
     network.delete(ALICE, PACKAGE_COLLECTION, "logics.worlds")
     plan = plan_rename(
         ALICE,
-        [Rename(old=bare, new=WORLDS)],
+        [PackageRename(old=bare, new=WORLDS)],
         follow={package_uri(BOB, sums): package_uri(BOB, new_sums)},
         readers=(INDEX,),
     )
@@ -676,9 +678,9 @@ def test_records_that_name_a_renamed_package_are_left_to_their_accounts(
     ("renames", "source", "message"),
     [
         (RENAMES, "", "name its repository"),
-        ([Rename(old=COUNTS, new=COUNTS)], SOURCE, "counts does not exist"),
+        ([PackageRename(old=COUNTS, new=COUNTS)], SOURCE, "counts does not exist"),
         (
-            [Rename(old=PackageName(member="worlds"), new=FRAMES)],
+            [PackageRename(old=PackageName(member="worlds"), new=FRAMES)],
             SOURCE,
             "which a rename keeps",
         ),
@@ -692,7 +694,7 @@ def test_records_that_name_a_renamed_package_are_left_to_their_accounts(
     ids=["no-source", "absent", "own-name", "version", "taken"],
 )
 def test_renames_that_cannot_be_planned(
-    network: FakeNetwork, renames: list[Rename], source: str, message: str
+    network: FakeNetwork, renames: list[PackageRename], source: str, message: str
 ) -> None:
     _bare(network)
     with pytest.raises(RecordPlanError, match=message):

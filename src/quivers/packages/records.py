@@ -158,7 +158,7 @@ FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 """The required and the optional fields of each collection's records."""
 
 
-class Reference(dx.Model):
+class RecordReference(dx.Model):
     """A record that another record names.
 
     Parameters
@@ -201,18 +201,18 @@ class HeldRecord(dx.Model):
         """
         return f"{SCHEME}{self.did}/{self.collection}/{self.record.rkey}"
 
-    def references(self) -> tuple[Reference, ...]:
+    def references(self) -> tuple[RecordReference, ...]:
         """The Quivers records it names.
 
         Returns
         -------
-        tuple[Reference, ...]
+        tuple[RecordReference, ...]
             The references, each once, by AT-URI.
         """
         return references(self.record.value)
 
 
-class Account(dx.Model):
+class RecordAccount(dx.Model):
     """An account's Quivers records.
 
     Parameters
@@ -240,7 +240,7 @@ class Account(dx.Model):
         return self.handle or self.did
 
 
-class Finding(dx.Model):
+class RecordFinding(dx.Model):
     """Something a check found in the records.
 
     Parameters
@@ -273,7 +273,7 @@ class Finding(dx.Model):
         )
 
 
-def references(value: JsonValue) -> tuple[Reference, ...]:
+def references(value: JsonValue) -> tuple[RecordReference, ...]:
     """The Quivers records a record's value names, however deep.
 
     Parameters
@@ -283,7 +283,7 @@ def references(value: JsonValue) -> tuple[Reference, ...]:
 
     Returns
     -------
-    tuple[Reference, ...]
+    tuple[RecordReference, ...]
         Each strong reference, and each other string that is a record's
         AT-URI; a record named twice in one way is listed once.
     """
@@ -292,7 +292,7 @@ def references(value: JsonValue) -> tuple[Reference, ...]:
     )
 
 
-def _references(value: JsonValue) -> Iterator[Reference]:
+def _references(value: JsonValue) -> Iterator[RecordReference]:
     """Every reference of a value, with repeats.
 
     Parameters
@@ -302,16 +302,16 @@ def _references(value: JsonValue) -> Iterator[Reference]:
 
     Yields
     ------
-    Reference
+    RecordReference
         A reference.
     """
     if isinstance(value, str):
         if quivers_record(value):
-            yield Reference(uri=value)
+            yield RecordReference(uri=value)
     elif isinstance(value, Mapping):
         uri, cid = value.get("uri"), value.get("cid")
         if isinstance(uri, str) and isinstance(cid, str) and quivers_record(uri):
-            yield Reference(uri=uri, cid=cid)
+            yield RecordReference(uri=uri, cid=cid)
             return
         for item in value.values():
             yield from _references(item)
@@ -337,7 +337,7 @@ def quivers_record(text: str) -> bool:
     return match is not None and match["collection"].startswith(NAMESPACE)
 
 
-def read_account(actor: str, view: ProvenanceView) -> Account:
+def read_account(actor: str, view: ProvenanceView) -> RecordAccount:
     """Every Quivers record of an account, whatever its shape.
 
     Parameters
@@ -349,7 +349,7 @@ def read_account(actor: str, view: ProvenanceView) -> Account:
 
     Returns
     -------
-    Account
+    RecordAccount
         The account.
 
     Raises
@@ -359,7 +359,7 @@ def read_account(actor: str, view: ProvenanceView) -> Account:
     """
     url = actor if actor.startswith(SCHEME) else f"{SCHEME}{actor.removeprefix('@')}"
     repository = view.repository(actor_of(url))
-    return Account(
+    return RecordAccount(
         did=repository.did,
         handle=repository.handle,
         records=tuple(
@@ -652,19 +652,19 @@ class _Check:
     ----------
     view : ProvenanceView
         Reads the records, of other accounts too.
-    accounts : Sequence[Account]
+    accounts : Sequence[RecordAccount]
         The accounts checked.
     index : str
         The DID of the index whose word establishes claims.
     """
 
     def __init__(
-        self, view: ProvenanceView, accounts: Sequence[Account], index: str
+        self, view: ProvenanceView, accounts: Sequence[RecordAccount], index: str
     ) -> None:
         self.view = view
         self.accounts = accounts
         self.index = index
-        self.findings: list[Finding] = []
+        self.findings: list[RecordFinding] = []
         self._publishers: dict[str, Publisher] = {}
         self._workspaces: dict[str, WorkspacePublisher] = {}
         self.sound: list[HeldRecord] = []
@@ -683,7 +683,9 @@ class _Check:
         note : bool
             Whether it only informs.
         """
-        self.findings.append(Finding(code=code, uri=uri, message=message, note=note))
+        self.findings.append(
+            RecordFinding(code=code, uri=uri, message=message, note=note)
+        )
 
     def held(self, *collections: str) -> Iterator[HeldRecord]:
         """The well-formed records of some collections.
@@ -1070,7 +1072,7 @@ def check_records(
     staged: Iterable[str] = (),
     build: GitCache | None = None,
     view: ProvenanceView | None = None,
-) -> tuple[Finding, ...]:
+) -> tuple[RecordFinding, ...]:
     """Check the Quivers records of some accounts.
 
     Parameters
@@ -1090,7 +1092,7 @@ def check_records(
 
     Returns
     -------
-    tuple[Finding, ...]
+    tuple[RecordFinding, ...]
         What was found, by record; none when the records are coherent.
 
     Raises
@@ -1150,15 +1152,10 @@ def check_records(
 
 
 __all__ = [
-    "Account",
-    "FIELDS",
-    "Finding",
     "HeldRecord",
-    "Reference",
+    "RecordAccount",
+    "RecordFinding",
+    "RecordReference",
     "check_records",
-    "quivers_record",
     "read_account",
-    "references",
-    "satisfies",
-    "shape_problem",
 ]

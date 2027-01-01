@@ -95,7 +95,17 @@ class Review(dx.Model):
 
 
 class _Subject(dx.Model):
-    """What a name is asked for: its record and its newest available version."""
+    """What a name is asked for: its record and its newest available version.
+
+    Parameters
+    ----------
+    uri : str
+        The record's AT-URI.
+    cid : str
+        Its CID.
+    version : str
+        The version.
+    """
 
     uri: str
     cid: str

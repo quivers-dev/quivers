@@ -32,7 +32,7 @@ from quivers.packages.git import GitCache
 from quivers.packages.manifest import DEFAULT_INDEX_URL
 from quivers.packages.record_plans import (
     RecordPlan,
-    Rename,
+    PackageRename,
     apply_plan,
     parse_plan,
     plan_deletion,
@@ -136,6 +136,11 @@ def _check(args: argparse.Namespace) -> int:
     -------
     int
         1 when there is a finding that is no note, else 0.
+
+    Raises
+    ------
+    _UsageError
+        If a cache is named without a build.
     """
     if args.cache and not args.build:
         raise _UsageError("--cache applies only to --build")
@@ -178,6 +183,11 @@ def _whole(text: str) -> tuple[str, PackageName]:
     -------
     tuple[str, PackageName]
         The publisher's handle or DID, and the package.
+
+    Raises
+    ------
+    _UsageError
+        If the reference names no publisher.
     """
     actor, name = parse_package_reference(text)
     if not actor:
@@ -201,6 +211,11 @@ def _write_plan(args: argparse.Namespace, make: Callable[[], RecordPlan]) -> int
     -------
     int
         0.
+
+    Raises
+    ------
+    _UsageError
+        If no file is named and the writes are not only to be printed.
     """
     if args.plan is None and not args.dry_run:
         raise _UsageError("give --plan FILE, or --dry-run to print the writes alone")
@@ -245,17 +260,22 @@ def _rename(args: argparse.Namespace) -> int:
     -------
     int
         0.
+
+    Raises
+    ------
+    _UsageError
+        If the names are not in pairs or belong to several accounts.
     """
     if len(args.names) % 2:
         raise _UsageError("give each package and its new name, in pairs")
     view = ProvenanceView()
     owners: set[str] = set()
-    renames: list[Rename] = []
+    renames: list[PackageRename] = []
     for before, after in zip(args.names[::2], args.names[1::2], strict=True):
         reference, version = split_release_reference(before)
         (old_actor, old), (new_actor, new) = _whole(reference), _whole(after)
         owners |= {view.repository(actor).did for actor in (old_actor, new_actor)}
-        renames.append(Rename(old=old, new=new, version=version))
+        renames.append(PackageRename(old=old, new=new, version=version))
     if len(owners) != 1:
         raise _UsageError(
             "a rename stays in one account; a package moves to another with qvr "
